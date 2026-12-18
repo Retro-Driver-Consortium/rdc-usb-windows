@@ -16,6 +16,7 @@ ntoskrnl.exe!IofCallDriver  all
 ntoskrnl.exe!KeCancelTimer  all
 ntoskrnl.exe!KeClearEvent  all
 ntoskrnl.exe!KeDelayExecutionThread  all
+ntoskrnl.exe!KeGetCurrentThread  all  Added by the 0.1.9.0 function drivers (FD release 0.1.9.0)
 ntoskrnl.exe!KeInitializeDpc  all
 ntoskrnl.exe!KeInitializeEvent  all
 ntoskrnl.exe!KeInitializeSpinLock  all

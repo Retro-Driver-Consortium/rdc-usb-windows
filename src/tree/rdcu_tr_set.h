@@ -97,11 +97,11 @@ typedef struct _TRS_ROW {
     int View;               /* TRS_VIEW_*                                */
     int Apply;              /* TRS_AP_* on 2000 and later                */
     int Cycle;              /* 1: a Device Manager disable and enable
-                               applies it too (tuning.md says so)        */
+                               applies it too (see SETTINGS.TXT)       */
     int Effect;             /* TRS_EFF_*                                 */
     INST_U32 Accept;        /* TRS_EFF_LIST: the values the driver takes */
     INST_U32 AbsentDef;     /* the driver's value when none is set       */
-    INST_U32 InstallDef;    /* the value the INFs write (tuning.md)      */
+    INST_U32 InstallDef;    /* the value the INFs write (SETTINGS.TXT)   */
     const char *Note;       /* the Tree's own caution, or NULL; for an
                                OUT row, why it is out                    */
 } TRS_ROW;
@@ -404,7 +404,7 @@ int trs_subsys(const char *hwid, TR_U32 *subsys);
 /* 1 when setting r to value needs the STOP 0xA5 question first:
  * XhciIntelNoRouteIrq 0 on Windows 2000 with a listed controller, or with
  * a walk not read whole, which may have missed one (task 47.40,
- * tuning.md). */
+ * SETTINGS.TXT). */
 int trs_a5_confirm(const TRS_ROW *r, const TRS_ENV *e, const char *value);
 /* The question's text (the window asks; /set refuses without /yes). */
 void trs_a5_text(char *out, size_t cap);

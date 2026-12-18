@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include "rdcu_tr_core.h"
+#include "../include/rdcu_sfr.h"
 
 /* The first ask and the most the Tree asks for. */
 #define TR_LGX_FIRST_BYTES      64UL
@@ -93,7 +94,7 @@ int tr_lgx_text(TR_TEXT *t, const TR_LGX *x, const char *driver, int lines,
 /*
  * The start-failure record, RdcUsbStartFailure (src/include/rdcu_sfr.h;
  * design record 0261), as the controller's driver key holds it: the
- * fields of version 1, a later version read by them.
+ * version 1 fields and the optional version 2 blocks.
  */
 typedef struct _TR_SFR {
     TR_U32 Version;
@@ -111,6 +112,19 @@ typedef struct _TR_SFR {
     TR_U32 Flags;               /* RDCU_SFR_F_*                              */
     TR_U32 Attempt;
     char Text[33];              /* the record's own text, NUL-terminated    */
+    int HaveInit;
+    TR_U32 InitIdentity[RDCU_SFR_ID_WORDS];
+    TR_U32 InitWord[RDCU_SFR_STEP_WORDS];
+    TR_U32 WaitedUs;
+    TR_U32 InitValid;
+    TR_U32 InitStep;
+    int HavePortMap;
+    TR_U32 UsbCapabilityCount;
+    TR_U32 StoredCapabilityCount;
+    TR_U32 SkippedProtocolCount;
+    TR_U32 TrimmedProtocolCount;
+    TR_U32 UsbCapabilityEvidence[RDCU_SFR_MAP_MAX];
+    TR_U32 UsbCapabilityDetail[RDCU_SFR_MAP_MAX];
 } TR_SFR;
 
 /* A value of n bytes: 1 a record, s filled; 0 not one this tool reads

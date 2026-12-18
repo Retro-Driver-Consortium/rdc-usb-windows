@@ -389,8 +389,7 @@ Each tab is shown only where its driver is installed:
   Thunderbolt / USB4   the Thunderbolt and USB4 driver's (rdcucm)
   USB 2.0 and 1.1      the USB 2.0 controller driver's (rdcuehci; on
                        Windows 95 and NT 3.1 to 4.0 it also runs USB 1.1
-                       controllers; not shown on NT 3.1 to 4.0) (draft
-                       wording)
+                       controllers; not shown on NT 3.1 to 4.0)
   RDC USB Tree         this tool's own settings, for you alone, each in
                        force at once: Start at login, Warn when a device
                        is removed unexpectedly (2000 and later), Warn
@@ -408,7 +407,7 @@ box), in groups such as one UAS drive, memory, faults and checks,
 controller quirks, Linux's controller quirks, Thunderbolt networking and
 USB4. A UAS drive's two settings apply to the drive chosen
 under "Applies to"; a UAS drive's right-click opens them for that drive.
-docs/using/tuning.md says what each setting does.
+SETTINGS.TXT, at the root of the download, says what each setting does.
 Each row shows the value now and the value the install writes. Select a
 row to read what it does and pick a value; the row then shows the new
 value and a *. Apply saves every change at once; Close without Apply
@@ -422,8 +421,8 @@ RdcUsbIntelNoRouteIrq (the Intel interrupt repairs; the second on Windows
 (Windows 98 SE and ME: turning it on also puts the list of device classes
 in place, as Setup and rdcuson.bat do). Logging level... opens the
 logging level window (above). On the Thunderbolt / USB4 tab they are
-RdcUsbCmMode, RdcUsbCmApprove and RdcUsbCmSafeEject. docs/using/tuning.md
-says what each does.
+RdcUsbCmMode, RdcUsbCmApprove and RdcUsbCmSafeEject. SETTINGS.TXT, at the root
+of the download, says what each does.
 
 "Applies to" picks the controllers: every one (the default), or one of
 them, named with its manufacturer, PCI ID and location. For every controller
@@ -431,7 +430,7 @@ the value is written where the drivers read it: into the machine-wide
 key, HKLM\System\CurrentControlSet\Services\RdcUsb, where a value is set
 there (it wins for every controller), else into each controller's own
 driver key. One controller's own value can be set only while no
-machine-wide value is set. On the USB 2.0 and 1.1 tab (draft wording)
+machine-wide value is set. On the USB 2.0 and 1.1 tab
 each value is written into the controllers' own driver keys alone, which
 rdcuehci reads first; a machine-wide value is only shown where a
 controller's key holds no usable number, and never stops a controller's

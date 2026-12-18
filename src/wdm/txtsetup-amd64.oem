@@ -1,8 +1,12 @@
 # txtsetup-amd64.oem - the text-mode Setup driver description for
 # rdcuxhci.sys, the 64-bit package: Windows XP x64 and Server 2003 x64
-# (roadmap task 8.3; design record 0001, sections 4.5 and 6.1). The base
-# download uses this template as txtsetup.oem in BOOT\SETUP-NT\X64 and at
-# the root of its X64 F6 image under BOOT\IMAGES (record 0002, section 9.8).
+# (roadmap task 8.3; design record 0001, sections 4.5 and 6.1; task 8.14,
+# question 2259). The release download carries this file as
+# nt-x64\txtsetup.oem, and at the root of the floppy image
+# rdc-usb-f6-2kxp-x64-<version>.img published beside it (design records
+# 0110 and 0012, amendments). Builds that carry BOOT also use it as
+# txtsetup.oem in BOOT\SETUP-NT\X64 and BOOT\IMAGES (record 0002, section
+# 9.8).
 #
 # At the start of text-mode Setup, press F6, then S at the "Setup could not
 # determine the type of one or more mass storage devices" screen, and give

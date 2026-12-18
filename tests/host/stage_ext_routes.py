@@ -138,13 +138,14 @@ for route, names in {
             'fn_apply_info', 'fn_apply_driver_date', 'fn_apply_inf_stamp', 'fn_apply_older_inf',
             'fn_apply_stamp_diff', 'fn_apply_inf_nt',
             'fn_apply_inf_list', 'fn_apply_old_inf_9x',
-            'fn_apply_inf_9x', 'fn_apply_visit_9x', 'fn_apply_bound_9x',
+            'fn_apply_owned_inf_9x', 'fn_apply_refresh_owned_9x', 'fn_apply_refresh_mismatch_9x', 'fn_apply_inf_9x', 'fn_apply_visit_9x', 'fn_apply_bound_9x',
             'fn_apply_storage_owned', 'fn_apply_storage_record', 'fn_apply_storage_clear',
             'fn_apply_queue_9x',
             'fn_release_store', 'fn_apply_binding_nt', 'fn_apply_path_nt', 'fn_apply_bound_nt', 'fn_apply_result',
             'fn_setup_error', 'fn_class_image_node', 'fn_install_image_nt', 'fn_image_restart', 'fn_discard_image_nt',
             'fn_stage_image_nt', 'fn_image_package_nt', 'fn_image_binding_nt',
-            'fn_image_store_collision_nt', 'fn_rebind_image_nt', 'fn_preview_image_nt', 'fn_apply_image_nt', 'fn_apply_image_9x', 'fn_apply_image',
+            'fn_image_store_collision_nt', 'fn_rebind_image_nt', 'fn_preview_image_nt', 'fn_apply_image_nt',
+            'inf_only_row_name_9x', 'fn_apply_image_9x', 'fn_apply_image',
             'flat_media_inf', 'flat_inf_bytes', 'flat_file_matches',
             'local_dir', 'prnmon_hex', 'prnmon_receipt_9x', 'prnmon_read_9x', 'prnmon_plan_9x',
             'prnmon_prepare_9x', 'prnmon_remove_9x',
@@ -191,10 +192,11 @@ for route, names in {
             'inst_eng_fn_group', 'inst_eng_fn_all_state', 'inst_eng_fn_can_all', 'inst_eng_fn_can_choose', 'cls_print_plan', 'inst_eng_stor_note',
             'inst_eng_stor_state', 'inst_eng_stor_short', 'stor_comp_append', 'inst_eng_stor_comp_note', 'inst_eng_stor_summary_final',
             'fn_audio_carried', 'fn_read_files', 'fn_mfr_index', 'fn_carried', 'fn_initial', 'fn_uas_withdraw',
-            'inf_only_name', 'inf_only_leaf', 'inf_only_live_path', 'inf_only_original',
+            'inf_only_name', 'inf_only_nt_name', 'inf_only_leaf', 'inf_only_driver_key', 'inf_only_live_path', 'inf_only_original',
             'inf_only_prior', 'inf_only_recorded', 'inf_only_owned', 'inf_only_nt_path',
-            'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_install_nt', 'inf_only_refresh_nt', 'inf_only_9x_path',
-            'inf_only_pending_name', 'inf_only_pending_values', 'inf_only_sweep_9x', 'inf_only_clear_9x',
+            'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_manual_id',
+            'inf_only_select_manual', 'inf_only_install_nt', 'inf_only_newdev', 'inf_only_refresh_nt', 'inf_only_9x_path',
+            'inf_only_target_9x', 'inf_only_pending_name', 'inf_only_pending_values', 'inf_only_sweep_9x', 'inf_only_clear_9x',
             'inf_only_refresh_9x', 'fn_notify_io',
             'fn_pair', 'fn_folder', 'fn_stage_uas', 'fn_image', 'cls_image', 'offer_9x_selected', 'earlier_dir', 'left_removal_selected',
             'left_devicepath_project', 'flat_inf_in_plan', 'package_files', 'devicepath_slot', 'devicepath_steps_folder', 'offer_devicepath', 'devicepath_compose', 'fn_9x_offer_fits', 'offer_devicepath_steps', 'devicepath_write',
@@ -274,7 +276,7 @@ for route, names in {
                      'INST_MAX_STALE', 'HLPR_RESTART_KEY', 'INST_GROUPS', 'INST_GROUP_S98', 'INST_GROUP_NET',
                      'INST_VE_UAS_DELETE', 'INST_VE_UAS_DELETE_CONFLICT', 'INST_VE_UNREAD',
                      'INST_VE_UAS_OTHER_DELETE', 'INST_UAS_LOGON_CHECK', 'INST_UAS_LOGON_VALUE',
-                     'FN_RECORD_CHARS', 'FN_TRUST_CERT_SHA256',
+                     'FN_RECORD_CHARS', 'INST_ERROR_NO_DRIVER_SELECTED', 'INF_NT_NO_COMPAT', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
                      'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256',
                      'PRNMON_KEY', 'PRNMON_DLL']:
@@ -300,8 +302,9 @@ for route, names in {
         chunks.append(re.search(r'^typedef struct _INF_ONLY_ORIGINAL .*?^\} INF_ONLY_ORIGINAL;'
                                 r'\n\ntypedef BOOL .*?PFN_INF_ONLY_ORIGINAL.*?;$',
                                 text, re.M | re.S).group())
-        chunks.append(re.search(r'^enum \{\n    INF_REFRESH_PRUNE,.*?^\};',
-                                text, re.M | re.S).group())
+        for first in ('INF_REFRESH_PRUNE', 'INF_TARGET_NONE'):
+            chunks.append(re.search(r'^enum \{\n    ' + first + r',.*?^\};',
+                                    text, re.M | re.S).group())
         for name in ['OTHREC', 'FNCTX', 'WIPEND', 'UN9X', 'VSD_DELETE', 'LATE_INF', 'CONTROLLER_INF_JOURNAL', 'STALE_USB_9X', 'STALE_USB_SCAN', 'FN_IMAGE', 'FN_BIND_9X', 'FN_SIGNER', 'PRNMON']:
             if name == 'PRNMON' and not prnmon_feature(text):
                 continue
@@ -512,7 +515,8 @@ for name in ('unj_path_prefix', 'unj_short_path', 'unj_under', 'unj_system_file'
 
 (stage / 'ext_eng_fin_node.h').write_bytes(
     ('\n\n'.join(function(eng, 'eng', name) for name in
-                 ('find_in_set', 'legacy_node_remove', 'inst_unj_remove_fin_node'))
+                 ('find_in_set', 'legacy_node_remove', 'unj_remove_fin_node',
+                  'inst_unj_remove_fin_node', 'inst_unj_wait_remove_fin_node'))
      + '\n').replace('\n', '\r\n').encode('ascii'))
 
 # The Tree uninstall uses the real engine routes with fake Win32 operations.

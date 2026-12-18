@@ -1,0 +1,31 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Enum\USB\VID_0627&PID_0001]
+
+[HKEY_LOCAL_MACHINE\Enum\USB\VID_0627&PID_0001\68284-0000:00:03.0-1]
+"Capabilities"=hex:94,00,00,00
+"HardwareID"="USB\\VID_0627&PID_0001&REV_0000,USB\\VID_0627&PID_0001"
+"CompatibleIDs"="USB\\CLASS_03&SUBCLASS_01&PROT_01,USB\\CLASS_03&SUBCLASS_01,USB\\CLASS_03"
+"DeviceDesc"="USB Human Interface Device"
+"ClassGUID"="{745a17a0-74d3-11d0-b6fe-00a0c90f57da}"
+"Class"="HID"
+"Driver"="HID\\0000"
+"Mfg"="(Standard device)"
+"ConfigFlags"=hex:00,00,00,00
+"Serial"=hex:05,00,00,00,00,00,00,00
+
+[HKEY_LOCAL_MACHINE\Enum\USB\VID_46F4&PID_0001]
+
+[HKEY_LOCAL_MACHINE\Enum\USB\VID_46F4&PID_0001\RDSTICK0001]
+"Capabilities"=hex:14,00,00,00
+"HardwareID"="USB\\VID_46F4&PID_0001&REV_0000,USB\\VID_46F4&PID_0001"
+"CompatibleIDs"="USB\\CLASS_08&SUBCLASS_06&PROT_50,USB\\CLASS_08&SUBCLASS_06,USB\\CLASS_08"
+"DeviceDesc"="USB Mass Storage Device"
+"ClassGUID"="{36FC9E60-C465-11CF-8056-444553540000}"
+"Class"="USB"
+"Driver"="USB\\0004"
+"upperfilters"="USBNTMAP.SYS"
+"Mfg"="Compatible USB storage device"
+"ConfigFlags"=hex:00,00,00,00
+"Serial"=hex:06,00,00,00,00,00,00,00
+

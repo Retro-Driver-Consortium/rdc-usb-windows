@@ -732,8 +732,9 @@ class Runner(unittest.TestCase):
     def test_win98_cd_file_is_pinned(self):
         self.assertRegex(rig.WIN98_USBD_SHA256, r"^[a-f0-9]{64}$")
 
-    def test_only_xp_media_gets_the_signing_companion(self):
-        for name in ("xp-present", "2000-present", "xp-single-nologon", "2000-single-nologon"):
+    def test_leg_specific_media(self):
+        for name in ("xp-present", "2000-present", "xp-single-nologon", "2000-single-nologon",
+                     "2000-giveup"):
             with self.subTest(name=name):
                 inputs = Path(self.tmp.name) / (name + "-inputs")
                 self.work = Path(self.tmp.name) / name
@@ -782,6 +783,30 @@ class Runner(unittest.TestCase):
                 else:
                     self.assertFalse(staged.exists())
                     self.assertNotIn("xp_sign_companion_sha256", r.result)
+                fin = b"[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\rdcufin]\r\n"
+                clip = b"[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\ClipSrv]\r\n"
+                header = b"REGEDIT4\r\n\r\n"
+                demand = clip + b'"Start"=dword:00000003\r\n'
+                giveup_media = {
+                    "FINBLOCK.REG": (
+                        header + fin + b'"DependOnService"=hex(7):43,6c,69,70,53,72,76,00,00\r\n'
+                        b'"ErrorControl"=dword:00000000\r\n\r\n' + clip + b'"Start"=dword:00000004\r\n'
+                    ),
+                    "CLIPDEM.REG": header + demand,
+                    "FINREST.REG": (header + fin + b'"DependOnService"=-\r\n'
+                                    b'"ErrorControl"=dword:00000001\r\n\r\n' + demand),
+                    "CLIPMODE.VBS": rig.GIVEUP_MEDIA["CLIPMODE.VBS"].encode("ascii"),
+                }
+                rig_hashes = r.result["hashes"]["rig"]
+                for filename, expected in giveup_media.items():
+                    path = r.media / filename
+                    if name == "2000-giveup":
+                        self.assertEqual(path.read_bytes(), expected)
+                        self.assertEqual(r.resume_inputs(receipt)["hashes"]["rig"][filename],
+                                         rig.q.sha256_file(path))
+                    else:
+                        self.assertFalse(path.exists())
+                        self.assertNotIn(filename, rig_hashes)
 
     def test_xp_companion_uses_the_same_source_arguments(self):
         companion = (rig.HERE / "xpsign.c").read_text(encoding="ascii")
@@ -1303,6 +1328,122 @@ class Runner(unittest.TestCase):
                 self.assertFalse(any(step in diagnostics for call in boot.call_args_list[:-1]
                                      for step in call.args[1]))
 
+    def test_giveup_recipes_capture_u1_before_release_and_u0_after_restart(self):
+        r = self.reading("2000-giveup")
+        with (patch.object(r, "boot") as boot,
+              patch.object(r, "status", side_effect=lambda _, out: 0 if out == "FINBLOCK.TXT" else 3),
+              patch.object(rig, "gate_trigger", return_value=False)):
+            r.read_leg()
+        final, first, second = [c.args for c in boot.call_args_list[-3:]]
+        remove = next(i for i, line in enumerate(final[1]) if line.startswith("exec REMOVE.TXT "))
+        self.assertEqual(final[1][remove + 1], r"exec FINBLOCK.TXT regedit /s @:\FINBLOCK.REG")
+        self.assertEqual(first[0], "uninstalled")
+        self.assertEqual(second[0], "uninstalled2")
+        hold = first[1]
+        self.assertEqual(hold, [
+            "sleep 240", f"say giveup-ready {r.token}-uninstalled",
+            "sleep 10", r"exec CLIPDEM.TXT regedit /s @:\CLIPDEM.REG",
+            r"exec CLIPMODE.TXT cscript.exe //nologo @:\CLIPMODE.VBS",
+            "exec NETSTART.TXT net start rdcufin", "sleep 660",
+            *r.snapshot("U1"), r"regdump U1JRN.TXT Software\RdcUsb\Uninstall",
+            r"regdump U1NODE.TXT SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN",
+            "log U1RUN.LOG", r"exec FINREST.TXT regedit /s @:\FINREST.REG",
+            f"say giveup-read {r.token}-uninstalled", "sleep 240",
+        ])
+        self.assertEqual(r.boot_budget(*first), 5180)
+        self.assertEqual(r.boot_budget(*second), 1995)
+        self.assertFalse(any("U0" in step for step in hold))
+        self.assertIn("sleep 480", second[1])
+        self.assertIn("log U0RUN.LOG", second[1])
+        self.assertIn(r"regdump U0JRN.TXT Software\RdcUsb\Uninstall", second[1])
+        self.assertTrue(all(step in second[1] for step in r.snapshot("U0")))
+        r.media.rmdir()
+
+    def test_giveup_keyguard_releases_only_after_current_boot_capture(self):
+        r = self.reading("2000-giveup")
+        r.logs.mkdir()
+        session = r.token + "-uninstalled"
+        rows = iter((["E0 BOOT nt", f"X98 begin {session}", "E0 HB 0 01:00:00",
+                      "X98 giveup-read wrong-uninstalled"], [],
+                     [f"X98 giveup-ready {session}"], [],
+                     ["X98 exit CLIPDEM.TXT 0", "X98 exit CLIPMODE.TXT 0",
+                      "X98 exit NETSTART.TXT 0", "E0 HB 400 01:00:00"], [],
+                     ["X98 exit FINREST.TXT 0", f"X98 giveup-read {session}"], [],
+                     [f"X98 done {session}", "E0 POWEROFF"], []))
+        observed = Mock()
+
+        def drain():
+            batch = next(rows, [])
+            observed.drain(batch)
+            return deque((1, line) for line in batch), 1
+
+        with (patch.object(rig.q, "port_free", return_value=True),
+              patch.object(rig.q, "start_qemu") as start, patch.object(rig.q, "stop_qemu"),
+              patch.object(rig.Reader, "drain", side_effect=drain),
+              patch.object(rig.Reader, "start"), patch.object(rig.Reader, "close"),
+              patch.object(rig.time, "sleep"), patch.object(r, "verify_uas"),
+              patch.object(r, "wait_off", return_value=True), patch.object(r, "extract"),
+              patch.object(r, "shot"),
+              patch.object(rig.Keyguard, "wizard_screen", return_value=object()) as screen,
+              patch.object(rig.Keyguard, "answer") as answer, patch.object(rig.q, "write_png") as png):
+            start.return_value.poll.return_value = None
+            observed.attach_mock(screen, "screen")
+            observed.attach_mock(png, "png")
+            observed.attach_mock(answer, "answer")
+            r.read_giveup()
+        self.assertEqual([c[0] for c in observed.mock_calls[:13]],
+                         ["drain", "drain", "drain", "screen", "png", "drain", "drain", "drain",
+                          "drain", "screen", "png", "drain", "answer"])
+        answer.assert_called_once()
+        self.assertEqual([Path(c.args[0]).name for c in png.call_args_list],
+                         ["uninstalled-before-net-start.png", "uninstalled-unanswered-wizard.png"])
+        self.assertIn("giveup-wizard", r.result["boots"]["uninstalled"]["actions"])
+
+    def test_giveup_replay_uses_only_retry_boot_for_u0(self):
+        import judge_x98
+
+        logs = self.work / "logs"
+        screens = self.work / "screens"
+        logs.mkdir()
+        screens.mkdir()
+        (self.work / "host.log").write_text("uninstalled: unanswered wizard screenshot retained\n")
+        (screens / "uninstalled-unanswered-wizard.png").write_bytes(
+            judge_x98.PNG_SIGNATURE + judge_x98.PNG_END)
+        (self.work / "serial-uninstalled.log").write_text(
+            "X98 begin a1-uninstalled\nX98 exit U0TREE.TXT 0\nX98 giveup-read a1-uninstalled\n")
+        evaluator = Mock()
+        evaluator.gate_checks.return_value = {}
+        spec = self.legs["2000-giveup"]
+
+        judge_x98.reading(self.work, spec, evaluator)
+        record = evaluator.gate_checks.call_args.args[0]
+        self.assertTrue(record["giveup_wizard"])
+        self.assertNotIn("U0TREE.TXT", record["tree_reads"])
+
+        (self.work / "serial-uninstalled2.log").write_text("X98 exit U0TREE.TXT 0\n")
+        (self.work / "serial-uninstalled.log").write_text(
+            "X98 begin a1-uninstalled\nX98 giveup-read b2-uninstalled\n")
+        judge_x98.reading(self.work, spec, evaluator)
+        record = evaluator.gate_checks.call_args.args[0]
+        self.assertFalse(record["giveup_wizard"])
+        self.assertEqual(record["tree_reads"], ["U0TREE.TXT"])
+
+    def test_2000_giveup_is_explicit_only_and_keeps_present_profile(self):
+        from legs_x98 import expand
+
+        ids = {leg["id"]: leg for leg in expand(rig.HERE / "legs.json", True)}
+        self.assertEqual([name for name in ids if name.endswith("-giveup")], ["x98-2000-giveup"])
+        self.assertEqual(self.legs["2000-giveup"],
+                         dict(self.legs["2000-present"], giveup=True, max_minutes=577))
+        leg = ids["x98-2000-giveup"]
+        self.assertFalse(leg["required"])
+        self.assertTrue(leg["explicit_only"])
+        self.assertEqual(leg["machine"], "remote-tcg")
+        self.assertEqual(leg["args"], ["2000-giveup", "candidate"])
+        self.assertEqual(leg["max_minutes"], 577)
+        self.assertTrue({"giveup-read", "node-removed-at-giveup", "retry-finishes", "uninstall"}
+                        .issubset(leg["required_checks"]))
+
     def test_nt_uninstall_retries_once_after_restart_before_final_snapshot(self):
         for name in ("xp-present", "7x64-present", "98se-present"):
             with self.subTest(leg=name):
@@ -1512,7 +1653,8 @@ class Runner(unittest.TestCase):
     def test_recipe_budget_includes_all_finish_boots_and_shutdown(self):
         self.assertEqual(rig.boot_seconds("98se", ["sleep 35", "exec OUT.TXT installer", "rw BOT A1"]),
                          1500 + 120 + 35 + 420 + 45)
-        cases = [(name, 3 if leg.get("single") else 4) for name, leg in self.legs.items()]
+        cases = [(name, 3 if leg.get("single") else 4) for name, leg in self.legs.items()
+                 if not leg.get("giveup")]
         cases.extend((name, 3) for name, leg in self.legs.items()
                      if leg["guest"] in rig.LEGACY_NT and not leg.get("single"))
         for name, uninstall_exit in cases:
@@ -1530,7 +1672,7 @@ class Runner(unittest.TestCase):
                     if name == "REMOVE.TXT" and not r.nine:
                         return uninstall_exit
                     return 0 if name in ("REMOVE2.TXT", "NOSHIFT.TXT", "NOLGUSR.TXT", "NOLGRST.TXT",
-                                         "NOLGDEL.TXT", "NOLGUSD.TXT") else 3
+                                         "NOLGDEL.TXT", "NOLGUSD.TXT", "FINBLOCK.TXT") else 3
 
                 # A single-run leg takes the most boots when the journal stays open twice.
                 states = iter(["pending", "pending", "pending", "pending", None, None, None, None])
@@ -1541,7 +1683,7 @@ class Runner(unittest.TestCase):
                       patch.object(rig, "gate_trigger", side_effect=[True] * 4 + [False])):
                     r.read_leg()
                 self.assertIn("F5", [c.args[0] for c in boot.call_args_list])
-                seconds = sum(rig.boot_seconds(r.guest, c.args[1]) + (
+                seconds = sum(r.boot_budget(*c.args) + (
                     rig.NINE_SHUTDOWN_ALLOWANCE if r.nine else rig.SHUTDOWN_ALLOWANCE)
                               for c in boot.call_args_list)
                 seconds += sum(c.args[1] + rig.BOOT_ALLOWANCE[r.guest] + rig.SHUTDOWN_ALLOWANCE

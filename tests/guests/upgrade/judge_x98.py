@@ -72,6 +72,19 @@ def reading(root, definition, engine, evidence=None):
     if rec["guest"] == "xp" and engine.gate_xp_signing_wait(
             rec["setup_exit"], text("SETUP.TXT"), text("SETUP.LOG")):
         rec["setup_exit"] = None
+    giveup = definition.get("giveup", False)
+    if giveup:
+        rec["giveup"] = True
+        path = root / "screens" / "uninstalled-unanswered-wizard.png"
+        image = path.read_bytes() if path.is_file() else b""
+        lines = markers("uninstalled")
+        sessions = [match[1] for line in lines
+                    if (match := re.fullmatch(r"X98 begin ([0-9a-f]+-uninstalled)", line))]
+        rec["giveup_wizard"] = (
+            image.startswith(PNG_SIGNATURE) and image.endswith(PNG_END)
+            and "uninstalled: unanswered wizard screenshot retained" in host_lines
+            and len(sessions) == 1 and f"X98 giveup-read {sessions[0]}" in lines)
+    u0_boot = "uninstalled2" if giveup else "uninstalled" if rec["uninstall_exit"] == 4 else None
     rec["tree_reads"] = []
     tags = {file.stem.removeprefix("serial-") for file in root.glob("serial-*.log")}
     tags.update(file.name.removeprefix("helper-").removesuffix(".timed.tsv")
@@ -79,9 +92,12 @@ def reading(root, definition, engine, evidence=None):
     for tag in sorted(tags):
         for line in markers(tag):
             match = re.fullmatch(r"X98 exit ([A-Z0-9]{1,4}TREE\.TXT) 0", line)
-            if match and (match[1] != "U0TREE.TXT" or rec["uninstall_exit"] != 4
-                          or tag == "uninstalled"):
-                rec["tree_reads"].append(match[1])
+            if not match:
+                continue
+            name = match[1]
+            if name == "U0TREE.TXT" and u0_boot and tag != u0_boot:
+                continue
+            rec["tree_reads"].append(name)
     if definition.get("uas_fixture"):
         rec["uas_fixture"] = definition["uas_fixture"]
     # Issue 0089's legs: judged for their own outcomes, as the runner judges them.

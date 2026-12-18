@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 GUESTS = HERE.parent
 sys.path.insert(0, str(GUESTS))
 sys.path.insert(0, str(HERE))
-from judge import judge_leg, rig_directory
+from judge import judge_leg, rig_directory, transcript
 from run_install import command_for, prepare_package
 import uas_copy
 
@@ -295,19 +295,39 @@ class InstallTest(unittest.TestCase):
                 original = command_for(LEGS[base], *args)
                 self.assertEqual((original[0] + ["--uas-copy"], *original[1:]), variant)
 
+    def test_transcript_reads_ascii_and_utf16_receipts(self):
+        serial = self.root / "serial.log"
+        check = "R CHECK uas-copy PASS 67108864"
+        for encoding, bom in (("utf-16-le", b""), ("utf-16-le", b"\xff\xfe"),
+                              ("utf-16-be", b"\xfe\xff")):
+            with self.subTest(encoding=encoding, bom=bom):
+                serial.write_bytes(b"R SETUP OK\r\n" + bom + (check + "\r\n").encode(encoding)
+                                   + b"R END psw\r\nR partial")
+                self.assertEqual(["R SETUP OK", check, "R END psw"], transcript(serial))
+
+    def test_uas_copy_probes_only_ready_drives(self):
+        script = (HERE / "UASCOPY.VBS").read_text(encoding="ascii")
+        self.assertRegex(script, r'If drive\.IsReady Then\n'
+                                 r'\s+If fso\.FileExists\(drive\.DriveLetter & ":\\UASGATE\.ID"\) Then [^\n]+\n'
+                                 r'\s+End If')
+
     def test_uas_copy_needs_cold_boot_superspeed_and_host_hash(self):
-        for name in ("2000sp4-uas", "xp-x64-uas"):
-            with self.subTest(name=name):
+        for name, encoding in (("2000sp4-uas", "ascii"), ("xp-x64-uas", "ascii"),
+                               ("xp-x64-uas", "utf-16-le")):
+            with self.subTest(name=name, encoding=encoding):
                 leg, work, raw, record = self.fixture(name)
                 serial = raw / "serial-boot.log"
-                serial.write_text(serial.read_text() + "R CHECK uas-copy PASS 67108864\n", encoding="ascii")
+                with serial.open("ab") as log:
+                    log.write("R CHECK uas-copy PASS 67108864\r\n".encode(encoding))
                 (raw / "uas-boot.txt").write_text("boot", encoding="ascii")
                 usb = raw / "uas-usb.txt"
                 usb.write_text("Device 0.0, Port 2, Speed 5000 Mb/s, ID: installuas\n", encoding="ascii")
                 receipt = record["uas_copy"] = dict(bytes=64 << 20, rand_sha256=MARKER,
                                                     stick_readback_sha256={"UAS64.BIN": MARKER})
                 put_json(raw / "result.json", record)
-                self.assertEqual("PASS", judge_leg(leg, work, HASH, None)["verdict"])
+                outcome = judge_leg(leg, work, HASH, None)
+                self.assertEqual("PASS", outcome["verdict"], outcome)
+                self.assertIs(outcome["checks"]["uas-copy"], True)
                 usb.write_text(usb.read_text().replace("5000", "480"), encoding="ascii")
                 self.assertEqual("FAIL", judge_leg(leg, work, HASH, None)["verdict"])
                 usb.write_text(usb.read_text().replace("480", "5000"), encoding="ascii")

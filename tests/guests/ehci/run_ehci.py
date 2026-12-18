@@ -11,6 +11,7 @@ written and read back, and the image's own log.
                          --tool FOLDER --work FOLDER --port N
                          [--qemu EXE] [--layout qwerty|dvorak]
                          [--flavour qemu|release] [--device stick|uas] [--uas-pkg DIR]
+                         [--fail-start] [--tree RDCUTR32.EXE]
   python run_ehci.py check --dir FOLDER
 
 --package is a package's folder with nt-x86\\rdcuehci.inf and
@@ -53,10 +54,12 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 import qemuguest as q      # noqa: E402
 import screens             # noqa: E402
 import ehci_eval as E      # noqa: E402
+from rigcore import sfr    # noqa: E402
 
 GUEST = os.path.join(HERE, 'guest')
 
@@ -163,7 +166,7 @@ class Rig(object):
         for path in uas:
             shutil.copy(path, os.path.join(m, 'PKG', os.path.basename(path)))
         if self.a.tree:
-            # Design record 0255: the USB Tree, whose settings the read start lists and sets.
+            # The Tree for the settings or failed-start reading.
             shutil.copy(self.a.tree, os.path.join(m, 'RDCUTR32.EXE'))
         rnd = random.Random()
         copy_bytes = getattr(self.a, 'copy_mib', 1) << 20
@@ -174,6 +177,8 @@ class Rig(object):
         with open(os.path.join(src, 'TESTDATA.BIN'), 'wb') as f:
             f.write(rnd.randbytes(copy_bytes))
         shutil.copy(os.path.join(src, 'TESTDATA.BIN'), os.path.join(m, 'RDATA'))
+        if self.a.fail_start:
+            open(os.path.join(m, 'FAILSTART.TXT'), 'wb').close()
         if getattr(self.a, 'poll_only', False):
             open(os.path.join(m, 'POLL.TAG'), 'wb').close()
         self.medium = m
@@ -382,7 +387,7 @@ class Rig(object):
         END and POWEROFF in this start and was seen to switch off; the
         lines alone are the request, not the switch-off."""
         self.serial = os.path.join(self.dir, 'serial-%s.log' % tag)
-        if phase == 'read':
+        if phase in ('read', 'failstart'):
             self.read_boots.append(tag)
         proc = self.start(tag)
         w = screens.Watcher(self.qmp, self.layout, 'xp', self.shots, self.note,
@@ -422,7 +427,13 @@ class Rig(object):
                 if any(l.startswith('EH POWEROFF') for l in lines):
                     break
                 if time.time() - last_look > 8:
-                    w.look()
+                    try:
+                        w.look()
+                    except (OSError, q.QmpError):
+                        if proc.poll() is None:
+                            raise
+                        # Shutdown can close QMP during a wizard capture.
+                        break
                     last_look = time.time()
                     if w.boot:
                         # The guest restarted mid-phase (a driver install
@@ -436,7 +447,11 @@ class Rig(object):
                     self.note('%s: 1800 s after the phase started' % tag)
                     break
                 time.sleep(2)
-            poweroff = any(l.startswith('EH POWEROFF') for l in q.serial_lines(self.serial, 'EH '))
+            # The guest can finish while the watcher is inside QMP.
+            lines = q.serial_lines(self.serial, 'EH ')
+            for l in lines[seen:]:
+                self.note('guest: ' + l)
+            poweroff = any(l.startswith('EH POWEROFF') for l in lines)
             # QEMU that ended by itself counts as the switch-off only on
             # exit 0; a crash after POWEROFF is not a shutdown seen.
             qemu_ended = E.clean_exit(proc.poll())
@@ -483,8 +498,9 @@ class Rig(object):
         install = self.attempts('b1', 'install')
         self.note('install: %s' % ('ended' if install else 'did not end'))
         if install:
-            read = self.attempts('b2', 'read')
-            self.note('read: %s' % ('ended' if read else 'did not end'))
+            phase = 'failstart' if self.a.fail_start else 'read'
+            read = self.attempts('b2', phase)
+            self.note('%s: %s' % (phase, 'ended' if read else 'did not end'))
         return self.finish()
 
     def attempts(self, tag, phase):
@@ -513,11 +529,11 @@ class Rig(object):
 
     # ------------------------------------------------------------ the record
 
-    def logs(self):
+    def logs(self, boots):
         """Every EH LOG-BEGIN ... EH LOG-END block of every start, by name
         (a name seen twice keeps both, the later under name#2)."""
         out = {}
-        for tag in self.boots:
+        for tag in boots:
             try:
                 with open(os.path.join(self.dir, 'serial-%s.log' % tag), 'rb') as f:
                     text = f.read().decode('latin-1').replace('\x00', '')
@@ -559,11 +575,13 @@ class Rig(object):
                     debug[tag] = f.read().decode('latin-1')
             except OSError:
                 debug[tag] = ''
-        back = self.readback()
+        back = None if self.a.fail_start else self.readback()
         want = q.sha256_file(os.path.join(self.medium, 'RDATA', 'RAND.BIN'))
-        read_lines = []
-        if self.read_boots:
-            read_lines = q.serial_lines(os.path.join(self.dir, 'serial-%s.log' % self.read_boots[-1]), 'EH ')
+        read_boot = self.read_boots[-1] if self.read_boots else None
+        read_lines = q.serial_lines(os.path.join(self.dir, 'serial-%s.log' % read_boot), 'EH ') if read_boot else []
+        # Failed-start evidence must come from one read attempt.
+        log_boots = ([b for b in self.boots if b not in self.read_boots or b == read_boot]
+                     if self.a.fail_start else self.boots)
         rec = {
             'profile': self.a.guest,
             'device': self.a.device,
@@ -578,14 +596,17 @@ class Rig(object):
             'tokens': self.tokens,
             'lines': serial,
             'read_lines': read_lines,
-            'read_boot': self.read_boots[-1] if self.read_boots else None,
+            'read_boot': read_boot,
             'shutdowns': dict(self.offs),
             'qemu_exits': dict(self.exits),
-            'logs': self.logs(),
+            'logs': self.logs(log_boots),
             'debugcon': debug,
             'qemu_args': self.qemu_args('<tag>'),
             'layout': self.layout,
         }
+        if self.a.fail_start:
+            rec['fail_start'] = True
+            rec['sfr_version'] = sfr.repo_version(os.path.join(HERE, '..', '..', '..'))
         res = E.evaluate(rec)
         rec['checks'] = res
         rec['verdict'] = E.verdict(res)
@@ -661,7 +682,10 @@ def main():
     o.add_argument('--poll-only', action='store_true',
                    help='set RdcUsbInterruptMode to 2 in the XP controller driver key (requires qemu flavour)')
     o.add_argument('--flavour', choices=('qemu', 'release'), default='qemu')
-    o.add_argument('--tree', help='RDCUTR32.EXE: the read start lists and sets the settings (design record 0255)')
+    o.add_argument('--tree', help='RDCUTR32.EXE for the settings or failed-start report reading')
+    o.add_argument('--fail-start', action='store_true',
+                   help="XP with the qemu package: fail the EHCI's next start, read its record and optional "
+                        "Tree report, then restart the controller and read both again (design record 0261)")
     c = sub.add_parser('check')
     c.add_argument('--dir', required=True)
     a = ap.parse_args()
@@ -669,6 +693,8 @@ def main():
         return check(a)
     if a.poll_only and a.flavour == 'release':
         ap.error('--poll-only requires --flavour qemu')
+    if a.fail_start and (a.guest != 'xp' or a.flavour != 'qemu' or a.device != 'stick' or a.poll_only):
+        ap.error('--fail-start requires XP and the qemu flavour, without --device uas or --poll-only')
     start_names('b1', a.starts)
     if a.device == 'uas':
         uas_files(a.uas_pkg)

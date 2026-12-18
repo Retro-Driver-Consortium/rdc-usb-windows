@@ -17,6 +17,11 @@
   "gone": [
     "x98-uninstall"
   ],
+  "giveup": [
+    "giveup-read",
+    "node-removed-at-giveup",
+    "retry-finishes"
+  ],
   "single": [
     "single-run"
   ]

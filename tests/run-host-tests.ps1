@@ -126,7 +126,7 @@
 # And of the staged INFs, confirmed plan steps and results on the four
 # installer routes when the EHCI box acts, test_ehcistage (design record
 # 0002, sections 8.13 and 8.15), with fixtures for Windows I/O.
-# test_ehcipci runs the EHCI PCI PDO write and completion against a fake bus.
+# test_ehcipci runs the EHCI PCI PDO write and window services against fake hardware.
 # test_ehciiso runs the WDM isochronous request and bounce cache against
 # the core contract with a fake pipe (design record 0016, section 16).
 # And of the install on NT 3.1 to 4.0 under rdc-winwdm, test_ntinst
@@ -252,6 +252,12 @@ if (-not $CheckStage -and $Suite -in @("", "t_drafts")) {
     & (Join-Path $Root "tests\host\t_drafts.ps1") -Root $Root
     if ($Suite -eq "t_drafts") { exit 0 }
 }
+$selected = $Suite -split ","
+# The native Windows 95 network INF check also needs only source text.
+if (-not $CheckStage -and ($Suite -eq "" -or $selected -contains "check_w95_net_inf")) {
+    & (Join-Path $Root "tests\host\check_w95_net_inf.ps1") -Root $Root
+    if (@($selected -ne "check_w95_net_inf").Count -eq 0) { exit 0 }
+}
 $gateRuns = @()
 $releaseGateTests = @()
 if (-not $CheckStage -and $Suite -eq "") {
@@ -271,6 +277,7 @@ if (-not $CheckStage -and $Suite -eq "") {
         "tests\guests\rigcore\test_catalogue.py",
         "tests\guests\rigcore\test_stuck.py",
         "tests\guests\rigcore\test_rawlog.py",
+        "tests\guests\rigcore\test_sfr.py",
         "tests\test-stamp-pe.py"
     )
 }
@@ -386,7 +393,7 @@ $suites = @(
     @{ Name = "test_ehciiso"; Src = "/I..\coreinc test_ehciiso.c" },
     @{ Name = "test_ehcipci"; Src = "/I..\ehciinc test_ehcipci.c" },
     @{ Name = "test_stk"; Src = "test_stk.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_wizcomponents"; Src = "test_wizcomponents.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_wiz_lay.c"; WindowsHeaders = $true
+    @{ Name = "test_wizcomponents"; Src = "test_wizcomponents.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_wiz_lay.c"; WindowsHeaders = $true
        Resource = @("test_wizcomponents.rc", "wizcomponents_dialog.rc", "..\installer\rdcuwiz_res.h") },
     @{ Name = "test_wizchoices"; Src = "test_wizchoices.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_fnj"; Src = "/Ifakewin test_fnj.c" },
@@ -410,11 +417,14 @@ $suites = @(
     @{ Name = "test_plat"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_plat.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platp"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_platp.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platctl"; Src = "test_platctl.c" },
+    @{ Name = "test_hcdmap"; Src = "/I..\include test_hcdmap.c ..\wdm\rdcu_wsvc_pure.c" },
     @{ Name = "test_hcddrain"; Src = "/I..\coreinc /I..\include test_hcddrain.c" },
     @{ Name = "test_platxhci"; Src = "test_platxhci.c" },
     @{ Name = "test_hlpr"; Src = "test_hlpr.c" },
     @{ Name = "test_xhci_keepbot"; Src = "/I..\coreinc /I..\corebot test_xhci_keepbot.c ..\corebot\xhci_bot.c" },
     @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
+    @{ Name = "test_xhci_start"; Src = "/I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_xhci_start_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_xhci_work"; Src = "/I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
     @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
     @{ Name = "test_xhci_fdo_work"; Src = "/I. /I..\coreinc test_xhci_fdo_work.c"; Amd64 = $true },
@@ -431,9 +441,10 @@ $suites = @(
     @{ Name = "test_net_upq_qemu"; Src = "/DNDIS50_MINIPORT /DXHCI_FLAVOUR_QEMU /I..\include test_net_upq.c ..\wdm\net\rdcu_net_upq.c" },
     @{ Name = "test_n3w95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3w95.c ..\src\wdm\net\ndisn\rdcu_95_main.c ..\src\wdm\net\ndisn\rdcu_95_data.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
     @{ Name = "test_n3lk95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3lk95.c ..\src\wdm\net\ndisn\rdcu_nc_lookup_95.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
-    @{ Name = "test_n3mbox"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbox.c ..\src\vxd\pfw\rdcu_pfw_mbox.c ..\src\vxd\pfw\rdcu_pfw_data.c" },
+    @{ Name = "test_n3mbox"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbox.c ..\src\vxd\pfw\rdcu_pfw_mbox.c ..\src\vxd\pfw\rdcu_pfw_data.c ..\src\vxd\pfw\rdcu_pfw.c ..\src\vxd\pfw\rdcu_pfw_scan.c ..\src\vxd\pfw\rdcu_pfw_line.c ..\src\vxd\pfw\rdcu_pfw_ids.c" },
     @{ Name = "test_n3mbx95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbx95.c ..\src\wdm\net\ndisn\rdcu_nc_lookup_95.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
     @{ Name = "test_n5fe"; Src = "/Inative test_n5fe.c" },
+    @{ Name = "test_n5_vmm"; WindowsHeaders = $true; Optimize = $true; Src = "/Oy- /Inative test_n5_vmm.c" },
     @{ Name = "test_n5_open"; Src = "/DXHCI_FLAVOUR_RELEASE /DNDIS50_MINIPORT /UXHCI_HOST_TEST /I.\fakentddk /I..\include test_n5_open.c ..\wdm\net\rdcu_net_upq.c ..\include\cm\net_frame.c" },
     @{ Name = "test_n5_open_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /DNDIS50_MINIPORT /UXHCI_HOST_TEST /I.\fakentddk /I..\include test_n5_open.c ..\wdm\net\rdcu_net_upq.c ..\include\cm\net_frame.c" },
     @{ Name = "test_cmif"; Src = "/UXHCI_HOST_TEST /DNDIS50_MINIPORT /DXHCI_FLAVOUR_RELEASE /I.\fakentddk /I..\include test_cmif.c ..\wdm\net\rdcu_net_cmif.c" },
@@ -506,9 +517,10 @@ $suites = @(
 )
 
 if ($Suite -ne "") {
-    $selected = $Suite -split ","
+    $suiteNames = $suites.Name
+    if (-not $CheckStage) { $suiteNames += "check_w95_net_inf" }
     foreach ($name in $selected) {
-        if ($suites.Name -notcontains $name) { throw "Unknown host suite: $name" }
+        if ($suiteNames -notcontains $name) { throw "Unknown host suite: $name" }
     }
     $suites = @($suites | Where-Object { $selected -contains $_.Name })
 }
@@ -534,6 +546,10 @@ $testDir = Join-Path $stage "test"
 if ($LASTEXITCODE -ne 0) { throw "installer route staging failed" }
 & python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
 if ($LASTEXITCODE -ne 0) { throw "EHCI and wizard upgrade route staging failed" }
+if ($suites.Name -contains "test_xhci_start" -or $suites.Name -contains "test_xhci_start_qemu") {
+    & $python -B (Join-Path $Root "tests\host\run-xhci-start.py") --stage-only --work $testDir
+    if ($LASTEXITCODE -ne 0) { throw "xHCI start route staging failed" }
+}
 
 # The EHCI PDO fixture uses the same contract as the EHCI driver.
 $ehciPin = @(Get-Content -LiteralPath (Join-Path $Root "src\wdm\ehci\core.commit") |
@@ -628,7 +644,7 @@ foreach ($m in @("rdcu_hcd_ctl.c", "rdcu_hcd_urb.c", "net\ndis5\rdcu_n5_main.c",
 }
 # test_isofill reads the transfer fill's packet lengths (core record 0063,
 # question 1374). test_hcdperf reads the transfer gates and URB layout.
-foreach ($m in @("rdcu_hcd_io.c", "rdcu_hcd.h")) {
+foreach ($m in @("rdcu_hcd_io.c", "rdcu_hcd.h", "rdcu_hcdmap.h")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
 }
 # The bus driver's other files that test_platxhci reads for their uses of
@@ -728,7 +744,8 @@ if ($suites.Name -contains "test_n5_open" -or $suites.Name -contains "test_n5_op
     $n5Stage = Join-Path $netStage "ndis5"
     [void](New-Item -ItemType Directory -Path $n5Stage -Force)
     Copy-Item -LiteralPath (Join-Path $n5Source "rdcunet.h"),
-        (Join-Path $n5Source "rdcu_n5_trace.h") -Destination $n5Stage
+        (Join-Path $n5Source "rdcu_n5_trace.h"),
+        (Join-Path $n5Source "rdcu_n5_fe.h") -Destination $n5Stage
     Copy-Item -LiteralPath (Join-Path $cmTo "net_frame.h") -Destination $netStage
 }
 $ncStage = Join-Path $netStage "ndisn"
@@ -767,11 +784,12 @@ foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root "tests\host") -File) 
 # Native NDIS tests use the source-relative includes from their original layout.
 $nativeTestStage = Join-Path $testDir "native"
 [void](New-Item -ItemType Directory -Path $nativeTestStage -Force)
-foreach ($name in @("test_n3w95", "test_n3lk95", "test_n3mbox", "test_n3mbx95", "test_n5fe")) {
+foreach ($name in @("test_n3w95", "test_n3lk95", "test_n3mbox", "test_n3mbx95", "test_n5fe", "test_n5_vmm")) {
     Copy-Item -LiteralPath (Join-Path $Root "tests\host\$name.c") -Destination $nativeTestStage
 }
 foreach ($path in @(
     "include\rdcu_version.h",
+    "vxd\pfw\rdcu_pfw.c", "vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_ids.c",
     "vxd\pfw\rdcu_pfw.h", "vxd\pfw\rdcu_pfw_data.c", "vxd\pfw\rdcu_pfw_scan.h",
     "vxd\pfw\rdcu_pfw_mbox.c", "vxd\pfw\rdcu_pfw_mbox.h", "vxd\pfw\rdcu_pfw_stubs.h",
     "vxd\pfw\rdcu_pfw_vmm.h", "wdm\rdcu_cmnet.h",
@@ -882,6 +900,35 @@ foreach ($part in @(
     if ($block.Count -ne 1) { throw "HCD performance fixture: $($part.Name)" }
     Set-Content -LiteralPath (Join-Path $testDir $part.Name) -Value $block[0].Value -Encoding Ascii
 }
+# Compile the DMA map pump and drain against scheduler and HAL fakes.
+$mapParts = @()
+foreach ($part in @(
+    @{ Source = (Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd.h") -Raw);
+       Pattern = '(?m)^#define HCD_MAP_PHASE_[^\r\n]+'; Count = 3 },
+    @{ Source = $dmaSource; Pattern = '(?m)^#define HCD_MAP_QUARANTINE_ROUNDS[^\r\n]+'; Count = 1 }
+)) {
+    $found = [regex]::Matches($part.Source, $part.Pattern)
+    if ($found.Count -ne $part.Count) { throw "DMA map pump constants" }
+    $mapParts += $found.Value
+}
+foreach ($name in @("hcdUxVa", "hcdMapProcessor", "hcdMapQueueDone", "hcdMapPumpHandOff", "hcdMapPump", "hcdMapStart",
+    "hcdMapDoneDpc", "hcdMapDpc", "HcdDmaMapKick", "hcdMapExecute", "HcdDmaUxQueue",
+    "HcdDmaUxUnmap", "HcdDmaMapDrain")) {
+    $found = [regex]::Matches($dmaSource, "(?ms)^[\w ]+ $name\([^;{}]*\)\s*\{.*?^\}")
+    if ($found.Count -ne 1) { throw "DMA map pump function: $name" }
+    $mapParts += $found[0].Value
+}
+Set-Content -LiteralPath (Join-Path $testDir "test_hcdmap.inc") -Value $mapParts -Encoding Ascii
+
+$pumpDispatch = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_urb.c") -Raw
+$candidate = [regex]::Matches($pumpDispatch, '(?ms)^static ULONG hcdMapPumpCandidate\([^;{}]*\)\s*\{.*?^\}')
+$eligibility = [regex]::Matches($uxSource, '(?m)^        u->PumpOk = [^\r\n]+;')
+if ($candidate.Count -ne 1 -or $eligibility.Count -ne 1) { throw "DMA map pump eligibility fixture" }
+Set-Content -LiteralPath (Join-Path $testDir "test_hcdmap_eligibility.inc") -Encoding Ascii -Value @(
+    $candidate[0].Value, "static VOID set_pump_eligibility(PHCD_URB_XFER u, ULONG pumpCandidate, ULONG pipeType)",
+    "{", $eligibility[0].Value, "}"
+)
+
 $found = [regex]::Matches($dmaSource, '(?ms)^VOID HcdDmaAdapterClose\([^;{}]*\)\s*\{.*?^\}')
 if ($found.Count -ne 1) { throw "xHCI DMA adapter close test function" }
 Set-Content -LiteralPath (Join-Path $testDir "xhci_dma_close.h") -Value $found[0].Value -Encoding Ascii
@@ -1049,12 +1096,12 @@ $ehciOs = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\ehci\rdcu_ehci_os.c")
 $powerHeader = [regex]::Match($pnpSource, '(?ms)^#define EHCI_PCI_BUS_MASTER[^\n]+\n.*?^\} EHCI_POWER_HEADER;')
 if (!$powerHeader.Success) { throw "EHCI power: missing PCI header definitions" }
 $watchdog = @(
-    $powerHeader.Value
     foreach ($name in @("Isr", "IntSyncGate", "IntSync", "IntMaskLine", "IntDisconnect", "IntConnect", "IntCompletions",
                         "IntObserve", "IntBaseline", "IntRestoreLine", "IntWatch",
                         "PowerHeader", "ReadPowerHeader", "IntDropForDx", "PmState", "PowerAtStart",
-                        "HeaderOk", "IntReturnFromDx", "IntLineActive", "RdcuEhciPollAll", "IntWatchAll", "WorkAll",
-                        "HcClose", "IntFinalMask", "HcStopCore", "HcStop", "HcSuspend", "HcResume", "HcRelease", "HcStart")) {
+                        "HeaderCheck", "IntRearmAfterDx", "IntReturnFromDx", "IntLineActive", "RdcuEhciPollAll", "IntWatchAll", "WorkAll",
+                        "HcClose", "IntFinalMask", "HcStopCore", "HcStop", "HcSuspend", "HcResume", "HcRelease", "HcStart",
+                        "RunSteps", "StopPresent", "WakeHandle")) {
         Get-EhciBody $pnpSource $name
     }
 )
@@ -1070,6 +1117,7 @@ $reader = $reader.Replace("static ULONG EhciSmbusAnswer(ULONG Default);", "")
     @(($reader, (Get-EhciBody $ehciOs "RdcuEhciOsIrqPreference") -join "`n") -split "`n"),
     [Text.Encoding]::ASCII)
 $callers = @(
+    $powerHeader.Value
     foreach ($period in @("POLL_PERIOD_MS", "WORKER_PERIOD_MS")) {
         $define = [regex]::Match($pnpSource, ('(?m)^#define ' + $period + '\s+\d+$'))
         if (!$define.Success) { throw "EHCI callers: missing $period" }

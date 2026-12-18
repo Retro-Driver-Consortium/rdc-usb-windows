@@ -11,12 +11,15 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
+CUT = runpy.run_path(str(HERE / "release-cut.py"))
+PACK = CUT["PACK"]
 SUITES = ("stress", "upgrade", "install")
 # The upgrade suite's native legs need the previous release; the release makes them blocking.
 NATIVE_UPGRADE = ("98se-upg", "98se-uas", "xp-upg", "7x64-uas", "10x64-restage")
@@ -44,10 +47,17 @@ def previous_manifest_digest(archive):
         return hashlib.sha256(zf.read(names[0]).replace(b"\r\n", b"\n")).hexdigest()
 
 
+def cut_downloads(out, meta):
+    try:
+        version = CUT["cut_version"](meta)
+    except ValueError as error:
+        raise GateError(str(error)) from error
+    return [out / "downloads" / name for name in PACK["download_files"](version)]
+
+
 def load_cut(out, rehearsal=False):
-    meta = json.loads((out / "cut.json").read_text(encoding="ascii"))
-    version = meta["version"]
-    archive = out / "downloads" / f"rdc-usb-windows-{version}.zip"
+    meta = CUT["load_meta"](out)
+    archive, *sidecars_and_images = cut_downloads(out, meta)
     require(archive.is_file(), f"The cut has no signed download {archive}")
     if rehearsal:
         # A dry-run cut signed with the test key: the guests run, nothing is recorded.
@@ -57,6 +67,9 @@ def load_cut(out, rehearsal=False):
         require(not meta["dry_run"] and meta["sign"] != "None",
                 "Guest gates run on the signed ZIP of a real cut (a dry run has none to record)")
         require(meta.get("gates") == "GATES PENDING", f"The cut's gates are {meta.get('gates')}, not pending")
+    if len(sidecars_and_images) > 1:
+        for path in sidecars_and_images:
+            require(path.is_file() and path.stat().st_size, f"The cut has no complete signed download: {path}")
     payload = Path(meta["root"]) / "out/dl/base/release"
     require(payload.is_dir(), f"The unsigned base download {payload} is missing")
     return meta, archive, payload
@@ -201,8 +214,8 @@ def main(argv=None):
         args.previous = args.previous.resolve()
         require(args.previous.is_file(), f"Previous release {args.previous} is missing")
     if args.plan_only:
-        meta = json.loads((out / "cut.json").read_text(encoding="ascii"))
-        archive = out / "downloads" / f"rdc-usb-windows-{meta['version']}.zip"
+        meta = CUT["load_meta"](out)
+        archive = cut_downloads(out, meta)[0]
         payload = Path(meta["root"]) / "out/dl/base/release"
     else:
         meta, archive, payload = load_cut(out, args.rehearsal)

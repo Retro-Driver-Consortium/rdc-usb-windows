@@ -4,6 +4,7 @@
 #include <string.h>
 #include "test_harness.h"
 #include "../installer/rdcu_inst_eng.h"
+#include "../installer/rdcu_inst_stk.h"
 #include "../installer/rdcu_wiz_lay.h"
 #include "../installer/rdcuwiz_res.h"
 
@@ -19,7 +20,11 @@ static int compGap;
 static char storShort[200];
 static RECT st_rect(HWND d, HWND c);
 
+#ifdef _WIN64
+static INT_PTR CALLBACK st_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+#else
 static BOOL CALLBACK st_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+#endif
 {
     (void)dlg;
     (void)msg;

@@ -41,6 +41,10 @@
  * more, and the Windows 2000 DDK's libraries do not provide one. */
 #define HCD_LOG_CHUNK 256
 
+#if defined(XHCI_FLAVOUR_QEMU) && defined(XHCI_DBG_E9)
+static VOID xhciDbgPortLine(const char *line, ULONG len);
+#endif
+
 /*
  * The DebugView sink. "%s" rather than the bytes as the format, because the
  * ring holds fields a device produced and a stray '%' would read the stack.
@@ -61,6 +65,12 @@ RDCU_U32 HcdLogEmit(PHCD_CONTROLLER hc, const RDCU_U8 *bytes, RDCU_U32 count)
         line[i] = bytes[i];
     }
     line[i] = 0;
+#if defined(XHCI_FLAVOUR_QEMU) && defined(XHCI_DBG_E9)
+    if (hc->QemuBmeTrace && RdcuPlatIsVmm()) {
+        xhciDbgPortLine((const char *)line, count);
+        return count;
+    }
+#endif
     DbgPrint("%s", (const char *)line);
     return count;
 }

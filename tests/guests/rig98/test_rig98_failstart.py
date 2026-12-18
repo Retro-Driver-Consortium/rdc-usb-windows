@@ -1,5 +1,5 @@
 """Host tests of failed-start snapshots, reports and login file checks.
-Run with python -B -I; no guest."""
+Run with python -I -B; no guest."""
 import os
 import sys
 import unittest
@@ -13,8 +13,8 @@ from rigcore import sfr        # noqa: E402
 VER = sfr.version_word(0, 1, 7, 0)
 
 
-def rec(step, status, detail, text, flags, attempt, bar=True):
-    w = [0x52465352, 1, 96, 1, VER, step, status, detail, 0,
+def rec(step, status, detail, text, flags, attempt, bar=True, driver=sfr.DRV_XHCI):
+    w = [0x52465352, 1, 96, driver, VER, step, status, detail, 0,
          0xFEBF0000 if bar else 0, 0, 0x4000 if bar else 0, 11 if bar else 0, 0x93 if bar else 0, flags, attempt]
     return b''.join(x.to_bytes(4, 'little') for x in w) + text + b'\0' * (32 - len(text))
 
@@ -35,16 +35,20 @@ def hexval(b):
     return '\r\n'.join(parts + [line])
 
 
-def snap(problem, status, record):
+def snap(problem, status, record, kind='xhci'):
     pci = ('[HKEY_LOCAL_MACHINE\\Enum\\PCI\\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\\BUS_00&DEV_04&FUNC_00]\r\n'
            '"Driver"="USB\\\\0001"\r\n')
     cls = '[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Class\\USB\\0001]\r\n"DriverDesc"="x"\r\n'
     if record is not None:
         cls += hexval(record) + '\r\n'
+    status_bytes = ','.join('%02x' % b for b in status.to_bytes(4, 'little'))
     dyn = ('[HKEY_DYN_DATA\\Config Manager\\Enum\\C29A1234]\r\n'
            '"HardWareKey"="PCI\\\\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\\\\BUS_00&DEV_04&FUNC_00"\r\n'
-           '"Problem"=hex:%02x,00,00,00\r\n"Status"=hex:%02x,00,00,00\r\n' % (problem, status))
-    return {'enum-pci': pci, 'class-usb': cls, 'dyn': dyn}
+           '"Problem"=hex:%02x,00,00,00\r\n"Status"=hex:%s\r\n' % (problem, status_bytes))
+    c = rig.ev.CONTROLLERS[kind]
+    hw = 'VEN_%s&DEV_%s' % c['ids']
+    return {'enum-pci': pci.replace('VEN_1B36&DEV_000D', hw), 'class-usb': cls.replace('"x"', '"%s"' % c['desc']),
+            'dyn': dyn.replace('VEN_1B36&DEV_000D', hw)}
 
 
 FREP = (
@@ -77,10 +81,8 @@ class StickTrace(unittest.TestCase):
     def test_trace_preserves_the_keyboard_and_stick(self):
         from types import SimpleNamespace
 
-        reading = rig.Rig.__new__(rig.Rig)
-        reading.a = SimpleNamespace(controller='ich9', msd_trace=False)
-        reading.dir = 'run'
-        reading.real = None
+        reading = rig.Rig(SimpleNamespace(controller='ich9', guest='98se', stick_rw='drive',
+                                          work='run', msd_trace=False))
         normal = reading.boot_args('use', True)
         reading.a.msd_trace = True
         traced = reading.boot_args('use', True)
@@ -134,15 +136,96 @@ class FailStartRows(unittest.TestCase):
         self.assertIsNone(rig.fault_value(other + '"RdcUsbQemuStartFailLate"=dword:00000001\r\n'))
 
 
+class EhciFailStartRows(unittest.TestCase):
+    def test_failed_door_has_the_shared_log_without_controller_identity(self):
+        kind = 'ich9'
+        failed = rec(14, 0xC0000001, 3, b'other', 0x80000003, 1, driver=sfr.DRV_EHCI)
+        cleared = rec(0, 0, 0, b'cleared', 0x80000000, 0, bar=False, driver=sfr.DRV_EHCI)
+        fsnap = snap(10, 2, failed, kind)
+        csnap = snap(0, 0x0B, cleared, kind)
+        desc = rig.ev.CONTROLLERS[kind]['desc']
+        frep = FREP.replace('QEMU xHCI', desc).replace('rdcuxhci', 'rdcuehci').replace(
+            '  Controller:  xHCI, PCI 1B36:000D', "  The driver's lines, oldest first:\r\n  (empty)")
+        crep = CREP.replace('QEMU xHCI', desc).replace('rdcuxhci', 'rdcuehci').replace(
+            'Controller:  xHCI, PCI 1B36:000D', 'Controller:  EHCI, PCI 8086:293A')
+        self.assertEqual(rig.ev.check_install(kind, fsnap)['status'], 'PASS')
+        self.assertEqual({r['status'] for r in rig.fail_rows(kind, fsnap, frep, csnap, crep, VER)}, {'PASS'})
+        self.assertEqual(rig.collect_row(frep, kind, fsnap)['status'], 'PASS')
+
+        for snapshot, report, check in (
+            (snap(10, 2, FAILED, kind), frep, 'fail-record'),
+            (fsnap, frep.replace('Driver log (rdcuehci)', 'Driver log (rdcuxhci)'), 'fail-tree'),
+            (fsnap, frep.replace("The driver's lines, oldest first:", 'The log could not be read'), 'fail-door-log'),
+        ):
+            statuses = {r['name']: r['status'] for r in rig.fail_rows(kind, snapshot, report, csnap, crep, VER)}
+            self.assertEqual(statuses[check], 'FAIL')
+
+    def test_core_fault_and_altered_copies(self):
+        kind = 'ich9'
+        detail = 0xFFFFFFF3
+        failed = rec(13, 0xC0000182, detail, b'controller initialisation', 0x80000003, 1,
+                     driver=sfr.DRV_EHCI)
+        cleared = rec(0, 0, 0, b'cleared', 0x80000000, 0, bar=False, driver=sfr.DRV_EHCI)
+        fsnap, csnap = snap(10, 2, failed, kind), snap(0, 0x0B, cleared, kind)
+        desc = rig.ev.CONTROLLERS[kind]['desc']
+        frep = FREP.replace('QEMU xHCI', desc).replace('rdcuxhci', 'rdcuehci').replace(
+            '  Controller:  xHCI, PCI 1B36:000D', "  The driver's lines, oldest first:\r\n  (empty)").replace(
+            'another step of the start failed.', "the controller's initialisation failed.").replace(
+            "the test build's RdcUsbQemuStartFailLate", 'code -13')
+        crep = CREP.replace('QEMU xHCI', desc).replace('rdcuxhci', 'rdcuehci').replace(
+            'Controller:  xHCI, PCI 1B36:000D', 'Controller:  EHCI, PCI 8086:293A')
+
+        def read(snapshot, report, debugcon='', core_fail=True):
+            return {r['name']: r['status'] for r in
+                    rig.fail_rows(kind, snapshot, report, csnap, crep, VER, core_fail=core_fail, debugcon=debugcon)}
+
+        self.assertEqual(set(read(fsnap, frep).values()), {'PASS'})
+        self.assertEqual(rig.collect_row(frep, kind, fsnap, core_fail=True)['status'], 'PASS')
+
+        deferred_snap = snap(33, 0x199866C6, failed, kind)
+        deferred_report = frep.replace('Problem code:  10', 'Problem code:  33').replace('(Code 10)', '(Code 33)')
+        self.assertEqual(read(deferred_snap, deferred_report)['fail-tree'], 'PASS')
+        deferred = 'usbnt: controller take-over deferred: registers at febf1000, VMM state 00000000\n'
+        reported = 'usbnt: power: the controller at febf1000 is reported failed\n'
+        debugcon = deferred + reported
+        self.assertEqual(set(read(deferred_snap, deferred_report, debugcon).values()), {'PASS'})
+        self.assertEqual(rig.collect_row(deferred_report, kind, deferred_snap, core_fail=True)['status'], 'PASS')
+        for altered_log in (reported, deferred, ''):
+            with self.subTest(debugcon=altered_log):
+                self.assertEqual(read(deferred_snap, deferred_report, altered_log)['fail-code'], 'FAIL')
+        started_snap = snap(33, 0x199866CE, failed, kind)
+        self.assertEqual(read(started_snap, deferred_report, debugcon)['fail-code'], 'FAIL')
+        self.assertEqual(read(deferred_snap, deferred_report, debugcon, core_fail=False)['fail-code'], 'FAIL')
+        for old, new in (('Problem code:  33', 'Problem code:  10'), ('(Code 33)', '(Code 10)')):
+            with self.subTest(field=old):
+                altered = deferred_report.replace(old, new)
+                self.assertEqual(read(deferred_snap, altered, debugcon)['fail-tree'], 'FAIL')
+                self.assertEqual(rig.collect_row(altered, kind, deferred_snap, core_fail=True)['status'], 'FAIL')
+        for word in (5, 6, 7):
+            changed = failed[:4 * word] + bytes(4) + failed[4 * word + 4:]
+            self.assertEqual(read(snap(10, 2, changed, kind), frep)['fail-record'], 'FAIL')
+        self.assertEqual(read(snap(3, 2, failed, kind), frep)['fail-code'], 'FAIL')
+        altered = frep.replace('code -13', 'code -130')
+        self.assertEqual(read(fsnap, altered)['fail-tree'], 'FAIL')
+        self.assertEqual(rig.collect_row(altered, kind, fsnap, core_fail=True)['status'], 'FAIL')
+        reg = ('[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\RdcUsb]\r\n'
+               '"RdcUsbQemuStartFailLate"=dword:00000001\r\n'
+               '"RdcUsbQemuCoreFail"=dword:00000000\r\n')
+        self.assertEqual(rig.fault_value(reg, 'RdcUsbQemuCoreFail'), 0)
+        self.assertEqual(rig.fault_value(reg), 1)
+
+
 class CollectedReport(unittest.TestCase):
+    snapshot = snap(10, 2, FAILED)
+
     def test_report_passes(self):
-        self.assertEqual(rig.collect_row(FREP)['status'], 'PASS')
+        self.assertEqual(rig.collect_row(FREP, 'xhci', self.snapshot)['status'], 'PASS')
 
     def test_report_requires_origin_and_ordered_sections(self):
         for body in (FREP.replace("Setup's log", ''), FREP.replace('Made by: /report', 'Made by: File > Save Report')):
             with self.subTest(body=body):
-                self.assertEqual(rig.collect_row(body)['status'], 'FAIL')
-        self.assertEqual(rig.collect_row('')['status'], 'not read')
+                self.assertEqual(rig.collect_row(body, 'xhci', self.snapshot)['status'], 'FAIL')
+        self.assertEqual(rig.collect_row('', 'xhci', self.snapshot)['status'], 'not read')
 
 
 class LoginNoFile(unittest.TestCase):

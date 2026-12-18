@@ -315,6 +315,11 @@ class Keyguard:
         self.next_poll = time.monotonic() + 10
         note(f"keyguard: {title}; {action}; {evidence}")
 
+    def wizard_screen(self):
+        """Read the Windows 2000 wizard on the live display without answering it."""
+        screen = q.grab(self.port, self.scratch)
+        return screen if active_title(screen, self.nt) == "Found New Hardware Wizard" else None
+
     def confirm(self, title):
         return active_title(q.grab(self.port, self.scratch), self.nt) == title
 

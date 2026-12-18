@@ -71,6 +71,7 @@ ENTRIES = {
         Entry("copy-files", "9x-copy", "path", "Copy files from: edit field, type the source path"),
         Entry("insert-disk", "9x-insert", "ret"),
         Entry("insert-disk-copy", "9x-insert-copy", "path"),
+        Entry("unsafe-removal", "9x-unsafe-removal", "ret", "Windows Me: Unsafe Removal of Device, OK"),
         Entry("disk-write-error", "disk-write-error", "stop", "system modal storage error; a finding, not a rig fault"),
         Entry("disk-read-error", "disk-read-error", "stop", "system modal storage error; a finding, not a rig fault"),
     ),

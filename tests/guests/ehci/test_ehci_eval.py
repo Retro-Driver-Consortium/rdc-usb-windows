@@ -3,7 +3,7 @@ no guest, no QEMU. Each check of the reading is made to pass on a made-up
 record and to fail on an altered copy of it, and the parsers are held to
 the formats RDCUDEV prints and the driver's log uses.
 
-  python test_ehci_eval.py
+  python -I -B test_ehci_eval.py
 """
 
 import copy
@@ -11,10 +11,10 @@ import os
 import sys
 import unittest
 
-import ehci_eval as E
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
+import ehci_eval as E      # noqa: E402
 import qemuguest as q      # noqa: E402
 import screens             # noqa: E402
 
@@ -838,7 +838,8 @@ class Attempt(unittest.TestCase):
     start's end: QEMU's own code where it ended by itself, at whatever
     point of the start, and 'host' where the host ended it."""
 
-    def run_attempt(self, end_at, code, screen, desktop=True, crash_at_shot=None, phase_layout=None):
+    def run_attempt(self, end_at, code, screen, desktop=True, crash_at_shot=None, phase_layout=None,
+                    wizard_lines=None):
         import run_ehci
         clock = FakeClock()
         proc = TimedProc(clock, clock.now + end_at, code)
@@ -853,8 +854,8 @@ class Attempt(unittest.TestCase):
         rig.read_boots = []
         rig.offs = {}
         rig.exits = {}
-        notes = []
-        rig.note = notes.append
+        rig.notes = []
+        rig.note = rig.notes.append
 
         def shot(name):
             # QEMU ends with the given code while this capture is taken.
@@ -882,6 +883,24 @@ class Attempt(unittest.TestCase):
         q.stop_qemu = stop
         q.serial_lines = lambda path, prefix='E0 ': ['EH END', 'EH POWEROFF']
         screens.Watcher = FakeWatcher
+
+        if wizard_lines is not None:
+            lines = ['EH PHASE read']
+
+            def refuse_screendump(port, cmd, arguments):
+                self.assertEqual(cmd, 'screendump')
+                lines.extend(wizard_lines)
+                proc.returncode = code
+                raise ConnectionRefusedError('QMP refused screendump')
+
+            class WizardWatcher(FakeWatcher):
+                def look(self):
+                    q.grab(rig.qmp, 'unused.ppm')
+
+            q.qmp = refuse_screendump
+            q.grab = saved[3]
+            q.serial_lines = lambda path, prefix='E0 ': list(lines)
+            screens.Watcher = WizardWatcher
         try:
             ok = rig.attempt('b2', 'read')
         finally:
@@ -937,6 +956,26 @@ class Attempt(unittest.TestCase):
         ok, rig = self.run_attempt(30, 0, text_screen(), phase_layout='qwerty')
         self.assertTrue(ok)
         self.assertEqual(FakeWatcher.made.layout, 'qwerty')
+
+    def test_clean_exit_during_wizard_takes_late_serial_lines(self):
+        ok, rig = self.run_attempt(30, 0, None, wizard_lines=['EH END', 'EH POWEROFF'])
+        self.assertTrue(ok)
+        self.assertTrue(rig.offs['b2'])
+        self.assertEqual(rig.exits['b2'], 0)
+        self.assertEqual(rig.notes[-3:], [
+            'guest: EH END', 'guest: EH POWEROFF', 'boot b2 ended (exit 0)'])
+
+    def test_wizard_exit_without_poweroff_or_with_nonzero_code_fails(self):
+        for code, lines in ((0, ['EH END']), (1, ['EH END', 'EH POWEROFF'])):
+            with self.subTest(code=code):
+                ok, rig = self.run_attempt(30, code, None, wizard_lines=lines)
+                self.assertFalse(ok)
+                self.assertFalse(rig.offs['b2'])
+                self.assertEqual(rig.exits['b2'], code)
+
+    def test_wizard_connection_refusal_while_qemu_runs_propagates(self):
+        with self.assertRaisesRegex(ConnectionRefusedError, 'QMP refused screendump'):
+            self.run_attempt(30, None, None, wizard_lines=[])
 
 
 class StartNames(unittest.TestCase):
@@ -1352,7 +1391,10 @@ class Scripts(unittest.TestCase):
     def test_labels(self):
         t = self.read(os.path.join('guest', 'EHLEG.CMD'))
         for s in ('EH PHASE install', 'EH PHASE read', 'EH EXIT install-havedisk',
-                  'EH EXIT uas-havedisk', 'PKG\\RDCUAS.INF', 'uas-snap', 'EHUAS0001',
+                  'EH PHASE failstart', 'EH END failstart', 'call :send ctrl-failstart',
+                  'call :send ctrl-failstart-cleared', 'call :fsfault RFAIL.REG armed',
+                  'call :fsfault RFAILOFF.REG disarmed', 'call :fsreport report-failstart',
+                  'call :fsreport report-failstart-cleared', 'EH EXIT uas-havedisk', 'PKG\\RDCUAS.INF', 'uas-snap', 'EHUAS0001',
                   'EH CHECK kbd', 'EH CHECK stick-write', 'EH CHECK stick-read',
                   'EH LOG-BEGIN', 'EH LOG-END', 'EH END', 'EH POWEROFF', 'EH WANT kbd',
                   'PKG\\RDCUEHCI.INF', 'RDATA\\RAND.BIN', 'EHSTICK.BIN', 'USB\\RDCUEHCI_ROOT_HUB',
@@ -1365,10 +1407,98 @@ class Scripts(unittest.TestCase):
 
     def test_ascii_crlf(self):
         for f in ('ehci_eval.py', 'run_ehci.py', 'test_ehci_eval.py',
-                  os.path.join('guest', 'EHLEG.CMD'), os.path.join('guest', 'EHKBD.CMD'), 'README.md'):
+                  os.path.join('guest', 'EHLEG.CMD'), os.path.join('guest', 'EHKBD.CMD'),
+                  os.path.join('guest', 'RFAIL.REG'), os.path.join('guest', 'RFAILOFF.REG'), 'README.md'):
             b = self.read(f, binary=True)
             self.assertTrue(all(c < 0x80 for c in b), f)
             self.assertEqual(b.count(b'\n'), b.count(b'\r\n'), f + ' has a line not ended CRLF')
+
+
+class FailedStart(unittest.TestCase):
+    VERSION = 0x00011300
+
+    def dump(self, failed):
+        show = good_show_ehci()
+        words = [0x52465352, 1, 96, 2, self.VERSION]
+        if failed:
+            show = show.replace('0180000A, problem = 0 (started)', '01800402, problem = 10 (not started)')
+            words += [14, 0xC0000001, 3, 0, 0xFEBF0000, 0, 0x400, 11, 0x93, 0x80000003, 1]
+            words += [0x6568746F, 0x72]
+        else:
+            words += [0] * 9 + [0x80000000, 0, 0x61656C63, 0x00646572]
+        words += [0] * 6
+        return (show + '  driver key HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{USB}\\0001:\n'
+                '    RdcUsbStartFailure = binary, 96 bytes: %s\n' % ' '.join('%08X' % w for w in words))
+
+    def report(self, failed):
+        return (
+            'RDC USB Tree 0.1.19.0 - report\nMade by: /report\n\n'
+            'USB host controllers (1)\n\nController 1 of 1: USB 2.0 Enhanced Host Controller (RDC)\n'
+            '  Instance ID:   PCI\\VEN_8086&DEV_293A&SUBSYS_00000000\\3&11583659&0&EF\n'
+            '  Problem code:  %d\n  Resources:     none allocated\n' % (10 if failed else 0)
+            + ('  Start failure: another step of the start failed.\n'
+               "  Detail:        the test build's RdcUsbQemuStartFailLate\n" if failed else '')
+            + 'rdcuehci driver log\n'
+            + ('  The log cannot be read while the controller is not started: on Windows 2000\n' if failed
+               else '  Controller:  EHCI, PCI 8086:293A, running\n')
+            + "\nSetup's log\n\nThe device tree\n\nUSB 2.0 Enhanced Host Controller (RDC)  (rdcuehci)"
+            + ('  not started (Code 10)\n' if failed else '\n  Root hub - 6 ports\n')
+            + '  Driver log (rdcuehci)\n    The driver log is in the USB host controllers part above.\n'
+              '\nEnd of the report.\n'
+        )
+
+    def record(self, tree=True):
+        def fault(value):
+            return E.MW_KEY + '\n    RdcUsbQemuStartFailLate    REG_DWORD    0x%d\n' % value
+
+        return {
+            'fail_start': True, 'sfr_version': self.VERSION, 'tree': tree,
+            'lines': ['EH EXIT install-havedisk 0', 'EH END'],
+            'read_lines': ['EH END failstart', 'EH END', 'EH POWEROFF', 'EH EXIT report-failstart 0',
+                           'EH EXIT report-failstart-cleared 0'],
+            'read_boot': 'b2', 'shutdowns': {'b1': True, 'b2': True},
+            'logs': {'failstart-armed': fault(1), 'failstart-disarmed': fault(0),
+                     'ctrl-failstart': self.dump(True), 'ctrl-failstart-cleared': self.dump(False),
+                     'report-failstart': self.report(True), 'report-failstart-cleared': self.report(False)},
+        }
+
+    def test_reading_with_and_without_tree(self):
+        for tree in (False, True):
+            rec = self.record(tree)
+            if not tree:
+                del rec['logs']['report-failstart']
+                del rec['logs']['report-failstart-cleared']
+            res = E.evaluate(rec)
+            self.assertEqual(E.verdict(res), 0, E.summary(res))
+            self.assertEqual('report-failstart' in res, tree)
+
+    def test_altered_evidence_fails(self):
+        for tag, check, old, new in (
+            ('failstart-armed', 'failstart-armed', '0x1', '0x0'),
+            ('failstart-disarmed', 'failstart-disarmed', '0x0', '0x1'),
+            ('ctrl-failstart', 'failstart-code10', 'DEV_293A', 'DEV_2934'),
+            ('ctrl-failstart', 'failstart-code10', 'problem = 10', 'problem = 22'),
+            ('ctrl-failstart', 'failstart-record', '00000060 00000002', '00000060 00000001'),
+            ('ctrl-failstart', 'failstart-record', '0000000E C0000001 00000003', '0000000E C0000001 00000004'),
+            ('ctrl-failstart', 'failstart-record', '80000003', '00000003'),
+            ('ctrl-failstart-cleared', 'failstart-restarted', 'problem = 0 (started)', 'problem = 10 (not started)'),
+            ('ctrl-failstart-cleared', 'failstart-record-cleared', '61656C63 00646572', '6568746F 00000072'),
+            ('report-failstart', 'report-failstart', 'Driver log (rdcuehci)', 'Driver log (rdcuxhci)'),
+            ('report-failstart', 'report-failstart', 'RdcUsbQemuStartFailLate', 'RdcUsbAnotherFault'),
+            ('report-failstart-cleared', 'report-failstart-cleared', 'Root hub', 'Other device'),
+            ('report-failstart-cleared', 'report-failstart-cleared', 'End of the report.', ''),
+        ):
+            with self.subTest(tag=tag, old=old):
+                rec = self.record()
+                rec['logs'][tag] = rec['logs'][tag].replace(old, new)
+                self.assertFalse(E.evaluate(rec)[check]['ok'])
+
+    def test_report_exit_and_failed_start_end_are_required(self):
+        rec = self.record()
+        rec['read_lines'].remove('EH EXIT report-failstart 0')
+        self.assertEqual(E.verdict(E.evaluate(rec)), 2)
+        rec['read_lines'].remove('EH END failstart')
+        self.assertEqual(E.verdict(E.evaluate(rec)), 1)
 
 
 if __name__ == '__main__':

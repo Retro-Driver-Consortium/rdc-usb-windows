@@ -49,6 +49,193 @@ XHCI_C_ASSERT(sfr_init_cap_decode,
 XHCI_C_ASSERT(sfr_init_handoff, RDCU_SFR_INIT_HANDOFF == XHCI_INIT_STEP_HANDOFF);
 XHCI_C_ASSERT(sfr_init_halt, RDCU_SFR_INIT_HALT == XHCI_INIT_STEP_HALT);
 XHCI_C_ASSERT(sfr_init_reset, RDCU_SFR_INIT_RESET == XHCI_INIT_STEP_RESET);
+XHCI_C_ASSERT(sfr_init_port_map, RDCU_SFR_INIT_PORT_MAP == XHCI_INIT_STEP_PORT_MAP);
+XHCI_C_ASSERT(sfr_init_port_map_recheck,
+              RDCU_SFR_INIT_PORT_MAP_RECHECK == XHCI_INIT_STEP_PORT_MAP_RECHECK);
+XHCI_C_ASSERT(sfr_map_max, RDCU_SFR_MAP_MAX == XHCI_MAP_EVIDENCE_MAX);
+XHCI_C_ASSERT(sfr_map_pack,
+              RDCU_SFR_MAP_PACK(0x123, 0x145, 0x167, 0x189) ==
+              XHCI_MAP_EVIDENCE_PACK(0x123, 0x145, 0x167, 0x189));
+XHCI_C_ASSERT(sfr_map_major,
+              RDCU_SFR_MAP_MAJOR(0x23456789UL) == XHCI_MAP_EVIDENCE_MAJOR(0x23456789UL));
+XHCI_C_ASSERT(sfr_map_minor,
+              RDCU_SFR_MAP_MINOR(0x23456789UL) == XHCI_MAP_EVIDENCE_MINOR(0x23456789UL));
+XHCI_C_ASSERT(sfr_map_offset,
+              RDCU_SFR_MAP_OFFSET(0x23456789UL) == XHCI_MAP_EVIDENCE_OFFSET(0x23456789UL));
+XHCI_C_ASSERT(sfr_map_count,
+              RDCU_SFR_MAP_COUNT(0x23456789UL) == XHCI_MAP_EVIDENCE_COUNT(0x23456789UL));
+XHCI_C_ASSERT(sfr_caps_no_list,
+              RDCU_SFR_CAPS_NO_LIST == XHCI_CAPS_NO_LIST);
+XHCI_C_ASSERT(sfr_caps_out_of_range,
+              RDCU_SFR_CAPS_OUT_OF_RANGE == XHCI_CAPS_OUT_OF_RANGE);
+XHCI_C_ASSERT(sfr_caps_loop,
+              RDCU_SFR_CAPS_LOOP == XHCI_CAPS_LOOP);
+XHCI_C_ASSERT(sfr_caps_too_many_protocols,
+              RDCU_SFR_CAPS_TOO_MANY_PROTOCOLS == XHCI_CAPS_TOO_MANY_PROTOCOLS);
+XHCI_C_ASSERT(sfr_caps_bad_port_range,
+              RDCU_SFR_CAPS_BAD_PORT_RANGE == XHCI_CAPS_BAD_PORT_RANGE);
+XHCI_C_ASSERT(sfr_caps_overlapping_port,
+              RDCU_SFR_CAPS_OVERLAPPING_PORT == XHCI_CAPS_OVERLAPPING_PORT);
+XHCI_C_ASSERT(sfr_caps_no_managed_ports,
+              RDCU_SFR_CAPS_NO_MANAGED_PORTS == XHCI_CAPS_NO_MANAGED_PORTS);
+XHCI_C_ASSERT(sfr_caps_legacy_moved,
+              RDCU_SFR_CAPS_LEGACY_MOVED == XHCI_CAPS_LEGACY_MOVED);
+XHCI_C_ASSERT(sfr_caps_topology_changed,
+              RDCU_SFR_CAPS_TOPOLOGY_CHANGED == XHCI_CAPS_TOPOLOGY_CHANGED);
+XHCI_C_ASSERT(sfr_caps_not_decoding,
+              RDCU_SFR_CAPS_NOT_DECODING == XHCI_CAPS_NOT_DECODING);
+
+/* Hold the wire decoder to the core snapshot and port detail encodings. */
+#define HCD_SFR_MATCH(name, wire, core) XHCI_C_ASSERT(sfr_##name, (wire) == (core))
+HCD_SFR_MATCH(init_resources, RDCU_SFR_INIT_RESOURCES,
+              XHCI_INIT_STEP_RESOURCES);
+HCD_SFR_MATCH(init_interrupt, RDCU_SFR_INIT_INTERRUPT,
+              XHCI_INIT_STEP_INTERRUPT);
+HCD_SFR_MATCH(init_bus_master, RDCU_SFR_INIT_BUS_MASTER,
+              XHCI_INIT_STEP_BUS_MASTER);
+HCD_SFR_MATCH(init_recheck, RDCU_SFR_INIT_RECHECK,
+              XHCI_INIT_STEP_RECHECK);
+HCD_SFR_MATCH(init_pagesize, RDCU_SFR_INIT_PAGESIZE,
+              XHCI_INIT_STEP_PAGESIZE);
+HCD_SFR_MATCH(init_layout, RDCU_SFR_INIT_LAYOUT,
+              XHCI_INIT_STEP_LAYOUT);
+HCD_SFR_MATCH(init_dcbaa, RDCU_SFR_INIT_DCBAA,
+              XHCI_INIT_STEP_DCBAA);
+HCD_SFR_MATCH(init_command_ring, RDCU_SFR_INIT_COMMAND_RING,
+              XHCI_INIT_STEP_COMMAND_RING);
+HCD_SFR_MATCH(init_event_ring, RDCU_SFR_INIT_EVENT_RING,
+              XHCI_INIT_STEP_EVENT_RING);
+HCD_SFR_MATCH(init_bus_master_restore, RDCU_SFR_INIT_BUS_MASTER_RESTORE,
+              XHCI_INIT_STEP_BUS_MASTER_RESTORE);
+HCD_SFR_MATCH(init_run, RDCU_SFR_INIT_RUN,
+              XHCI_INIT_STEP_RUN);
+HCD_SFR_MATCH(init_port_power, RDCU_SFR_INIT_PORT_POWER,
+              XHCI_INIT_STEP_PORT_POWER);
+HCD_SFR_MATCH(init_root_hub, RDCU_SFR_INIT_ROOT_HUB,
+              XHCI_INIT_STEP_ROOT_HUB);
+HCD_SFR_MATCH(init_noop, RDCU_SFR_INIT_NOOP,
+              XHCI_INIT_STEP_NOOP);
+HCD_SFR_MATCH(init_done, RDCU_SFR_INIT_DONE,
+              XHCI_INIT_STEP_DONE);
+HCD_SFR_MATCH(init_psw, RDCU_SFR_INIT_PSW,
+              XHCI_INIT_STEP_PSW);
+HCD_SFR_MATCH(init_fail_inject, RDCU_SFR_INIT_FAIL_INJECT,
+              XHCI_INIT_STEP_FAIL_INJECT);
+HCD_SFR_MATCH(valid_cap_dword0, RDCU_SFR_VALID_CAP_DWORD0,
+              XHCI_INIT_VALID_CAP_DWORD0);
+HCD_SFR_MATCH(valid_hcsparams1, RDCU_SFR_VALID_HCSPARAMS1,
+              XHCI_INIT_VALID_HCSPARAMS1);
+HCD_SFR_MATCH(valid_hcsparams2, RDCU_SFR_VALID_HCSPARAMS2,
+              XHCI_INIT_VALID_HCSPARAMS2);
+HCD_SFR_MATCH(valid_hcsparams3, RDCU_SFR_VALID_HCSPARAMS3,
+              XHCI_INIT_VALID_HCSPARAMS3);
+HCD_SFR_MATCH(valid_hccparams1, RDCU_SFR_VALID_HCCPARAMS1,
+              XHCI_INIT_VALID_HCCPARAMS1);
+HCD_SFR_MATCH(valid_hccparams2, RDCU_SFR_VALID_HCCPARAMS2,
+              XHCI_INIT_VALID_HCCPARAMS2);
+HCD_SFR_MATCH(valid_dboff, RDCU_SFR_VALID_DBOFF,
+              XHCI_INIT_VALID_DBOFF);
+HCD_SFR_MATCH(valid_rtsoff, RDCU_SFR_VALID_RTSOFF,
+              XHCI_INIT_VALID_RTSOFF);
+HCD_SFR_MATCH(valid_step_word_0, RDCU_SFR_VALID_STEP_WORD(0),
+              XHCI_INIT_VALID_STEP_WORD(0));
+HCD_SFR_MATCH(valid_step_word_1, RDCU_SFR_VALID_STEP_WORD(1),
+              XHCI_INIT_VALID_STEP_WORD(1));
+HCD_SFR_MATCH(valid_step_word_2, RDCU_SFR_VALID_STEP_WORD(2),
+              XHCI_INIT_VALID_STEP_WORD(2));
+HCD_SFR_MATCH(valid_step_word_3, RDCU_SFR_VALID_STEP_WORD(3),
+              XHCI_INIT_VALID_STEP_WORD(3));
+HCD_SFR_MATCH(valid_waited_us, RDCU_SFR_VALID_WAITED_US,
+              XHCI_INIT_VALID_WAITED_US);
+HCD_SFR_MATCH(handoff_legsup_before, RDCU_SFR_HANDOFF_LEGSUP_BEFORE,
+              XHCI_INIT_HANDOFF_LEGSUP_BEFORE);
+HCD_SFR_MATCH(handoff_legsup_after, RDCU_SFR_HANDOFF_LEGSUP_AFTER,
+              XHCI_INIT_HANDOFF_LEGSUP_AFTER);
+HCD_SFR_MATCH(handoff_legctl_before, RDCU_SFR_HANDOFF_LEGCTL_BEFORE,
+              XHCI_INIT_HANDOFF_LEGCTL_BEFORE);
+HCD_SFR_MATCH(handoff_legctl_after, RDCU_SFR_HANDOFF_LEGCTL_AFTER,
+              XHCI_INIT_HANDOFF_LEGCTL_AFTER);
+HCD_SFR_MATCH(wait_usbcmd, RDCU_SFR_WAIT_USBCMD,
+              XHCI_INIT_WAIT_USBCMD);
+HCD_SFR_MATCH(wait_usbsts, RDCU_SFR_WAIT_USBSTS,
+              XHCI_INIT_WAIT_USBSTS);
+HCD_SFR_MATCH(wait_condition, RDCU_SFR_WAIT_CONDITION,
+              XHCI_INIT_WAIT_CONDITION);
+HCD_SFR_MATCH(wait_hch_set, RDCU_SFR_WAIT_HCH_SET,
+              XHCI_INIT_WAIT_HCH_SET);
+HCD_SFR_MATCH(wait_hch_clear, RDCU_SFR_WAIT_HCH_CLEAR,
+              XHCI_INIT_WAIT_HCH_CLEAR);
+HCD_SFR_MATCH(wait_hcrst_clear, RDCU_SFR_WAIT_HCRST_CLEAR,
+              XHCI_INIT_WAIT_HCRST_CLEAR);
+HCD_SFR_MATCH(wait_cnr_clear, RDCU_SFR_WAIT_CNR_CLEAR,
+              XHCI_INIT_WAIT_CNR_CLEAR);
+HCD_SFR_MATCH(wait_fw_settle, RDCU_SFR_WAIT_FW_SETTLE,
+              XHCI_INIT_WAIT_FW_SETTLE);
+HCD_SFR_MATCH(dma_pagesize, RDCU_SFR_DMA_PAGESIZE,
+              XHCI_INIT_DMA_PAGESIZE);
+HCD_SFR_MATCH(dma_scratchpads, RDCU_SFR_DMA_SCRATCHPADS,
+              XHCI_INIT_DMA_SCRATCHPADS);
+HCD_SFR_MATCH(dma_flags, RDCU_SFR_DMA_FLAGS,
+              XHCI_INIT_DMA_FLAGS);
+HCD_SFR_MATCH(dma_common_bytes, RDCU_SFR_DMA_COMMON_BYTES,
+              XHCI_INIT_DMA_COMMON_BYTES);
+HCD_SFR_MATCH(dma_ac64, RDCU_SFR_DMA_AC64,
+              XHCI_INIT_DMA_AC64);
+HCD_SFR_MATCH(dma_scratch_high, RDCU_SFR_DMA_SCRATCH_HIGH,
+              XHCI_INIT_DMA_SCRATCH_HIGH);
+HCD_SFR_MATCH(dma_common_high, RDCU_SFR_DMA_COMMON_HIGH,
+              XHCI_INIT_DMA_COMMON_HIGH);
+HCD_SFR_MATCH(dma_size_refused, RDCU_SFR_DMA_SIZE_REFUSED,
+              XHCI_INIT_DMA_SIZE_REFUSED);
+HCD_SFR_MATCH(pci_command, RDCU_SFR_PCI_COMMAND,
+              XHCI_INIT_PCI_COMMAND);
+HCD_SFR_MATCH(pci_interrupt_pin, RDCU_SFR_PCI_INTERRUPT_PIN,
+              XHCI_INIT_PCI_INTERRUPT_PIN);
+HCD_SFR_MATCH(noop_status, RDCU_SFR_NOOP_STATUS,
+              XHCI_INIT_NOOP_STATUS);
+HCD_SFR_MATCH(noop_usbsts, RDCU_SFR_NOOP_USBSTS,
+              XHCI_INIT_NOOP_USBSTS);
+HCD_SFR_MATCH(noop_command_ring, RDCU_SFR_NOOP_COMMAND_RING,
+              XHCI_INIT_NOOP_COMMAND_RING);
+HCD_SFR_MATCH(noop_event_ring, RDCU_SFR_NOOP_EVENT_RING,
+              XHCI_INIT_NOOP_EVENT_RING);
+HCD_SFR_MATCH(ring_cycle_shift, RDCU_SFR_RING_CYCLE_SHIFT,
+              XHCI_INIT_RING_CYCLE_SHIFT);
+HCD_SFR_MATCH(map_status, RDCU_SFR_MAP_STATUS,
+              XHCI_INIT_MAP_STATUS);
+HCD_SFR_MATCH(map_protocols, RDCU_SFR_MAP_PROTOCOLS,
+              XHCI_INIT_MAP_PROTOCOLS);
+HCD_SFR_MATCH(map_skipped, RDCU_SFR_MAP_SKIPPED,
+              XHCI_INIT_MAP_SKIPPED);
+HCD_SFR_MATCH(map_trimmed, RDCU_SFR_MAP_TRIMMED,
+              XHCI_INIT_MAP_TRIMMED);
+HCD_SFR_MATCH(map_detail_pack, RDCU_SFR_MAP_DETAIL_PACK(0x1F, 0x3E, 0x1D),
+              XHCI_MAP_DETAIL_PACK(0x1F, 0x3E, 0x1D));
+HCD_SFR_MATCH(map_detail_psic, RDCU_SFR_MAP_DETAIL_PSIC(0x1BDAUL),
+              XHCI_MAP_DETAIL_PSIC(0x1BDAUL));
+HCD_SFR_MATCH(map_detail_slot_type, RDCU_SFR_MAP_DETAIL_SLOT_TYPE(0x1BDAUL),
+              XHCI_MAP_DETAIL_SLOT_TYPE(0x1BDAUL));
+HCD_SFR_MATCH(map_detail_outcome, RDCU_SFR_MAP_DETAIL_OUTCOME(0x1BDAUL),
+              XHCI_MAP_DETAIL_OUTCOME(0x1BDAUL));
+HCD_SFR_MATCH(map_detail_kept, RDCU_SFR_MAP_DETAIL_KEPT,
+              XHCI_MAP_DETAIL_KEPT);
+HCD_SFR_MATCH(map_detail_clamped, RDCU_SFR_MAP_DETAIL_CLAMPED,
+              XHCI_MAP_DETAIL_CLAMPED);
+HCD_SFR_MATCH(map_detail_trimmed, RDCU_SFR_MAP_DETAIL_TRIMMED,
+              XHCI_MAP_DETAIL_TRIMMED);
+HCD_SFR_MATCH(map_detail_psi_truncated, RDCU_SFR_MAP_DETAIL_PSI_TRUNCATED,
+              XHCI_MAP_DETAIL_PSI_TRUNCATED);
+HCD_SFR_MATCH(map_detail_past_limit, RDCU_SFR_MAP_DETAIL_PAST_LIMIT,
+              XHCI_MAP_DETAIL_PAST_LIMIT);
+HCD_SFR_MATCH(map_detail_skipped, RDCU_SFR_MAP_DETAIL_SKIPPED,
+              XHCI_MAP_DETAIL_SKIPPED);
+HCD_SFR_MATCH(map_detail_no_range, RDCU_SFR_MAP_DETAIL_NO_RANGE,
+              XHCI_MAP_DETAIL_NO_RANGE);
+HCD_SFR_MATCH(map_detail_refused, RDCU_SFR_MAP_DETAIL_REFUSED,
+              XHCI_MAP_DETAIL_REFUSED);
+HCD_SFR_MATCH(step_word_count, RDCU_SFR_STEP_WORDS,
+              sizeof(((XHCI_INIT_EVIDENCE *)0)->StepWord) / sizeof(ULONG));
+#undef HCD_SFR_MATCH
 
 /* The resource mask XhciInitController holds the start to
  * (XhciResourcesRequired) is the adapter's, rdc-usb-core's xhci_adapt.c,
@@ -472,7 +659,8 @@ static VOID hcdPerfClearSeq(PHCD_CONTROLLER hc)
     (VOID)ZwClose(key);
 }
 
-/* Write PerfEnabled once per start, before transfer admission opens and
+/* Read the map pump setting and write PerfEnabled once per start,
+ * before transfer admission opens and
  * before launching the publisher. Stop drains transfers and joins the
  * publisher before another start. The door gate serializes snapshot reads
  * with start. IRQL: PASSIVE_LEVEL, the door gate held and no spin lock. */
@@ -488,6 +676,9 @@ static VOID hcdPerfStart(PHCD_CONTROLLER hc)
     value = 0;
     status = hcdReadDword(hc, L"RdcUsbUasPerf", &value);
     hc->PerfEnabled = HcdPerfEnabled(NT_SUCCESS(status), value);
+    value = 0;
+    status = hcdReadDword(hc, L"RdcUsbXhciUasMapPump", &value);
+    hc->UasMapPump = NT_SUCCESS(status) && value != 0;
     p = (PUCHAR)&hc->Perf;
     for (i = 0; i < sizeof(hc->Perf); i++) {
         p[i] = 0;
@@ -3422,6 +3613,7 @@ static VOID hcdLogRefused(PHCD_CONTROLLER hc)
     HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
 }
 
+
 /*
  * A leftover PCI Interrupt Disable (record 15 section 4.2, set by an
  * earlier start's containment) cleared before a line's interrupts are
@@ -3931,6 +4123,534 @@ ULONG HcdCtlMsg4Location(PHCD_CONTROLLER hc, PULONG bdf, PULONG matches)
     return 1;
 }
 
+/* HOSTCTL can report a newer WDM version. Use the NT version/host
+ * detection from DriverEntry to identify the platforms that own PCI
+ * Command here. IRQL: any. No lock required or taken. */
+static ULONG hcdBmeHost(VOID)
+{
+#if defined(_M_IX86)
+    return RdcuPlatIsVmm() || HcdPoolLegacyNt();
+#else
+    return 0;
+#endif
+}
+
+#if defined(_M_IX86)
+/* IRQL: any. No lock taken. Save the interrupted user's flags. */
+static ULONG hcdPciMask(VOID)
+{
+    ULONG flags;
+
+    __asm {
+        pushfd
+        pop eax
+        mov flags, eax
+        cli
+    }
+    return flags;
+}
+
+/* IRQL: any, interrupts off on entry. No lock taken. */
+static VOID hcdPciUnmask(ULONG flags)
+{
+    __asm {
+        mov eax, flags
+        push eax
+        popfd
+    }
+}
+
+/* IRQL: any, interrupts held off on one processor. No lock taken. */
+static ULONG hcdPciIn32(USHORT port)
+{
+    ULONG value;
+
+    __asm {
+        mov dx, port
+        in eax, dx
+        mov value, eax
+    }
+    return value;
+}
+
+/* IRQL: any, interrupts held off on one processor. No lock taken. */
+static VOID hcdPciOut32(USHORT port, ULONG value)
+{
+    __asm {
+        mov dx, port
+        mov eax, value
+        out dx, eax
+    }
+}
+
+/* IRQL: any, interrupts held off on one processor. No lock taken. */
+static VOID hcdPciOut16(USHORT port, USHORT value)
+{
+    __asm {
+        mov dx, port
+        mov ax, value
+        out dx, ax
+    }
+}
+
+/* A rejected address leaves CFCh pointing at the previous dword.
+ * IRQL: PASSIVE_LEVEL, interrupts held off on one processor. No lock. */
+static ULONG hcdPciSelect(ULONG address)
+{
+    hcdPciOut32(0xCF8, address);
+    return hcdPciIn32(0xCF8) == address;
+}
+
+/* PCI Local Bus 3.0, sections 6.2.1 and 6.2.4, and PCI-to-PCI
+ * Bridge Architecture 1.2, section 3.2. The bus numbers distinguish
+ * otherwise identical ports. Revision and secondary latency can differ.
+ * IRQL: PASSIVE_LEVEL, interrupts held off on one processor. No lock. */
+static ULONG hcdBridgeIdentity(ULONG address, const UCHAR *cfg)
+{
+    ULONG value;
+
+    if (!hcdPciSelect(address)) {
+        return 2;
+    }
+    value = (ULONG)cfg[0] | ((ULONG)cfg[1] << 8) |
+            ((ULONG)cfg[2] << 16) | ((ULONG)cfg[3] << 24);
+    if (hcdPciIn32(0xCFC) != value) {
+        return 3;
+    }
+    if (!hcdPciSelect(address | 0x08)) {
+        return 2;
+    }
+    value = ((ULONG)cfg[9] << 8) | ((ULONG)cfg[10] << 16) |
+            ((ULONG)cfg[11] << 24);
+    if ((hcdPciIn32(0xCFC) & 0xFFFFFF00UL) != value) {
+        return 3;
+    }
+    if (!hcdPciSelect(address | 0x0C)) {
+        return 2;
+    }
+    if (((hcdPciIn32(0xCFC) >> 16) & 0xFF) != cfg[0x0E]) {
+        return 3;
+    }
+    if (!hcdPciSelect(address | 0x18)) {
+        return 2;
+    }
+    value = (ULONG)cfg[0x18] | ((ULONG)cfg[0x19] << 8) |
+            ((ULONG)cfg[0x1A] << 16);
+    return (hcdPciIn32(0xCFC) & 0xFFFFFFUL) == value ? 0 : 3;
+}
+#endif
+
+/* Design record 0271, section 4.1: configuration mechanism 1. Keep the
+ * address and data cycles together so an interrupted HAL access can
+ * finish with its own address. IRQL: PASSIVE_LEVEL on one processor.
+ * No spin lock held or taken. */
+static ULONG hcdBridgeMaster(ULONG bdf, const UCHAR *cfg, PULONG command)
+{
+#if defined(_M_IX86)
+    ULONG flags;
+    ULONG saved;
+    ULONG address;
+    ULONG after;
+    ULONG reason;
+
+    address = 0x80000000UL | (bdf << 8);
+    flags = hcdPciMask();
+    saved = hcdPciIn32(0xCF8);
+    reason = hcdBridgeIdentity(address, cfg);
+    if (reason != 0) {
+        goto restore;
+    }
+    if (!hcdPciSelect(address | XHCI_PCI_COMMAND)) {
+        reason = 2;
+        goto restore;
+    }
+    *command = hcdPciIn32(0xCFC) & 0xFFFF;
+    if (*command == 0xFFFF || (*command & XHCI_PCI_COMMAND_MSE) == 0) {
+        reason = 4;
+        goto restore;
+    }
+    if ((*command & XHCI_PCI_COMMAND_BME) == 0) {
+        if (!hcdPciSelect(address | XHCI_PCI_COMMAND)) {
+            reason = 2;
+            goto restore;
+        }
+        /* PCI Local Bus 3.0, sections 6.2.2 and 6.2.3: Status is
+         * adjacent to Command and has write-one-to-clear bits. */
+        hcdPciOut16(0xCFC, (USHORT)(*command | XHCI_PCI_COMMAND_BME));
+        if (!hcdPciSelect(address | XHCI_PCI_COMMAND)) {
+            reason = 2;
+            goto restore;
+        }
+        after = hcdPciIn32(0xCFC) & 0xFFFF;
+        reason = hcdBridgeIdentity(address, cfg);
+        if (reason != 2) {
+            if (after == 0xFFFF || (after & XHCI_PCI_COMMAND_MSE) == 0) {
+                reason = 4;
+            } else if (reason == 0 && (after & XHCI_PCI_COMMAND_BME) == 0) {
+                reason = 5;
+            }
+        }
+        if (reason != 0) {
+            *command = after;
+        }
+    }
+
+restore:
+    hcdPciOut32(0xCF8, saved);
+    hcdPciUnmask(flags);
+    return reason;
+#else
+    (VOID)bdf;
+    (VOID)cfg;
+    (VOID)command;
+    return 2;
+#endif
+}
+
+/* Another processor could be between the HAL's address and data accesses.
+ * IRQL: PASSIVE_LEVEL. The caller holds the door or power gate and no
+ * spin lock. Takes no spin lock itself. */
+static ULONG hcdOneProcessor(PHCD_CONTROLLER hc)
+{
+    typedef ULONG (NTAPI *HCD_QUERY_ACTIVE_PROCESSORS)(VOID);
+    HCD_QUERY_ACTIVE_PROCESSORS query;
+
+    if (RdcuPlatIsVmm()) {
+        return 1;
+    }
+    query = (HCD_QUERY_ACTIVE_PROCESSORS)HcdMsgNtFindRoutine(
+        hc, L"KeQueryActiveProcessors");
+    return query != NULL && query() == 1;
+}
+
+/* PCI Local Bus 3.0, section 6.2.2. IRQL: any. No lock taken. */
+static ULONG hcdBridgeCommand(const UCHAR *cfg)
+{
+    return (ULONG)cfg[XHCI_PCI_COMMAND] |
+           ((ULONG)cfg[XHCI_PCI_COMMAND + 1] << 8);
+}
+
+/* Walk from bus 0 so unrelated bridges cannot veto this controller.
+ * Verify the whole route before any bridge is opened.
+ * IRQL: PASSIVE_LEVEL. The door or power gate is held, no spin lock. */
+static NTSTATUS hcdBmeBridges(PHCD_CONTROLLER hc, ULONG target, ULONG verify,
+                              PULONG refused)
+{
+    UCHAR cfg[0x1B];
+    UCHAR match[0x1B];
+    HCD_BME_HOP *hop;
+    ULONG bus;
+    ULONG limit;
+    ULONG slot;
+    ULONG advance;
+    ULONG count;
+    ULONG index;
+    ULONG length;
+    ULONG command;
+    ULONG expectedCommand;
+    ULONG bdf;
+    ULONG matchBdf;
+
+    bus = index = 0;
+    limit = 0xFF;
+    while (bus != target) {
+        hop = index < sizeof(hc->BmeRoute) / sizeof(hc->BmeRoute[0]) ?
+              &hc->BmeRoute[index] : NULL;
+        count = matchBdf = 0;
+        expectedCommand = verify ? hcdBridgeCommand(hop->Header) : 0;
+        for (slot = 0; slot < 256; slot += advance) {
+            advance = 1;
+            /* PCI-to-PCI Bridge Architecture 1.2, section 3.2: class
+             * 0604 and type 1, with the three bus numbers at 18h. */
+            length = hcdHeldRead(NULL, bus, slot >> 3, slot & 7, cfg,
+                                 sizeof(cfg));
+            bdf = (bus << 8) | slot;
+            if (length < XHCI_PCI_COMMAND + 2 ||
+                (cfg[0] == 0xFF && cfg[1] == 0xFF)) {
+                if ((slot & 7) == 0) {
+                    advance = 8;
+                }
+                continue;
+            }
+            if (verify && bdf == hop->Bdf) {
+                expectedCommand = hcdBridgeCommand(cfg);
+            }
+            if (length < sizeof(cfg)) {
+                if ((slot & 7) == 0) {
+                    advance = 8;
+                }
+                continue;
+            }
+            /* PCI Local Bus 3.0, section 6.2.4: do not treat an alias of
+             * function 0 as another bridge on a single-function slot. */
+            if ((slot & 7) == 0 && (cfg[0x0E] & 0x80) == 0) {
+                advance = 8;
+            }
+            if (cfg[0x0B] != 6 || cfg[0x0A] != 4 ||
+                (cfg[0x0E] & 0x7F) != 1 || cfg[0x18] != bus ||
+                cfg[0x19] <= bus || cfg[0x19] > target ||
+                cfg[0x1A] < target || cfg[0x1A] > limit) {
+                continue;
+            }
+            count++;
+            matchBdf = bdf;
+            RtlCopyMemory(match, cfg, sizeof(match));
+        }
+        if (verify && (count != 1 || matchBdf != hop->Bdf ||
+            match[0] != hop->Header[0] || match[1] != hop->Header[1] ||
+            match[2] != hop->Header[2] || match[3] != hop->Header[3] ||
+            match[9] != hop->Header[9] || match[10] != hop->Header[10] ||
+            match[11] != hop->Header[11] || match[0x0E] != hop->Header[0x0E] ||
+            match[0x18] != hop->Header[0x18] || match[0x19] != hop->Header[0x19] ||
+            match[0x1A] != hop->Header[0x1A])) {
+            *refused = (hop->Bdf << 16) | expectedCommand;
+            hc->BmeFailed = (hop->Bdf << 16) | 3;
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+        if (count != 1) {
+            return *refused != 0 ? STATUS_DEVICE_CONFIGURATION_ERROR
+                                 : STATUS_NOT_FOUND;
+        }
+        command = hcdBridgeCommand(match);
+        if (command == 0xFFFF || (command & XHCI_PCI_COMMAND_MSE) == 0) {
+            *refused = (matchBdf << 16) | command;
+            if (verify) {
+                hc->BmeFailed = (matchBdf << 16) | 4;
+            }
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+        if (!verify && *refused == 0 && (command & XHCI_PCI_COMMAND_BME) == 0) {
+            *refused = (matchBdf << 16) | command;
+        }
+        if (hop != NULL) {
+            if (verify) {
+                /* Keep the first identity and the latest usable Command. */
+                hop->Header[XHCI_PCI_COMMAND] = match[XHCI_PCI_COMMAND];
+                hop->Header[XHCI_PCI_COMMAND + 1] = match[XHCI_PCI_COMMAND + 1];
+            } else {
+                hop->Bdf = matchBdf;
+                RtlCopyMemory(hop->Header, match, sizeof(hop->Header));
+            }
+        }
+        index++;
+        bus = match[0x19];
+        limit = match[0x1A];
+    }
+    if (!verify) {
+        hc->BmeHopCount = index;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* Each port access must still prove the saved identity because the link
+ * can change after the second walk. IRQL: PASSIVE_LEVEL. The door or
+ * power gate is held, no spin lock. Briefly disables interrupts. */
+static NTSTATUS hcdBmeRepair(PHCD_CONTROLLER hc, PULONG refused)
+{
+    const HCD_BME_HOP *hop;
+    ULONG i;
+    ULONG command;
+    ULONG reason;
+    ULONG note;
+
+    for (i = 0; i < hc->BmeHopCount; ++i) {
+        hop = &hc->BmeRoute[i];
+        command = hcdBridgeCommand(hop->Header);
+        if ((command & XHCI_PCI_COMMAND_BME) != 0) {
+            continue;
+        }
+        reason = hcdBridgeMaster(hop->Bdf, hop->Header, &command);
+        note = (hop->Bdf << 16) | command;
+        if (reason != 0) {
+            *refused = note;
+            hc->BmeFailed = (hop->Bdf << 16) | reason;
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+        if ((command & XHCI_PCI_COMMAND_BME) == 0) {
+            if (hc->BmeSetCount < sizeof(hc->BmeSet) / sizeof(hc->BmeSet[0])) {
+                hc->BmeSet[hc->BmeSetCount++] = note;
+            }
+            XHCI_DBG_VALUE("pci.bridge.master.set", note);
+        }
+    }
+    *refused = 0;
+    return STATUS_SUCCESS;
+}
+
+/* Opening an upstream bridge must leave any stale endpoint DMA fenced
+ * until the core's halt proof. PCI Local Bus 3.0, section 6.2.2.
+ * IRQL: PASSIVE_LEVEL. Door or power gate held, no spin lock. */
+static ULONG hcdBmeFence(PHCD_CONTROLLER hc)
+{
+    PXHCI_EXTENSION ext;
+    USHORT command;
+    USHORT clear;
+
+    ext = &hc->Core->Hc;
+    if (XhciReadPciConfig(ext, XHCI_PCI_COMMAND, &command, sizeof(command)) !=
+        MP_STATUS_SUCCESS || command == 0xFFFF) {
+        return 0;
+    }
+    hc->BmeFence = command;
+    hc->BmeFenceValid = 1;
+    XHCI_DBG_VALUE("pci.bridge.master.fence", command);
+    if ((command & XHCI_PCI_COMMAND_BME) == 0) {
+        return 1;
+    }
+    clear = (USHORT)(command & ~XHCI_PCI_COMMAND_BME);
+    return XhciWritePciConfig(ext, XHCI_PCI_COMMAND, &clear, sizeof(clear)) ==
+               MP_STATUS_SUCCESS &&
+           XhciReadPciConfig(ext, XHCI_PCI_COMMAND, &command, sizeof(command)) ==
+               MP_STATUS_SUCCESS &&
+           command != 0xFFFF && (command & XHCI_PCI_COMMAND_BME) == 0;
+}
+
+/* Re-read the route on D0 since firmware can change it across sleep.
+ * With no proven location or route, let the core prove the controller's
+ * own Command. IRQL: PASSIVE_LEVEL. Start holds the door gate, resume
+ * holds the power gate. Neither caller holds a spin lock. */
+NTSTATUS HcdBmeCheck(PHCD_CONTROLLER hc, PULONG refused, HCD_BME_MODE mode)
+{
+    ULONG bdf;
+    ULONG matches;
+    NTSTATUS status;
+
+    *refused = 0;
+    hc->BmeNote = NULL;
+    hc->BmeNoteValue = 0;
+    hc->BmeFence = 0;
+    hc->BmeFenceValid = 0;
+    hc->BmeSetCount = 0;
+    hc->BmeFailed = 0;
+    hc->BmeBlocked = 0;
+    hc->BmeHopCount = 0;
+    if (!hc->RestoreBme) {
+        return STATUS_SUCCESS;
+    }
+    if (!HcdCtlMsg4Location(hc, &bdf, &matches)) {
+        hc->BmeNote = "pci.bridge.location.unknown";
+        hc->BmeNoteValue = matches;
+        XHCI_DBG_VALUE("pci.bridge.location.unknown", matches);
+        return STATUS_SUCCESS;
+    }
+    status = hcdBmeBridges(hc, bdf >> 8, 0, refused);
+    if (status == STATUS_NOT_FOUND) {
+        hc->BmeNote = "pci.bridge.route.unknown";
+        hc->BmeNoteValue = bdf;
+        XHCI_DBG_VALUE("pci.bridge.route.unknown", bdf);
+        return STATUS_SUCCESS;
+    }
+    if (NT_SUCCESS(status) && *refused != 0) {
+        status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        if (mode != HcdBmeRefuse) {
+            if (hc->BmeHopCount > sizeof(hc->BmeRoute) / sizeof(hc->BmeRoute[0])) {
+                hc->BmeFailed = (*refused & 0xFFFF0000UL) | 7;
+            } else if (!hcdOneProcessor(hc)) {
+                hc->BmeFailed = (*refused & 0xFFFF0000UL) | 1;
+                if (mode == HcdBmeRepairOrContinue) {
+                    /* A start may try a known route without risking
+                     * another processor's configuration port access. */
+                    hc->BmeBlocked = *refused;
+                    *refused = 0;
+                    status = STATUS_SUCCESS;
+                }
+            } else if (!hcdBmeFence(hc)) {
+                hc->BmeFailed = (*refused & 0xFFFF0000UL) | 6;
+            } else {
+                status = hcdBmeBridges(hc, bdf >> 8, 1, refused);
+                if (NT_SUCCESS(status)) {
+                    status = hcdBmeRepair(hc, refused);
+                }
+            }
+        }
+    }
+    if (hc->BmeFailed != 0) {
+        XHCI_DBG_VALUE("pci.bridge.master.failed", hc->BmeFailed);
+    }
+    if (!NT_SUCCESS(status)) {
+        hc->BmeNote = "pci.bridge.command.refused";
+        hc->BmeNoteValue = *refused;
+        XHCI_DBG_VALUE("pci.bridge.command.refused", *refused);
+    }
+    return status;
+}
+
+/* IRQL: any with the door or power gate held. Reads host state only. */
+static ULONG hcdBmeNotesPending(PHCD_CONTROLLER hc)
+{
+    return hc->BmeSetCount || hc->BmeFenceValid || hc->BmeFailed ||
+           hc->BmeNote != NULL;
+}
+
+/* Start can replay these after the core resets its log. IRQL:
+ * PASSIVE_LEVEL. Door or power gate held, no spin lock on entry. The
+ * log briefly takes the controller lock. */
+VOID HcdBmeNotes(PHCD_CONTROLLER hc)
+{
+    PXHCI_EXTENSION ext;
+    ULONG i;
+
+    ext = &hc->Core->Hc;
+    if (hc->BmeFenceValid) {
+        XhciLogNote(ext, "pci.bridge.master.fence", hc->BmeFence);
+    }
+    for (i = 0; i < hc->BmeSetCount; ++i) {
+        XhciLogNote(ext, "pci.bridge.master.set", hc->BmeSet[i]);
+    }
+    if (hc->BmeFailed != 0) {
+        XhciLogNote(ext, "pci.bridge.master.failed", hc->BmeFailed);
+    }
+    if (hc->BmeNote != NULL) {
+        XhciLogNote(ext, hc->BmeNote, hc->BmeNoteValue);
+    }
+}
+
+/* IRQL: PASSIVE_LEVEL. The start holds the door gate and no spin lock.
+ * Takes no lock. */
+static NTSTATUS hcdBmeStart(PHCD_CONTROLLER hc)
+{
+    USHORT command;
+    NTSTATUS status;
+
+    /* MSI needs BME. Native MSI uses the Windows PCI stack, and mode 4
+     * can also use msi4nt on NT 3.x/4.0 under HOSTCTL. Give the grant
+     * only for line or poll delivery. The core alone may set BME, after
+     * halt and reset and before programming the event ring. */
+    hc->RestoreBme = hcdBmeHost() &&
+        (hc->PollDelivery == XHCI_POLL_DELIVERY_LINE ||
+         hc->PollDelivery == XHCI_POLL_DELIVERY_POLL);
+    status = HcdBmeCheck(hc, &hc->SfrDetail2, HcdBmeRepairOrContinue);
+    if (hc->RestoreBme) {
+        return status;
+    }
+    /* On Windows 2000 and later the PCI bus driver owns BME. The core's
+     * normal gate still decides what a clear bit means there. */
+    command = 0xFFFF;
+    if (!hcdBmeHost() &&
+        XhciReadPciConfig(&hc->Core->Hc, XHCI_PCI_COMMAND, &command,
+                          sizeof(command)) == MP_STATUS_SUCCESS &&
+        command != 0xFFFF && (command & XHCI_PCI_COMMAND_BME) == 0) {
+        hc->BmeNote = "pci.command.bme.clear";
+        hc->BmeNoteValue = command;
+        XHCI_DBG_VALUE("pci.command.bme.clear", command);
+    }
+    return STATUS_SUCCESS;
+}
+
+/* The connect changes the delivery before the core clears the first log
+ * ring. Repeat the cause in the ring the contract leaves for the Tree.
+ * IRQL: PASSIVE_LEVEL. Start holds the door gate, no spin lock. The
+ * log briefly takes the controller lock. */
+static VOID hcdLogLineFallback(PHCD_CONTROLLER hc)
+{
+    PXHCI_EXTENSION ext;
+
+    ext = &hc->Core->Hc;
+    XhciLogNote(ext, "intr.line.connect.status", (ULONG)hc->LineConnectStatus);
+    XhciLogNote(ext, "intr.delivery", hc->PollDelivery);
+    XhciLogNote(ext, "intr.reason", hc->PollReason);
+}
+
 /*
  * The connection for the delivery settled at start (design record 15
  * section 4): the line through IoConnectInterrupt, nothing for a poll, and
@@ -3969,23 +4689,18 @@ static NTSTATUS hcdConnect(PHCD_CONTROLLER hc)
                                     hc->IntMode, hc->IntShared,
                                     hc->IntAffinity, FALSE);
 #endif
-        /* Task 47.33, part 2: on 2000, XP and XP x64 under mode 0 a line
-         * that cannot be connected (a chipset-routed GSI offered past the
-         * firmware's tables, or any other) no longer fails the start: it
-         * is polled, before the delivery is published and the poller
-         * opened, so nothing watches a line never connected. Mode 1 still
-         * fails, as asked. */
-        if (!NT_SUCCESS(status) && !RdcuPlatIsVmm() &&
-            !IoIsWdmVersionAvailable(6, 0) &&
+        /* Automatic delivery polls before the core opens its poller so
+         * nothing watches a line that never connected. Forced line
+         * delivery keeps the connection failure. */
+        if (!NT_SUCCESS(status) &&
             hc->PollInput.EffectiveMode == XHCI_POLL_MODE_AUTO) {
-            XhciLogNote(&hc->Core->Hc, "intr.line.connect.status", (ULONG)status);
+            hc->LineConnectStatus = status;
             hc->Interrupt = NULL;
             hc->PollDelivery = XHCI_POLL_DELIVERY_POLL;
             hc->PollReason = XHCI_POLL_R_AUTO_LINE_NOT_CONNECTED;
             hc->Core->Counters.IntrDelivery = hc->PollDelivery;
             hc->Core->Counters.IntrReason = hc->PollReason;
-            XhciLogNote(&hc->Core->Hc, "intr.delivery", hc->PollDelivery);
-            XhciLogNote(&hc->Core->Hc, "intr.reason", hc->PollReason);
+            hcdLogLineFallback(hc);
             return STATUS_SUCCESS;
         }
         return status;
@@ -5151,11 +5866,11 @@ static VOID hcdThreadStop(PHCD_CONTROLLER hc)
  *   RDCU_STEP_BEFORE_RESET   the port switchover's route, so the
  *                            connectors are the xHCI's when its reset
  *                            powers the ports (task 34.3)
- *   RDCU_STEP_BEFORE_ENABLE  the line's route repaired (task 36.3), then,
- *                            unless polled, a line's leftover Interrupt
- *                            Disable cleared or mode 4's readiness made
- *                            and its bar lifted; mode 4 refusing fails
- *                            the start, its status kept in CtlStepStatus
+ *   RDCU_STEP_BEFORE_ENABLE  the line's route repaired (task 36.3);
+ *                            Interrupt Disable cleared for line delivery
+ *                            (PCI Local Bus 3.0, section 6.2.2);
+ *                            mode 4 made ready and its bar lifted;
+ *                            refusal recorded in CtlStepStatus
  *   RDCU_STEP_HALTED         the lifetime marked not started inside the
  *                            power gate, the connectors handed back once
  *                            the controller has halted, then the gate the
@@ -5449,6 +6164,12 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
     RDCU_SETTING set[RDCU_SET_COUNT];
     RDCU_START start;
     RDCU_STARTED started;
+    PXHCI_EXTENSION ext;
+    USHORT found;
+#if defined(XHCI_FLAVOUR_QEMU)
+    USHORT after, clear;
+    ULONG inject;
+#endif
     PUCHAR p;
     ULONG i;
 
@@ -5483,11 +6204,68 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
      * client's SELECT_CONFIGURATION selects it (RdcuDevSelectConfig). */
     start.Caps = RDCU_CAP_WORK_THREAD | RDCU_CAP_PASS_AT_ONCE |
                  RDCU_CAP_SELECTS_CONFIG;
+    if (hc->RestoreBme && start.IrqMode != RDCU_IRQ_MESSAGE) {
+        start.Caps |= RDCU_CAP_XHCI_RESTORE_BME;
+    }
+    /* The log read is not a saved firmware Command for hand-back
+     * (core design record 0057, step 4b). */
     start.PciCommand = 0;
     start.PciCommandValid = RDCU_FALSE;
     {
         RDCU_STATUS status;
+        ext = &hc->Core->Hc;
+        found = 0xFFFFU;
+        if (hcdBmeHost()) {
+            if (XhciReadPciConfig(ext, XHCI_PCI_COMMAND, &found,
+                                  sizeof(found)) != MP_STATUS_SUCCESS) {
+                found = 0xFFFFU;
+            }
+            XHCI_DBG_VALUE("bme.found", found);
+        }
+#if defined(XHCI_FLAVOUR_QEMU)
+        hc->QemuBmeTrace = 0;
+        inject = 0;
+        after = 0xFFFFU;
+        if (found != 0xFFFFU && (start.Caps & RDCU_CAP_XHCI_RESTORE_BME) != 0) {
+            (VOID)HcdCtlQemuReadMachineDword(L"RdcUsbQemuClearBme", &inject);
+            if (inject != 0) {
+                /* Clearing Command bit 2 only stops mastering (PCI Local
+                 * Bus 3.0, section 6.2.2). The core can restore it after reset. */
+                clear = (USHORT)(found & ~XHCI_PCI_COMMAND_BME);
+                if (XhciWritePciConfig(ext, XHCI_PCI_COMMAND, &clear,
+                                       sizeof(clear)) == MP_STATUS_SUCCESS &&
+                    XhciReadPciConfig(ext, XHCI_PCI_COMMAND, &after,
+                                      sizeof(after)) == MP_STATUS_SUCCESS &&
+                    after == clear) {
+                    hc->QemuBmeTrace = 1;
+                } else {
+                    XHCI_DBG_VALUE("qemu.bme.readback.failed", after);
+                }
+            }
+        }
+#endif
         status = RdcuCtlStart(hc->Ctl, &start, &started);
+        /* The adapter resets the initial ring during its start. */
+        if (hcdBmeHost()) {
+            XhciLogNote(ext, "bme.found", found);
+        }
+#if defined(XHCI_FLAVOUR_QEMU)
+        if (hc->QemuBmeTrace) {
+            XhciLogNote(ext, "qemu.bme.cleared", ((ULONG)found << 16) | after);
+            if (RdcuPlatIsVmm()) {
+                /* The rig enables the sink so E9h gets the core's own note. */
+                HcdLogFlush(hc, XHCI_LOG_REASON_PERIODIC, 0);
+            }
+            hc->QemuBmeTrace = 0;
+            if (status == RDCU_OK) {
+                XHCI_DBG_VALUE("qemu.bme.started.ports", ext->HcInfo.MaxPorts);
+            }
+        }
+#endif
+        HcdBmeNotes(hc);
+        if (!NT_SUCCESS(hc->LineConnectStatus)) {
+            hcdLogLineFallback(hc);
+        }
         if (status == RDCU_OK) {
             /* The contract reports all messages as one delivery. The
              * gates serialize startup, and the line watcher can only
@@ -5499,6 +6277,80 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
             HcdQuirkPowerAccess(hc->Core, 1);
         }
         return status;
+    }
+}
+
+/* A failed start never reaches the core's log reset and note replay.
+ * IRQL: PASSIVE_LEVEL. Door gate held, no spin lock on entry. Logging
+ * briefly takes the controller lock. */
+static VOID hcdBmeEarlyNotes(PHCD_CONTROLLER hc)
+{
+    PXHCI_EXTENSION ext;
+
+    if (!hcdBmeNotesPending(hc)) {
+        return;
+    }
+    ext = &hc->Core->Hc;
+    ext->Signature = XHCI_EXTENSION_SIGNATURE;
+    ext->TrailingSignature = XHCI_EXTENSION_TRAILING;
+    hcdReadLogSwitches(hc);
+    HcdBmeNotes(hc);
+    HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
+}
+
+/* Core c343f888, xhci_init.c:1499,5921-5926: EVENT_RING (16) fails
+ * before ERSTBA takes effect. The first fetch's HCE (0x1000) or HSE
+ * (0x0004), and an error at Run, are reflected in RUN (18)'s USBSTS
+ * sample (1597-1608,1687-1705), also returned as InitStatus (5991).
+ * The already-running refusal (1610-1642) precedes the HCH-clear wait.
+ * xhciWriteUsbCmd records an all-ones USBCMD on operand refusal (1657);
+ * that refusal and an all-ones USBSTS indicate a register access failure.
+ * NOOP (21) records the submit result (6067-6089). Its completion is
+ * asynchronous (6054-6058) and a timeout cannot fail this pinned start.
+ * IRQL: any while the door gate holds the start state. Takes no lock. */
+static ULONG hcdStartLostDma(PXHCI_EXTENSION ext)
+{
+    const XHCI_INIT_EVIDENCE *evidence = &ext->InitEvidence;
+    ULONG status = ext->InitStatus;
+
+    return ext->InitStep == XHCI_INIT_STEP_RUN &&
+           evidence->Step == XHCI_INIT_STEP_RUN &&
+           (evidence->Valid &
+            XHCI_INIT_VALID_STEP_WORD(XHCI_INIT_WAIT_CONDITION)) != 0 &&
+           evidence->StepWord[XHCI_INIT_WAIT_CONDITION] ==
+               XHCI_INIT_WAIT_HCH_CLEAR &&
+           (evidence->Valid &
+            XHCI_INIT_VALID_STEP_WORD(XHCI_INIT_WAIT_USBSTS)) != 0 &&
+           evidence->StepWord[XHCI_INIT_WAIT_USBSTS] == status &&
+           status != 0xFFFFFFFFUL &&
+           (status & (XHCI_USBSTS_HCE | XHCI_USBSTS_HSE)) != 0 &&
+           ((evidence->Valid &
+             XHCI_INIT_VALID_STEP_WORD(XHCI_INIT_WAIT_USBCMD)) == 0 ||
+            evidence->StepWord[XHCI_INIT_WAIT_USBCMD] != 0xFFFFFFFFUL);
+}
+
+/* Design records 0261 and 0271: name the blocked bridge when the core
+ * reports a failed DMA start.
+ * IRQL: PASSIVE_LEVEL. Door gate held, no spin lock on entry. The log
+ * briefly takes the controller lock. */
+static VOID hcdRecordContractFailure(PHCD_CONTROLLER hc, RDCU_STATUS started)
+{
+    PXHCI_EXTENSION ext;
+    ULONG step;
+
+    ext = &hc->Core->Hc;
+    step = ext->InitStep;
+    if (started == RDCU_E_FAILED && hc->BmeBlocked != 0 &&
+        hcdStartLostDma(ext)) {
+        hc->SfrStep = RDCU_SFR_STEP_OTHER;
+        hc->SfrDetail = RDCU_SFR_AT_BRIDGE;
+        hc->SfrDetail2 = hc->BmeBlocked;
+        XhciLogNote(ext, "pci.bridge.blocked.start",
+                    (step << 16) | (ext->InitStatus & 0xFFFFUL));
+    } else {
+        hc->SfrStep = RDCU_SFR_STEP_OF_INIT(step);
+        hc->SfrDetail = step;
+        hc->SfrDetail2 = ext->InitStatus;
     }
 }
 
@@ -5567,6 +6419,8 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     hc->PollInput.EffectiveMode = XHCI_POLL_NOT_FOUND;
     hc->PollDelivery = XHCI_POLL_DELIVERY_NONE;
     hc->PollReason = XHCI_POLL_R_NONE;
+    hc->BmeNote = NULL;
+    hc->LineConnectStatus = STATUS_SUCCESS;
     /* Task 49.24: mode 4's lifetime state, whatever this start's mode, so
      * nothing of an earlier lifetime bars or fails this one. */
     HcdMsg4StartReset(hc);
@@ -5580,6 +6434,14 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     if (!NT_SUCCESS(status)) {
         return status;
     }
+    /* VMM may truncate a physical address above 4 GB. A raw high BAR
+     * is unusable there even when its translated address looks low. */
+    if (RdcuPlatIsVmm() &&
+        (hc->BarTranslated.HighPart != 0 || hc->BarRaw.HighPart != 0)) {
+        hc->SfrStep = RDCU_SFR_STEP_MAP;
+        hc->SfrDetail = RDCU_SFR_AT_BAR_HIGH;
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
     /* Design record 15 section 4: the delivery, before anything is mapped
      * or connected. */
     status = hcdSettleDelivery(hc);
@@ -5589,10 +6451,35 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
         hcdLogRefused(hc);
         return status;
     }
+    status = hcdBmeStart(hc);
+    if (!NT_SUCCESS(status)) {
+        hc->SfrStep = RDCU_SFR_STEP_OTHER;
+        hc->SfrDetail = RDCU_SFR_AT_BRIDGE;
+        ext->Signature = XHCI_EXTENSION_SIGNATURE;
+        ext->TrailingSignature = XHCI_EXTENSION_TRAILING;
+        hcdReadLogSwitches(hc);
+        HcdBmeNotes(hc);
+        HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
+        return status;
+    }
 
     hc->BarVa = MmMapIoSpace(hc->BarTranslated, hc->BarLength, MmNonCached);
     if (hc->BarVa == NULL) {
         hc->SfrStep = RDCU_SFR_STEP_MAP;
+#if defined(_M_IX86)
+        if (RdcuPlatIsNt()) {
+            ext->Signature = XHCI_EXTENSION_SIGNATURE;
+            ext->TrailingSignature = XHCI_EXTENSION_TRAILING;
+            hcdReadLogSwitches(hc);
+            XhciLogNote(ext, "start.map.bar.low", hc->BarTranslated.LowPart);
+            XhciLogNote(ext, "start.map.bar.high", (ULONG)hc->BarTranslated.HighPart);
+            if (!hc->BmeSetCount && !hc->BmeFenceValid && !hc->BmeFailed &&
+                hc->BmeNote == NULL) {
+                HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
+            }
+        }
+#endif
+        hcdBmeEarlyNotes(hc);
         hcdRelease(hc);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -5601,6 +6488,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     status = HcdDmaOpen(hc);
     if (!NT_SUCCESS(status)) {
         hc->SfrStep = RDCU_SFR_STEP_DMA;
+        hcdBmeEarlyNotes(hc);
         hcdRelease(hc);
         return status;
     }
@@ -5614,6 +6502,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     hcdReadValues(hc, 1);
     hcdReadSilent(hc);
     hcdLogDelivery(hc);
+    XhciLogNote(&hc->Core->Hc, "dma.map.own-uas-pump", hc->UasMapPump);
 #if defined(XHCI_FLAVOUR_QEMU)
     HcdInjStart(hc);
 #if defined(_M_IX86)
@@ -5638,6 +6527,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     status = HcdStageOpen(hc);
     if (!NT_SUCCESS(status)) {
         hc->SfrStep = RDCU_SFR_STEP_DMA;
+        hcdBmeEarlyNotes(hc);
         hcdRelease(hc);
         return status;
     }
@@ -5666,7 +6556,10 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
         /* Mode 3's message not connected (record 15 revision 7) is
          * recorded first; a line connection's own failure is as before. */
         if (hc->PollDelivery == XHCI_POLL_DELIVERY_NONE) {
+            HcdBmeNotes(hc);
             hcdLogRefused(hc);
+        } else {
+            hcdBmeEarlyNotes(hc);
         }
         if (hc->MsgVersion == 0) {
             hc->Interrupt = NULL;
@@ -5713,6 +6606,16 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
     HcdPowerGateEnter(hc);
     started = hcdStartContract(hc);
     HcdPowerGateLeave(hc);
+    /* The adapter can return after zeroing the extension and before
+     * restoring its signatures (xhci_adapt.c:1758,1830,1871,1892).
+     * The log discarded the bridge notes in that case. */
+    if (started != RDCU_OK && hcdBmeNotesPending(hc) &&
+        ext->Signature != XHCI_EXTENSION_SIGNATURE) {
+        ext->Signature = XHCI_EXTENSION_SIGNATURE;
+        ext->TrailingSignature = XHCI_EXTENSION_TRAILING;
+        hcdReadLogSwitches(hc);
+        HcdBmeNotes(hc);
+    }
     XhciLogNote(ext, "pci.cfg.status", hc->ConfigLastStatus);
     XhciLogNote(ext, "pci.cfg.info", hc->ConfigLastInformation);
     hcdVersionCounters(hc);
@@ -5733,12 +6636,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
                      ? STATUS_INSUFFICIENT_RESOURCES
                      : (!NT_SUCCESS(hc->CtlStepStatus) ? hc->CtlStepStatus
                                                        : STATUS_UNSUCCESSFUL);
-        /* Design record 0261: the core's own word of where its
-         * initialisation stopped (rdc-usb-core's xhci.h, InitStep and
-         * InitStatus), which the start-failure record names. */
-        hc->SfrStep = RDCU_SFR_STEP_OF_INIT(ext->InitStep);
-        hc->SfrDetail = ext->InitStep;
-        hc->SfrDetail2 = ext->InitStatus;
+        hcdRecordContractFailure(hc, started);
         hcdPswEnd(hc);
         /* A start that failed gives the controller back to its firmware
          * after the release (question 1585). */
@@ -5760,7 +6658,7 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
          * XhciLogDebugView 1 DebugView shows why there was a Code 10 - the
          * version words included - at XhciLogVerbosity 0.
          */
-        if (started == RDCU_E_FAILED) {
+        if (started == RDCU_E_FAILED || hcdBmeNotesPending(hc)) {
             HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
         }
         return status;
@@ -6069,6 +6967,9 @@ VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status)
     ULONG failed;
     ULONG res;
     ULONG i;
+    const XHCI_EXTENSION *ext;
+    const XHCI_INIT_EVIDENCE *evidence;
+    const XHCI_PORT_MAP *map;
 
     failed = NT_SUCCESS(status) ? 0UL : 1UL;
     /* The count is of failed starts in a row, counted before any registry
@@ -6121,6 +7022,43 @@ VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status)
     if (failed) {
         in.Detail = hc->SfrDetail;
         in.Detail2 = hc->SfrDetail2;
+        ext = &hc->Core->Hc;
+        if (in.Step == RDCU_SFR_STEP_OF_INIT(in.Detail)) {
+            evidence = &ext->InitEvidence;
+            in.Flags |= RDCU_SFR_F_INIT;
+            in.InitIdentity[RDCU_SFR_ID_CAP_DWORD0] = evidence->CapDword0;
+            in.InitIdentity[RDCU_SFR_ID_HCSPARAMS1] = evidence->HcsParams1;
+            in.InitIdentity[RDCU_SFR_ID_HCSPARAMS2] = evidence->HcsParams2;
+            in.InitIdentity[RDCU_SFR_ID_HCSPARAMS3] = evidence->HcsParams3;
+            in.InitIdentity[RDCU_SFR_ID_HCCPARAMS1] = evidence->HccParams1;
+            in.InitIdentity[RDCU_SFR_ID_HCCPARAMS2] = evidence->HccParams2;
+            in.InitIdentity[RDCU_SFR_ID_DBOFF] = evidence->DbOff;
+            in.InitIdentity[RDCU_SFR_ID_RTSOFF] = evidence->RtsOff;
+            for (i = 0; i < RDCU_SFR_STEP_WORDS; i++) {
+                in.InitWord[i] = evidence->StepWord[i];
+            }
+            in.WaitedUs = evidence->WaitedUs;
+            in.InitValid = evidence->Valid;
+            in.InitStep = evidence->Step;
+        }
+        /* The layout has an early check before preflight. Private
+         * routing (PSW) runs before the reset despite its step number. */
+        if (in.Detail >= XHCI_INIT_STEP_PORT_MAP &&
+            in.Step == RDCU_SFR_STEP_OF_INIT(in.Detail) &&
+            (in.Detail != XHCI_INIT_STEP_LAYOUT ||
+             ext->PortMapStatus != XHCI_CAPS_BAD_PARAM)) {
+            map = in.Detail < XHCI_INIT_STEP_PORT_MAP_RECHECK ||
+                  in.Detail == XHCI_INIT_STEP_PSW
+                      ? &ext->PreflightPortMap : &ext->PortMap;
+            in.Flags |= RDCU_SFR_F_PORTMAP;
+            in.UsbCapabilityCount = map->UsbCapabilityCount;
+            in.SkippedProtocolCount = map->SkippedProtocolCount;
+            in.TrimmedProtocolCount = map->TrimmedProtocolCount;
+            for (i = 0; i < RDCU_SFR_MAP_MAX && i < in.UsbCapabilityCount; i++) {
+                in.UsbCapabilityEvidence[i] = map->UsbCapabilityEvidence[i];
+                in.UsbCapabilityDetail[i] = map->UsbCapabilityDetail[i];
+            }
+        }
     }
     /* The resources this start read (hcdParseResources): none for a
      * refusal before them, whose fields still hold an earlier start's. */
@@ -6130,6 +7068,11 @@ VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status)
     if (res && hc->HaveMemory) {
         in.BarLow = hc->BarRaw.LowPart;
         in.BarHigh = (ULONG)hc->BarRaw.HighPart;
+        if (in.Step == RDCU_SFR_STEP_MAP && in.Detail == RDCU_SFR_AT_BAR_HIGH &&
+            hc->BarTranslated.HighPart != 0) {
+            in.BarLow = hc->BarTranslated.LowPart;
+            in.BarHigh = (ULONG)hc->BarTranslated.HighPart;
+        }
         in.BarLength = hc->BarLength;
         in.Flags |= RDCU_SFR_F_MEMORY;
     }

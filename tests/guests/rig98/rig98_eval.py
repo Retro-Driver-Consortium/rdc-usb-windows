@@ -14,9 +14,9 @@ import re
 # once the driver is installed.
 CONTROLLERS = {
     'ich9': dict(ids=('8086', '293A'), inf='rdcuehci.inf', sys='RDCUEHCI.SYS', desc='USB 2.0 Enhanced Host Controller (RDC)',
-                 companions=('2934', '2935', '2936'), speed='high', log=True),
+                 service='rdcuehci', companions=('2934', '2935', '2936'), speed='high', log=True),
     'xhci': dict(ids=('1B36', '000D'), inf='rdcuxhci.inf', sys='RDCUXHCI.SYS', desc='USB 3 Controller (Red Hat QEMU xHCI) (RDC)',
-                 companions=(), speed='high', log=True),
+                 service='rdcuxhci', companions=(), speed='high', log=True),
     'uhci': dict(ids=('8086', '7020'), inf=None, sys=None, desc=None,
                  companions=(), speed='full', log=False),
     'ohci': dict(ids=('106B', '003F'), inf=None, sys=None, desc=None,
@@ -292,13 +292,51 @@ def check_kbd(lines, token):
     return row('kbd', FAIL, 'RD KBD %s did not arrive' % token)
 
 
+def check_bme_cleared(debugcon):
+    """The hook's Command read-back, the core's grant note and its ports."""
+    if debugcon is None:
+        return row('bme-cleared', NOTREAD, 'no debugcon log')
+    cleared = re.search(r'^qemu\.bme\.cleared=([0-9A-F]{4})([0-9A-F]{4})\r?$', debugcon, re.M)
+    grant = re.search(r'^bme\.clear\.granted=([0-9A-F]{8})\r?$', debugcon, re.M)
+    ports = re.search(r'^rdcuxhci: qemu\.bme\.started\.ports=([0-9A-F]{8})\r?$', debugcon, re.M)
+    if cleared and grant and ports:
+        before, after = (int(value, 16) for value in cleared.groups())
+        if after == (before & ~4) == int(grant[1], 16) and int(ports[1], 16) > 0:
+            return row('bme-cleared', PASS, 'Command %04X -> %04X, core grant, %d ports' %
+                       (before, after, int(ports[1], 16)))
+    return row('bme-cleared', FAIL, 'missing or inconsistent Command, core grant or port evidence')
+
+
+def xhci_stick_high_speed(debugcon):
+    """Read the qemu build's counters for the stick on the USB 2 port."""
+    counts = dict.fromkeys(('rdcuxhci: devices addressed',
+                            'rdcuxhci: port speed decoded - high speed',
+                            'rdcuxhci: slot context speed - high speed'), None)
+    is_stick = False
+    advanced = set()
+    for line in debugcon.splitlines():
+        label, _, value = line.partition('=')
+        if label in ('rdcuxhci: hcd: address device, ok',
+                     'rdcuxhci: hcd: device descriptor, idVendor/idProduct'):
+            # The keyboard also raises the high-speed counters.
+            is_stick = (label.endswith('idVendor/idProduct') and
+                        value.upper() == '46F40001' and None not in counts.values())
+            advanced.clear()
+        elif label in counts and re.fullmatch(r'[0-9A-Fa-f]{8}', value):
+            count = int(value, 16)
+            if is_stick and count > counts[label]:
+                advanced.add(label)
+                if len(advanced) == len(counts):
+                    return True
+            counts[label] = count
+    return False
+
+
 def check_stick_enum(kind, snap, debugcon, flavour):
-    """The stick is enumerated at the controller's speed: the driver's device
-    record for it in the log (the qemu flavour), else an Enum\\USB instance
-    key of VID_46F4&PID_0001 (presence only; the speed is then not read and
-    a high speed controller's row says so)."""
+    """The qemu flavour reads the stick's speed. The xHCI also needs an
+    Enum\\USB instance. The registry-only checks read presence."""
     c = CONTROLLERS[kind]
-    if debugcon is not None and flavour == 'qemu' and c['log']:
+    if kind != 'xhci' and debugcon is not None and flavour == 'qemu' and c['log']:
         recs = [l for l in debugcon.split('\n')
                 if re.search(r'device \d+: 46f4:0001', l, re.I) and re.search(r'(high|full|low|super)[ -]?speed', l, re.I)]
         if recs:
@@ -310,6 +348,12 @@ def check_stick_enum(kind, snap, debugcon, flavour):
     if usb is None:
         return row('stick-enum', NOTREAD, 'no enum-usb log')
     if any(k.startswith('HKEY_LOCAL_MACHINE\\ENUM\\USB\\VID_46F4&PID_0001\\') for k in reg_blocks(usb)):
+        if kind == 'xhci' and flavour == 'qemu' and c['log']:
+            if debugcon is None:
+                return row('stick-enum', NOTREAD, 'no debugcon log')
+            if not xhci_stick_high_speed(debugcon):
+                return row('stick-enum', FAIL, 'no high-speed enumeration in the xHCI log for 46f4:0001')
+            return row('stick-enum', PASS, '46f4:0001 enumerated at high speed and present in Enum\\USB')
         return row('stick-enum', PASS, 'Enum\\USB holds an instance of VID_46F4&PID_0001 (speed not read)')
     if c.get('inf') == 'WINUSB.INF':
         # WINUSB's 9x driver may enumerate its devices under Enum\\WINUSB, which the guest's snapshot does not export

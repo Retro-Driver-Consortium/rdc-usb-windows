@@ -116,9 +116,11 @@ static PRDCU_EHCI_EXT Fdos[RDCU_EHCI_HC_MAX];
 /* IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static void TakeOverStarts(void);
 /* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void CoreRemove(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone, int Point);
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static void IntDisconnect(PRDCU_EHCI_EXT Ext);
 static RDCU_STATUS IntMaskLine(PRDCU_EHCI_EXT Ext);
-static BOOLEAN HeaderOk(PRDCU_EHCI_EXT Ext, BOOLEAN Line);
+static ULONG HeaderCheck(PRDCU_EHCI_EXT Ext, BOOLEAN RestoreBusMaster);
 /* IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static BOOLEAN IntConnect(PRDCU_EHCI_EXT Ext);
 /* IRQL: PASSIVE_LEVEL; CoreMutex held. */
@@ -489,7 +491,7 @@ void RdcuEhciPollAll(void)
             continue;
         }
         /* The work entry can hold the gate across many such polls. */
-        if (passive && IntLineActive(ext)) {
+        if (passive && !ext->IntRestoreOwed && IntLineActive(ext)) {
             IntObserve(ext, RdcuSvcClockMs());
         }
         if (InterlockedExchange((PLONG)&h->InDeferred, 1) != 0) {
@@ -857,7 +859,6 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
         (void)HcRelease(Fdo);
     }
     UsbMemSet(&start, 0, sizeof(start));
-    UsbMemSet(&started, 0, sizeof(started));
     start.Version = RDCU_CONTRACT_VERSION;
     start.Size = sizeof(start);
     start.Id.Vendor = Fdo->PciId & 0xFFFFUL;
@@ -889,11 +890,19 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     start.PciCommand = Fdo->FirstCmd;
     start.PciCommandValid = Fdo->FirstCmdValid ? RDCU_TRUE : RDCU_FALSE;
     (void)InterlockedExchange((PLONG)&h->Cancel, RDCU_CANCEL_NONE);
-    /* Start switches delivery on itself, after BEFORE_ENABLE. */
+    /* Start switches delivery on itself, after BEFORE_ENABLE. An explicit
+       line request can poll only if there was no usable line grant. */
     Fdo->IntDxDropped = FALSE;
     start.IrqMode = RdcuEhciIrqStartMode(IntConnect(Fdo));
-    r = RdcuCtlStart(h->Ctl, &start, &started);
-    if (r != RDCU_OK) {
+    if (Fdo->IntLineRequired && !NT_SUCCESS(Fdo->IntConnectFailure)) {
+        return USB_ERR_IO;
+    }
+    for (;;) {
+        UsbMemSet(&started, 0, sizeof(started));
+        r = RdcuCtlStart(h->Ctl, &start, &started);
+        if (r == RDCU_OK) {
+            break;
+        }
         /* RdcuSvcCtlStep routed no connectors to hand back. The gate
            excludes deferred runs, and a queued poll skips this controller
            after release. Discard any work request before releasing it. */
@@ -901,7 +910,17 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
         (void)InterlockedExchange((PLONG)&h->WorkOwed, 0);
         RdcuCtlRelease(h->Ctl);
         h->State = RDCU_EHCI_HS_RELEASED;
-        return RdcuEhciSeamStatus(r, h->DmaKept);
+        if (Fdo->IntLineRequired || start.IrqMode != RDCU_IRQ_LINE ||
+            r == RDCU_E_GONE || h->DmaKept ||
+            h->Cancel == RDCU_CANCEL_GONE) {
+            return RdcuEhciSeamStatus(r, h->DmaKept);
+        }
+        /* A power restart must keep polling after a failed line start. */
+        UsbLog(LOG_ERR, "%02x:%02x.%u: start failed with the interrupt line (status %d); retrying polled\n",
+               Fdo->PciBus, Fdo->PciDev, Fdo->PciFn, r);
+        Fdo->IntLineRefused = TRUE;
+        (void)InterlockedExchange((PLONG)&h->Cancel, RDCU_CANCEL_NONE);
+        start.IrqMode = RDCU_IRQ_NONE;
     }
     if (start.IrqMode == RDCU_IRQ_LINE) {
         IntBaseline(Fdo);
@@ -916,22 +935,10 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     return USB_OK;
 }
 
-/* The suspend and the resume (rdcuhost.h, RdcuCtlSuspend, RdcuCtlResume),
-   each answering as the seam's entry did for the power path's plans,
-   which on a failure release the controller with no stop of their own
-   (RdcuEhciSuspendPlan, RdcuEhciResumePlan): so every failure but
-   RDCU_E_BUSY or RDCU_E_NOT_SUPPLIED ends here with the stop, disconnect
-   and close made. The plan or restart releases it (RunSteps, Restart).
-   NOT_SUPPLIED leaves the controller running; its plan drops the line.
-   A resume that answers RDCU_E_LOST, RDCU_E_GONE or RDCU_E_FAILED has made
-   those steps itself (rdc-usb-core src/ehci/hcehci.c, EhciCtlResume: each
-   after its UsbCtlStop): disconnect and close follow. A suspend that answers
-   RDCU_E_GONE or RDCU_E_FAILED may have made them (after its own stop) or
-   not (refused before any step), which the answer does not tell: the stop
-   is made here, the cancel word set and the work entry idle first, a
-   second stop of a controller
-   already stopped finding nothing more to halt, retire or detach. The
-   answer is read before DmaKept, which the core sets inside the call.
+/* BUSY and NOT_SUPPLIED leave the controller running so the power plan
+   drops the line. GONE and FAILED can leave a stop owed. Cancel and
+   drain work first and stop here so the plan can release the controller.
+   A repeated stop has nothing more to halt, retire or detach.
    IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static int HcSuspend(PRDCU_EHCI_EXT Fdo)
 {
@@ -964,8 +971,11 @@ static int HcSuspend(PRDCU_EHCI_EXT Fdo)
     return RdcuEhciSeamStatus(r, h->DmaKept);
 }
 
-/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static int HcResume(PRDCU_EHCI_EXT Fdo)
+/* LOST, GONE and FAILED leave the core stopped. A bad header on a
+   function treated as present needs a mask report if the core answers
+   GONE, since GONE skips the final mask check.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static int HcResume(PRDCU_EHCI_EXT Fdo, BOOLEAN BadHeader)
 {
     struct RdcuHost *h = Fdo->Host;
     RDCU_STATUS r;
@@ -973,15 +983,24 @@ static int HcResume(PRDCU_EHCI_EXT Fdo)
     if (h == NULL || h->State != RDCU_EHCI_HS_RUNNING) {
         return USB_ERR_BUSY;
     }
+    /* WakeHandle checked PCI. Let the core decide which causes to claim
+       as its register window reopens inside resume. */
+    if (Fdo->IntDxDropped && Fdo->Interrupt != NULL) {
+        (void)InterlockedExchange((PLONG)&Fdo->IntArmed, 1);
+    }
     Fdo->IntPowerBusy = TRUE;
     r = RdcuCtlResume(h->Ctl);
     Fdo->IntPowerBusy = FALSE;
-    if (r == RDCU_OK && Fdo->Interrupt != NULL) {
+    if (r == RDCU_OK && Fdo->HcType == RDCU_EHCI_HC_EHCI && Fdo->Interrupt != NULL) {
         IntBaseline(Fdo);
     }
     if (r == RDCU_E_LOST || r == RDCU_E_GONE || r == RDCU_E_FAILED) {
         if (r != RDCU_E_GONE) {
             IntFinalMask(Fdo);
+        } else if (BadHeader) {
+            UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: %s and the interrupt mask is not proven\n",
+                   TypeName(Fdo->HcType), Fdo->PciBus, Fdo->PciDev, Fdo->PciFn,
+                   Fdo->PciKnown ? "the PCI function still answers" : "the PCI location is unknown");
         }
         HcClose(Fdo);
         h->State = RDCU_EHCI_HS_STOPPED;
@@ -1077,13 +1096,13 @@ static int WindowProbe(ULONG Type, ULONG PciId, PVOID Window, ULONG Length, ULON
    left it (rdc-usb-core record 0056, section 6.2). The host's state is
    made, the memory window mapped, the core's state made for the
    controller's identity (RdcuCtlCreate: the AMD-8111's EHCI refused there,
-   as the seam's discovery refused it), and the start made. A controller
-   made whose start failed stays made, not running, until the FDO's stop
-   destroys it; where it has no companions it is given back to its firmware
-   first (section 5.3.1). HCSPARAMS is read once here, after the window is
+   as the seam's discovery refused it), and the start made. On failure,
+   keep the record and destroy any state before the caller can withdraw
+   the owned row. The firmware hand-back still precedes the destroy
+   (section 5.3.1). HCSPARAMS is read once here, after the window is
    mapped, for an EHCI's hand-back rule and its port count alone: at that
    offset an OHCI has its HcControl. IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static void CoreAdd(PRDCU_EHCI_EXT Fdo)
+static BOOLEAN CoreAdd(PRDCU_EHCI_EXT Fdo)
 {
     RDCU_EHCI_RES win;
     UCHAR hdr[0x40];
@@ -1093,9 +1112,11 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
     ULONG type;
     RDCU_STATUS rs;
     ULONG probe;
+    ULONG failStep = RDCU_SFR_STEP_CAPS;
     int r;
 
     Fdo->Host = NULL;
+    Fdo->IntLineRefused = FALSE;
     Fdo->HcsParams = 0xFFFFFFFFUL;
     Fdo->PciKnown = FALSE;
     Fdo->HcType = RdcuEhciWindowType(Fdo->WinKind);
@@ -1103,10 +1124,11 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
         UsbLog(LOG_ERR, "no UHCI, OHCI or EHCI function has its registers at %08x (%s)\n", Fdo->MmioRaw,
                Fdo->WinKind == RDCU_WINDOW_IO ? "ports" : "memory");
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_NO_SUCH_DEVICE, RDCU_SFR_AT_PCI, ExtWindow(Fdo, &win));
-        return;
+        return FALSE;
     }
     Fdo->HcType = type;
     Fdo->IrqPreference = RdcuEhciOsIrqPreference(type);
+    Fdo->IntLineRequired = RdcuEhciOsSetting("RdcUsbInterruptMode", 0) == 1;
     Fdo->PciKnown = TRUE;
     Fdo->PciBus = bus;
     Fdo->PciDev = dev;
@@ -1114,13 +1136,13 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
     if (RdcuEhciCfgHeader(bus, dev, fn, hdr, sizeof(hdr)) < sizeof(hdr)) {
         UsbLog(LOG_ERR, "%02x:%02x.%u: its configuration header not read\n", bus, dev, fn);
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_NO_SUCH_DEVICE, RDCU_SFR_AT_PCI, ExtWindow(Fdo, &win));
-        return;
+        return FALSE;
     }
     if (RdcuEhciTypeDisabled(type, RdcuEhciOsSetting("RdcUsbDisableControllers", 0))) {
         UsbLog(LOG_INFO, "%02x:%02x.%u: a %s left alone (RdcUsbDisableControllers)\n", bus, dev, fn, TypeName(type));
         /* A failure from an earlier start would trigger collection at login. */
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_NONE, (ULONG)STATUS_SUCCESS, 0, NULL);
-        return;
+        return TRUE;
     }
     Fdo->PciId = (ULONG)hdr[0] | ((ULONG)hdr[1] << 8) | ((ULONG)hdr[2] << 16) | ((ULONG)hdr[3] << 24);
     Fdo->PciRev = hdr[8];
@@ -1137,7 +1159,7 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
         UsbLog(LOG_ERR, "%02x:%02x.%u: no memory for its state\n", bus, dev, fn);
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_OTHER, (ULONG)STATUS_INSUFFICIENT_RESOURCES, RDCU_SFR_AT_STATE,
                               ExtWindow(Fdo, &win));
-        return;
+        return FALSE;
     }
     RtlZeroMemory(h, sizeof(*h));
     KeInitializeSpinLock(&h->Lock);
@@ -1154,7 +1176,7 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
             UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x not mapped\n", bus, dev, fn, Fdo->MmioRaw);
             ExFreePool(h);
             RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_MAP, (ULONG)STATUS_INSUFFICIENT_RESOURCES, 0, ExtWindow(Fdo, &win));
-            return;
+            return FALSE;
         }
         if (!WindowProbe(type, Fdo->PciId, h->Window, h->WindowLen, &probe)) {
             const char *probeType = type == RDCU_EHCI_HC_OHCI ? "OHCI" : "EHCI";
@@ -1166,14 +1188,22 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
             ExFreePool(h);
             RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CAPS, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, probe,
                                   ExtWindow(Fdo, &win));
-            return;
+            return FALSE;
         }
     }
     id.Vendor = Fdo->PciId & 0xFFFFUL;
     id.Device = Fdo->PciId >> 16;
     id.Class = Fdo->PciClass;
     id.Revision = Fdo->PciRev;
-    rs = RdcuCtlCreate(h, &id, &h->Ctl);
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    if (RdcuEhciOsQemuCoreFail() != 0) {
+        failStep = RDCU_SFR_STEP_CONTROLLER;
+        rs = RDCU_E_FAILED;
+    } else
+#endif
+    {
+        rs = RdcuCtlCreate(h, &id, &h->Ctl);
+    }
     if (rs != RDCU_OK) {
         UsbLog(LOG_ERR, "%02x:%02x.%u (%04x:%04x): not taken by the core (%d)\n", bus, dev, fn, id.Vendor, id.Device,
                (int)rs);
@@ -1181,9 +1211,9 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
             MmUnmapIoSpace(h->Window, h->WindowLen);
         }
         ExFreePool(h);
-        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CAPS, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)rs,
+        RdcuEhciOsStartRecord(Fdo, failStep, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)rs,
                               ExtWindow(Fdo, &win));
-        return;
+        return FALSE;
     }
     Fdo->Host = h;
     if (type == RDCU_EHCI_HC_EHCI && h->Window != NULL) {
@@ -1195,12 +1225,19 @@ static void CoreAdd(PRDCU_EHCI_EXT Fdo)
         UsbLog(LOG_INFO, "%02x:%02x.%u (%04x:%04x): started, %u ports\n", bus, dev, fn, id.Vendor, id.Device,
                h->Ports);
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_NONE, (ULONG)STATUS_SUCCESS, 0, NULL);
+        return TRUE;
+    }
+    if (Fdo->IntLineRequired && !NT_SUCCESS(Fdo->IntConnectFailure)) {
+        RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CONNECT, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR,
+                              (ULONG)Fdo->IntConnectFailure, ExtWindow(Fdo, &win));
     } else {
         UsbLog(LOG_ERR, "the controller at %08x was not started by the core (%d)\n", Fdo->MmioRaw, r);
         HandBack(Fdo, RDCU_EHCI_HB_START_FAILED, FALSE, "after a failed start");
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CONTROLLER, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)r,
                               ExtWindow(Fdo, &win));
     }
+    CoreRemove(Fdo, FALSE, RDCU_EHCI_HB_START_FAILED);
+    return FALSE;
 }
 
 /* Stop, release and destroy the stopping FDO's controller, in the
@@ -1237,6 +1274,7 @@ static void CoreRemove(PRDCU_EHCI_EXT Fdo, BOOLEAN Gone, int Point)
     }
     Fdo->Host = NULL;
     RdcuCtlDestroy(h->Ctl);
+    RdcuEhciOsWindowClose(h, FALSE);
     if (h->DmaKept) {
         /* kept for the run, with the core's state that names it */
         return;
@@ -1912,6 +1950,7 @@ static void IntDisconnect(PRDCU_EHCI_EXT Ext)
         Ext->Interrupt = NULL;
     }
     Ext->IntCtl = NULL;
+    Ext->IntDxDropped = FALSE;
     Ext->IntRestoreOwed = FALSE;
     Ext->IntContainmentDeferred = FALSE;
     (void)InterlockedExchange((PLONG)&Ext->IntPolled, 0);
@@ -1924,6 +1963,10 @@ static BOOLEAN IntConnect(PRDCU_EHCI_EXT Ext)
 {
     NTSTATUS status;
 
+    Ext->IntConnectFailure = STATUS_SUCCESS;
+    if (Ext->IntLineRefused) {
+        return FALSE;
+    }
     if (Ext->Interrupt != NULL) {
         UsbLog(LOG_ERR, "%02x:%02x.%u: interrupt already connected\n",
                Ext->PciBus, Ext->PciDev, Ext->PciFn);
@@ -1950,8 +1993,10 @@ static BOOLEAN IntConnect(PRDCU_EHCI_EXT Ext)
     /* A failed connection supplies no interrupt object to disconnect. */
     Ext->Interrupt = NULL;
     Ext->IntCtl = NULL;
-    UsbLog(LOG_ERR, "%02x:%02x.%u: polled: connect failed (%08x)\n",
-           Ext->PciBus, Ext->PciDev, Ext->PciFn, (ULONG)status);
+    Ext->IntConnectFailure = status;
+    UsbLog(LOG_ERR, "%02x:%02x.%u: connect failed (%08x)%s\n",
+           Ext->PciBus, Ext->PciDev, Ext->PciFn, (ULONG)status,
+           Ext->IntLineRequired ? "" : "; polling");
     return FALSE;
 }
 
@@ -2060,47 +2105,65 @@ static RDCU_STATUS IntRestoreLine(PRDCU_EHCI_EXT Ext)
 #define EHCI_PCI_BUS_MASTER 0x0004UL
 #define EHCI_PCI_INT_DISABLE 0x0400UL
 
+#define EHCI_HEADER_GOOD    1UL
+#define EHCI_HEADER_GONE    2UL
+#define EHCI_HEADER_PRESENT 3UL
+#define EHCI_HEADER_CLOSED  4UL
+
 typedef struct {
     ULONG Id;
     ULONG Bar;
     ULONG Command;
 } EHCI_POWER_HEADER;
 
-/* Reject absent functions and unusable BAR/Command values before a write.
-   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+/* Keep the identity to distinguish a present function from an absent
+   one, and keep Command for closing the window even when the BAR is
+   unreadable. IRQL: PASSIVE_LEVEL; CoreMutex held. */
 static BOOLEAN PowerHeader(const UCHAR *Bytes, ULONG Got, ULONG BarAt, EHCI_POWER_HEADER *Header)
 {
-    if (Got < BarAt + 4) {
+    Header->Command = 0xFFFFUL;
+    if (Got < 4) {
         return FALSE;
     }
     Header->Id = (ULONG)Bytes[0] | ((ULONG)Bytes[1] << 8) |
                  ((ULONG)Bytes[2] << 16) | ((ULONG)Bytes[3] << 24);
-    Header->Command = (ULONG)Bytes[4] | ((ULONG)Bytes[5] << 8);
+    if (Got >= 6) {
+        Header->Command = (ULONG)Bytes[4] | ((ULONG)Bytes[5] << 8);
+    }
+    if (Got < BarAt + 4) {
+        return FALSE;
+    }
     Header->Bar = (ULONG)Bytes[BarAt] | ((ULONG)Bytes[BarAt + 1] << 8) |
                   ((ULONG)Bytes[BarAt + 2] << 16) | ((ULONG)Bytes[BarAt + 3] << 24);
     return (BOOLEAN)((Header->Id & 0xFFFFUL) != 0xFFFFUL &&
                      Header->Command != 0xFFFFUL && Header->Bar != 0xFFFFFFFFUL);
 }
 
-/* Retry an unreadable header without writing. A readable replacement
-   function fails immediately. IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static BOOLEAN ReadPowerHeader(PRDCU_EHCI_EXT Ext, EHCI_POWER_HEADER *Header)
+/* Retry an unusable header without writing. Only the last identity
+   can justify a write. IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static ULONG ReadPowerHeader(PRDCU_EHCI_EXT Ext, EHCI_POWER_HEADER *Header)
 {
     UCHAR bytes[0x24];
     ULONG at = RdcuEhciHeaderBar(Ext->WinKind);
+    ULONG result = EHCI_HEADER_GONE;
     int pass;
 
     for (pass = 0; pass < 2; pass++) {
         ULONG got = RdcuEhciCfgHeader(Ext->PciBus, Ext->PciDev, Ext->PciFn, bytes, at + 4);
+        BOOLEAN usable = PowerHeader(bytes, got, at, Header);
 
-        if (PowerHeader(bytes, got, at, Header)) {
-            return (BOOLEAN)(Header->Id == Ext->PciId);
+        result = EHCI_HEADER_GONE;
+        if (got >= 4 && (Header->Id & 0xFFFFUL) != 0xFFFFUL && Header->Id == Ext->PciId) {
+            if (usable) {
+                return EHCI_HEADER_GOOD;
+            }
+            result = EHCI_HEADER_PRESENT;
         }
     }
-    return FALSE;
+    return result;
 }
 
-/* Unsupported suspend leaves the core running. Keep the interrupt
+/* A refused suspend can leave the core running. Keep the interrupt
    object through Dx, with the ISR gate closed while decode can be off.
    IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
 static void IntDropForDx(PRDCU_EHCI_EXT Ext)
@@ -2122,38 +2185,53 @@ static void IntDropForDx(PRDCU_EHCI_EXT Ext)
     IntSync(Ext, TRUE);
 }
 
-/* A successful lower D0 lets an already-running core use its line again
-   after the saved PCI header checks out, or rearm a polled handler
-   still owed containment. FALSE asks the caller to stop
-   the host as gone. IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
-static BOOLEAN IntReturnFromDx(PRDCU_EHCI_EXT Ext)
+/* Reapply the retained handler's policy after PCI validation and any
+   core resume. A watchdog-polled handler is rearmed for containment.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static void IntRearmAfterDx(PRDCU_EHCI_EXT Ext)
 {
     RDCU_STATUS status;
 
-    if (!Ext->IntDxDropped) {
-        return TRUE;
-    }
     Ext->IntDxDropped = FALSE;
-    if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
-        return TRUE;
-    }
-    if (!HeaderOk(Ext, TRUE)) {
-        return FALSE;
-    }
     if (Ext->Interrupt == NULL && !IntConnect(Ext)) {
-        return TRUE;
+        return;
     }
     (void)InterlockedExchange((PLONG)&Ext->IntArmed, 1);
     if (Ext->IntPolled != 0) {
-        return TRUE;
+        Ext->IntRestoreOwed = FALSE;
+        return;
     }
     status = IntRestoreLine(Ext);
     if (status == RDCU_E_GONE) {
         IntDisconnect(Ext);
-    } else {
+    } else if (status == RDCU_OK) {
         IntBaseline(Ext);
+    } else {
+        Ext->IntLookMs = RdcuSvcClockMs();
     }
-    return TRUE;
+}
+
+/* A dropped line needs a usable PCI header before it can be restored.
+   HeaderCheck closes an unproven window before the stop.
+   IRQL: PASSIVE_LEVEL; CoreMutex held, no contract lock. */
+static ULONG IntReturnFromDx(PRDCU_EHCI_EXT Ext)
+{
+    ULONG header;
+
+    if (!Ext->IntDxDropped) {
+        return EHCI_HEADER_GOOD;
+    }
+    if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
+        Ext->IntDxDropped = FALSE;
+        return EHCI_HEADER_GOOD;
+    }
+    header = HeaderCheck(Ext, TRUE);
+    if (header == EHCI_HEADER_GOOD) {
+        IntRearmAfterDx(Ext);
+    } else {
+        Ext->IntDxDropped = FALSE;
+    }
+    return header;
 }
 
 /* PASSIVE_LEVEL, CoreMutex held, no contract lock. */
@@ -2300,7 +2378,8 @@ static BOOLEAN Report(PRDCU_EHCI_EXT Ext)
 /* Record 0081: no host instance or root hub was published while waiting.
    The atomic claim orders a concurrent power cancellation; once claimed,
    the ordinary power work waits for this gate. Cancellation is reported
-   once and stays marked until another PnP start. IRQL: PASSIVE_LEVEL;
+   once and stays marked until another PnP start. The claim keeps any old
+   root hub out of bus relations until the outcome is known. IRQL: PASSIVE_LEVEL;
    CoreMutex held. */
 static void TakeOverStarts(void)
 {
@@ -2326,16 +2405,23 @@ static void TakeOverStarts(void)
         if (RdcuEhciTakeOverWait(1, state, RDCU_EHCI_TAKE_OVER_HOLD(ext))) {
             continue;
         }
-        if (InterlockedCompareExchange(&ext->TakeOverPending, 0, 1) != 1) {
+        if (InterlockedCompareExchange(&ext->TakeOverPending, 5, 1) != 1) {
             continue;
         }
         UsbLog(LOG_INFO, "controller take-over proceeds: registers at %08x, VMM state %08x\n",
                ext->MmioRaw, state);
         RdcuEhciOsReadConfig(ext->Pdo);
         RdcuEhciOsReadOwn();
-        CoreAdd(ext);
+        if (!CoreAdd(ext)) {
+            (void)InterlockedExchange(&ext->TakeOverPending, 3);
+            if (Report(ext)) {
+                IoInvalidateDeviceState(ext->Pdo);
+            }
+            continue;
+        }
         PowerAtStart(ext);
         RootHubCreate(ext);
+        (void)InterlockedExchange(&ext->TakeOverPending, 0);
         if (ext->RootHub != NULL) {
             IoInvalidateDeviceRelations(ext->Pdo, BusRelations);
         }
@@ -2353,7 +2439,11 @@ static void RunSteps(PRDCU_EHCI_EXT Ext, const UCHAR *Steps, int N, ULONG Flags,
     for (i = 0; i < N; i++) {
         switch (Steps[i]) {
         case RDCU_EHCI_STEP_SYNC:
-            IntSync(Ext, FALSE);
+            /* UHCI and OHCI resume with the core's line still masked. */
+            Ext->IntDxDropped = (BOOLEAN)(Ext->Interrupt != NULL &&
+                                         (Ext->HcType == RDCU_EHCI_HC_UHCI ||
+                                          Ext->HcType == RDCU_EHCI_HC_OHCI));
+            IntSync(Ext, Ext->IntDxDropped);
             break;
         case RDCU_EHCI_STEP_DROP_LINE:
             IntDropForDx(Ext);
@@ -2379,49 +2469,96 @@ static void RunSteps(PRDCU_EHCI_EXT Ext, const UCHAR *Steps, int N, ULONG Flags,
     }
 }
 
-/* Check the saved window and decode bit (section 5.4.4; question 293).
-   LINE also needs bus mastering as at start. Write only the Command low
-   byte because the core owns Interrupt Disable in the high byte.
+/* Check the saved window (section 5.4.4.1). Retained UHCI/OHCI resume
+   and a return to LINE also need bus mastering as at start. Close
+   an unproven window before entering the core. Write only
+   the Command low byte because the core owns Interrupt Disable.
    IRQL: PASSIVE_LEVEL; CoreMutex held. */
-static BOOLEAN HeaderOk(PRDCU_EHCI_EXT Ext, BOOLEAN Line)
+static ULONG HeaderCheck(PRDCU_EHCI_EXT Ext, BOOLEAN RestoreBusMaster)
 {
     EHCI_POWER_HEADER header;
     ULONG at = RdcuEhciHeaderBar(Ext->WinKind);
-    ULONG bar, cmd;
+    ULONG enable = Ext->WinKind == RDCU_WINDOW_IO ? RDCU_EHCI_CMD_IOSE : RDCU_EHCI_CMD_MSE;
+    ULONG off = RDCU_EHCI_CMD_IOSE | RDCU_EHCI_CMD_MSE | EHCI_PCI_BUS_MASTER;
+    ULONG bar, cmd, result;
 
-    if (!Line && (!Ext->PciKnown || !Ext->StartHeaderValid)) {
-        return TRUE;
-    }
-    if (!Ext->StartHeaderValid) {
-        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: the PCI header saved at start is missing or invalid; controller stopped as removed\n",
-               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
-        return FALSE;
+    if (!RestoreBusMaster && (!Ext->PciKnown || !Ext->StartHeaderValid)) {
+        goto good;
     }
     header.Bar = 0xFFFFFFFFUL;
     header.Command = 0xFFFFUL;
-    if (!ReadPowerHeader(Ext, &header)) {
-        goto gone;
+    if (Ext->PciKnown) {
+        result = ReadPowerHeader(Ext, &header);
+        if (result == EHCI_HEADER_GONE) {
+            goto gone;
+        }
+    } else {
+        result = EHCI_HEADER_PRESENT;
+    }
+    if (!Ext->StartHeaderValid || !Ext->PciKnown) {
+        UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: the PCI header saved at start is missing or invalid; controller stopped as present\n",
+               TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
+        goto window_off;
+    }
+    if (result == EHCI_HEADER_PRESENT) {
+        goto unproven;
     }
     (void)RdcuEhciHeaderCheckKind(Ext->WinKind, Ext->StartBar0, Ext->StartCmd,
                                 header.Bar, header.Command, &bar, &cmd);
-    if (Line) {
+    if (RestoreBusMaster) {
         cmd = (cmd & ~EHCI_PCI_BUS_MASTER) | (Ext->StartCmd & EHCI_PCI_BUS_MASTER);
     }
     if (header.Bar != bar || header.Command != cmd) {
         RdcuEhciCfgWrite(Ext, at, bar, 4);
         RdcuEhciCfgWrite(Ext, 0x04, cmd, 1);
         UsbLog(LOG_INFO, "resume: configuration header restore attempted (BAR at %02x %08x, command %04x)\n", at, bar, cmd);
-        if (!ReadPowerHeader(Ext, &header) || header.Bar != bar ||
-            ((header.Command ^ cmd) & ~EHCI_PCI_INT_DISABLE) != 0) {
+        result = ReadPowerHeader(Ext, &header);
+        if (result == EHCI_HEADER_GONE) {
             goto gone;
         }
+        if (result == EHCI_HEADER_GOOD && header.Bar == bar) {
+            if (((header.Command ^ cmd) & ~EHCI_PCI_INT_DISABLE) == 0) {
+                goto good;
+            }
+            if ((header.Command & cmd & enable) != 0) {
+                UsbLog(LOG_ERR, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as present\n",
+                       at, header.Bar, header.Command);
+                return EHCI_HEADER_PRESENT;
+            }
+        }
+        goto unproven;
     }
-    return TRUE;
+good:
+    RdcuEhciOsWindowClose(Ext->Host, FALSE);
+    return EHCI_HEADER_GOOD;
+
+unproven:
+    UsbLog(LOG_ERR, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as present\n",
+           at, header.Bar, header.Command);
+window_off:
+    RdcuEhciOsWindowClose(Ext->Host, TRUE);
+    if (Ext->PciKnown) {
+        cmd = header.Command != 0xFFFFUL ? header.Command :
+              Ext->StartHeaderValid ? Ext->StartCmd : 0;
+        RdcuEhciCfgWrite(Ext, 0x04, cmd & (0xFFUL & ~off), 1);
+        result = ReadPowerHeader(Ext, &header);
+        if (result == EHCI_HEADER_GONE) {
+            goto gone;
+        }
+        if (header.Command == 0xFFFFUL) {
+            UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: PCI Command read-back unavailable after disabling the window\n",
+                   TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn);
+        } else if ((header.Command & off) != 0) {
+            UsbLog(LOG_ERR, "%s at %02x:%02x.%u: resume: PCI I/O, memory or bus mastering still enabled after the Command write (command %02x)\n",
+                   TypeName(Ext->HcType), Ext->PciBus, Ext->PciDev, Ext->PciFn, header.Command & 0xFFUL);
+        }
+    }
+    return EHCI_HEADER_CLOSED;
 
 gone:
     UsbLog(LOG_ERR, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as gone\n",
            at, header.Bar, header.Command);
-    return FALSE;
+    return EHCI_HEADER_GONE;
 }
 
 /* The restart (section 5.4.4, step 6; rdcu_ehci_pure.c, RdcuEhciRestartStep)
@@ -2470,6 +2607,26 @@ static ULONG Restart(PRDCU_EHCI_EXT Ext, int Stage)
     return flags;
 }
 
+/* Keep a connected handler eligible until the stop has masked its
+   sources. The halt proof determines whether release can give back DMA.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static ULONG StopPresent(PRDCU_EHCI_EXT Ext)
+{
+    UCHAR steps[RDCU_EHCI_STEPS_MAX];
+    ULONG flags;
+    int n;
+    int r;
+
+    if (Ext->Interrupt != NULL) {
+        (void)InterlockedExchange((PLONG)&Ext->IntArmed, 1);
+    }
+    Ext->IntDxDropped = FALSE;
+    r = HcStop(Ext, FALSE);
+    n = RdcuEhciResumePlan(r == USB_OK ? RDCU_EHCI_R_IO : r, steps, RDCU_EHCI_STEPS_MAX, &flags);
+    RunSteps(Ext, steps, n, flags, "the stop", r);
+    return flags;
+}
+
 /* What the wake does to the controller (section 5.4.4; rdcu_ehci_pure.c,
    RdcuEhciWakeGate): TRUE when the FDO is to be reported failed. IRQL:
    PASSIVE_LEVEL; CoreMutex held. */
@@ -2477,6 +2634,8 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
 {
     UCHAR steps[RDCU_EHCI_STEPS_MAX];
     ULONG flags = 0;
+    ULONG header;
+    BOOLEAN badHeader;
     int n;
     int r;
 
@@ -2485,13 +2644,36 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
         if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RUNNING) {
             break;
         }
-        if (!HeaderOk(Ext, FALSE)) {
+        header = HeaderCheck(Ext, (BOOLEAN)(Ext->HcType == RDCU_EHCI_HC_UHCI ||
+                                            Ext->HcType == RDCU_EHCI_HC_OHCI));
+        if (header == EHCI_HEADER_GONE) {
             n = RdcuEhciGonePlan(steps, RDCU_EHCI_STEPS_MAX, &flags);
             RunSteps(Ext, steps, n, flags, "the header", 0);
             break;
         }
-        r = HcResume(Ext);
+        if (header == EHCI_HEADER_CLOSED && Ext->HcType == RDCU_EHCI_HC_EHCI) {
+            /* Resume can hand off firmware ownership before reading the window. */
+            flags = StopPresent(Ext);
+            break;
+        }
+        badHeader = (BOOLEAN)(header == EHCI_HEADER_PRESENT || header == EHCI_HEADER_CLOSED);
+        r = HcResume(Ext, badHeader);
         UsbLog(LOG_INFO, "resume: the core answered %d\n", r);
+        if ((badHeader || r != USB_OK) &&
+            Ext->Host->State == RDCU_EHCI_HS_RUNNING) {
+            if (r != USB_OK) {
+                UsbLog(LOG_ERR, "power: %s answered %d, not expected\n", "the resume", r);
+            }
+            flags = StopPresent(Ext);
+            break;
+        }
+        if (r == USB_OK && Ext->IntDxDropped) {
+            IntRearmAfterDx(Ext);
+        }
+        Ext->IntDxDropped = FALSE;
+        if (badHeader && r == RDCU_EHCI_R_LOST) {
+            r = RDCU_EHCI_R_IO;
+        }
         n = RdcuEhciResumePlan(r, steps, RDCU_EHCI_STEPS_MAX, &flags);
         RunSteps(Ext, steps, n, flags, "the resume", r);
         if ((flags & RDCU_EHCI_F_RESTART) != 0) {
@@ -2503,7 +2685,7 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
         if (Ext->Host == NULL || Ext->Host->State != RDCU_EHCI_HS_RELEASED) {
             break;
         }
-        if (!HeaderOk(Ext, FALSE)) {
+        if (HeaderCheck(Ext, FALSE) != EHCI_HEADER_GOOD) {
             flags = RDCU_EHCI_F_REPORT;
             break;
         }
@@ -2515,6 +2697,11 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
         }
         n = RdcuEhciGonePlan(steps, RDCU_EHCI_STEPS_MAX, &flags);
         RunSteps(Ext, steps, n, flags, "the wake", 0);
+        break;
+    case RDCU_EHCI_WAKE_STOP:
+        if (Ext->Host != NULL && Ext->Host->State == RDCU_EHCI_HS_RUNNING) {
+            flags = StopPresent(Ext);
+        }
         break;
     case RDCU_EHCI_WAKE_REPORT:
         Ext->SleepStopped = FALSE;
@@ -2559,9 +2746,10 @@ static void ShutStop(PRDCU_EHCI_EXT Ext)
 
 /* A device request to D1, D2 or D3, in the device work item (section
    5.4.3): apply the suspend plan before lowering the state. If suspend
-   is unavailable, leave the controller running and keep the interrupt
+   is refused, leave the controller running and keep the interrupt
    object. Close the host gate after NONE and any retry, regardless
-   of the final answer.
+   of the final answer. A successful UHCI or OHCI suspend has already
+   masked delivery and only needs the host gate closed.
    Under a held S5 make the shutdown stop instead, from
    D0 or as gone from a low state (questions 413 and 416). The request's
    last step: the rundown released. IRQL: PASSIVE_LEVEL; no lock held. */
@@ -2608,6 +2796,7 @@ static void PowerResume(PRDCU_EHCI_EXT Ext, PIRP Irp)
     BOOLEAN ok = (BOOLEAN)NT_SUCCESS(lower);
     BOOLEAN report;
     POWER_STATE ps;
+    ULONG header;
     int gate;
 
     UsbLog(LOG_INFO, "power: D0 answered %08x below, power state %u\n", lower, PmState(Ext));
@@ -2615,8 +2804,11 @@ static void PowerResume(PRDCU_EHCI_EXT Ext, PIRP Irp)
     gate = RdcuEhciWakeGate(ok, Ext->Suspended, Ext->SleepStopped, Ext->SuspendFlags);
     report = WakeHandle(Ext, gate);
     if (ok) {
-        if (!IntReturnFromDx(Ext)) {
+        header = IntReturnFromDx(Ext);
+        if (header == EHCI_HEADER_GONE) {
             report |= WakeHandle(Ext, RDCU_EHCI_WAKE_GONE);
+        } else if (header == EHCI_HEADER_PRESENT || header == EHCI_HEADER_CLOSED) {
+            report |= WakeHandle(Ext, RDCU_EHCI_WAKE_STOP);
         }
         Ext->DState = RDCU_EHCI_D0;
     }
@@ -3181,9 +3373,9 @@ static void StartInterruptGrant(PRDCU_EHCI_EXT Ext, const CM_RESOURCE_LIST *Raw,
     }
 }
 
-/* A start that failed before the controller was made (design record
-   0261): the start-failure record, Win the register window the start
-   picked or refused (NULL none), and on Windows 98 SE and ME, where Plug
+/* Complete a failed start (design record 0261). STEP_NONE keeps the
+   record CoreAdd already wrote. Other steps record Win, if supplied.
+   On Windows 98 SE and ME, where Plug
    and Play keeps the FDO after a failed start, the door's names and the
    door opened, as a stop leaves them, so the USB Tree can read the log
    (the driver's one text ring); then the IRP completed. IRQL:
@@ -3191,11 +3383,27 @@ static void StartInterruptGrant(PRDCU_EHCI_EXT Ext, const CM_RESOURCE_LIST *Raw,
 static NTSTATUS FdoStartFailed(PRDCU_EHCI_EXT Ext, PIRP Irp, NTSTATUS Status, ULONG_PTR Information, ULONG Step,
                                ULONG Detail, const RDCU_EHCI_RES *Win)
 {
-    RdcuEhciOsStartRecord(Ext, Step, (ULONG)Status, Detail, Win);
+    if (Step != RDCU_SFR_STEP_NONE) {
+        RdcuEhciOsStartRecord(Ext, Step, (ULONG)Status, Detail, Win);
+    }
     if (RdcuPlatIsVmm()) {
         RdcuEhciDoorCtrlFailed(Ext);
     }
     return Complete(Irp, Status, Information);
+}
+
+/* Withdraw the row only after core cleanup has finished using it.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+static void StartLeaveSlot(PRDCU_EHCI_EXT Ext)
+{
+    (void)InterlockedExchange(&Ext->TakeOverPending, 0);
+    Ext->IntDxDropped = FALSE;
+    Ext->IntLineRefused = FALSE;
+    RdcuEhciOwnedLeaveSlot(Ext->Slot);
+    RdcuEhciOwnedSweepAll();
+    Fdos[Ext->Slot - 1] = NULL;
+    Ext->Slot = 0;
+    Ext->Started = FALSE;
 }
 
 /* The start, the stack below started first: the controller's register
@@ -3251,15 +3459,25 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
             StartRes(&tl->PartialDescriptors[i], &tres[i]);
         }
     }
-    pick = RdcuEhciPickWindow(rres, tres, n, &i, &kind);
+    pick = RdcuEhciPickWindow(rres, tres, n, RdcuPlatIsVmm(), &i, &kind);
     if (pick != RDCU_EHCI_PICK_OK) {
+        const RDCU_EHCI_RES *win = NULL;
+
+        if (pick != RDCU_EHCI_PICK_NONE && i < n) {
+            win = &rres[i];
+            /* If the raw address was usable, report the translated address
+               that caused the refusal. The Tree displays both halves together. */
+            if (pick == RDCU_EHCI_PICK_HIGH && rres[i].High == 0 && rres[i].Low != 0) {
+                win = &tres[i];
+            }
+        }
         UsbLog(LOG_ERR, "the controller's start gave no usable register window (%u: %s)\n", pick,
                pick == RDCU_EHCI_PICK_NONE ? "neither memory nor ports" :
                pick == RDCU_EHCI_PICK_HIGH ? "memory at 0 or above 4 GB" :
                pick == RDCU_EHCI_PICK_PORT_XLATE ? "ports not translated to themselves" : "ports outside 1 to FFFFh");
         return FdoStartFailed(Ext, Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0,
                               n == 0 ? RDCU_SFR_STEP_RES_NONE : RDCU_SFR_STEP_RES_NO_MEMORY, pick,
-                              (pick != RDCU_EHCI_PICK_NONE && i < n) ? &rres[i] : NULL);
+                              win);
     }
     Ext->WinKind = kind;
     Ext->MmioRaw = rres[i].Low;
@@ -3267,6 +3485,17 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
     Ext->MmioTranslated.LowPart = tres[i].Low;
     Ext->MmioTranslated.HighPart = (LONG)tres[i].High;
 
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+    /* The test build's forced failed start, before the controller joins the
+       owned set so the failure unwinds as the busy refusal below does: the
+       record and Code 10 (on 98 SE and ME the door stays open so the log
+       can be read). */
+    if (RdcuEhciOsQemuStartFailLate() != 0) {
+        UsbLog(LOG_INFO, "controller start refused: RdcUsbQemuStartFailLate\n");
+        return FdoStartFailed(Ext, Irp, STATUS_UNSUCCESSFUL, 0, RDCU_SFR_STEP_OTHER, RDCU_SFR_AT_TEST,
+                              ExtWindow(Ext, &rres[0]));
+    }
+#endif
     if (!CoreEnter(CoreRequest)) {
         return FdoStartFailed(Ext, Irp, STATUS_IO_TIMEOUT, 0, RDCU_SFR_STEP_OTHER, RDCU_SFR_AT_BUSY,
                               ExtWindow(Ext, &rres[0]));
@@ -3283,6 +3512,7 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
     if (RdcuPlatIsVmm()) {
         (void)InterlockedExchange(&Ext->TakeOverPending, 4);
     }
+    Ext->DState = RDCU_EHCI_D0;
     Ext->Started = TRUE;
     Fdos[Ext->Slot - 1] = Ext;
     RdcuEhciOsReadConfig(Ext->Pdo);
@@ -3304,7 +3534,13 @@ static NTSTATUS FdoStart(PRDCU_EHCI_EXT Ext, PIRP Irp)
         UsbLog(LOG_INFO, "controller take-over deferred: registers at %08x, VMM state %08x\n",
                Ext->MmioRaw, initState);
     } else if (!RdcuPlatIsVmm() || InterlockedCompareExchange(&Ext->TakeOverPending, 0, 4) == 4) {
-        CoreAdd(Ext);
+        if (!CoreAdd(Ext)) {
+            StartLeaveSlot(Ext);
+            CoreLeave();
+            RdcuEhciDoorCtrlStop(Ext);
+            return FdoStartFailed(Ext, Irp, STATUS_DEVICE_CONFIGURATION_ERROR, 0,
+                                  RDCU_SFR_STEP_NONE, 0, NULL);
+        }
     } else {
         /* Cancellation won: leave it for the worker and publish no hub. */
         wait = TRUE;
@@ -3358,12 +3594,7 @@ static void FdoStop(PRDCU_EHCI_EXT Ext, BOOLEAN Gone, int Point)
         UsbLog(LOG_INFO, "controller stop: registers at %08x%s\n", Ext->MmioRaw, Gone ? ", gone from the bus" : "");
         /* CoreRemove disconnects before the sweep hides the port window. */
         CoreRemove(Ext, Gone, Point);
-        Ext->IntDxDropped = FALSE;
-        RdcuEhciOwnedLeaveSlot(Ext->Slot);
-        RdcuEhciOwnedSweepAll();
-        Fdos[Ext->Slot - 1] = NULL;
-        Ext->Slot = 0;
-        Ext->Started = FALSE;
+        StartLeaveSlot(Ext);
     }
     CoreLeave();
 }
@@ -3477,7 +3708,7 @@ static NTSTATUS FdoPnp(PRDCU_EHCI_EXT Ext, PIRP Irp)
         return FdoCapabilities(Ext, Irp);
 
     case IRP_MN_QUERY_PNP_DEVICE_STATE:
-        /* a controller its power path reported failed (section 5.4.6) */
+        /* A failure reported after the start IRP completed. */
         if (!Ext->PowerFailed) {
             return PassDown(Ext, Irp);
         }

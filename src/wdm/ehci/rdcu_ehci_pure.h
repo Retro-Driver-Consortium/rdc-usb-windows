@@ -822,6 +822,7 @@ int RdcuEhciGonePlan(RDCU_EHCI_U8 *Steps, int Max, RDCU_EHCI_U32 *Flags);
 #define RDCU_EHCI_WAKE_GONE         3
 #define RDCU_EHCI_WAKE_REPORT       4
 #define RDCU_EHCI_WAKE_NONE         5
+#define RDCU_EHCI_WAKE_STOP         6
 
 int RdcuEhciWakeGate(int LowerOk, int Suspended, int SleepStopped, RDCU_EHCI_U32 SuspendFlags);
 
@@ -1041,16 +1042,17 @@ typedef struct _RDCU_EHCI_RES {
  * The controller FDO's choice of its register window from its start's raw
  * and translated lists, Count descriptors each, paired by index (record
  * 0052, section 5.3): the first index whose two descriptors are both
- * memory, as the start takes it now, refused when its raw start is at or
- * above 4 GB or 0; else the first index whose raw descriptor is a port,
+ * memory, refused when its raw start is at or above 4 GB or 0, or its
+ * translated start is at or above 4 GB on VMM; else the first index whose
+ * raw descriptor is a port,
  * refused unless its translated descriptor is a port at the same address
  * and the port lies inside 1 to FFFFh with its length. *Index and *Kind
  * the window chosen (also on a refusal of that window); RDCU_EHCI_PICK_NONE
- * with *Kind RDCU_WINDOW_NONE where there is neither. IRQL: any.
+ * with *Kind RDCU_WINDOW_NONE where there is neither. IRQL: any; no lock held.
  */
 RDCU_EHCI_U32 RdcuEhciPickWindow(const RDCU_EHCI_RES *Raw, const RDCU_EHCI_RES *Tr,
-                                 RDCU_EHCI_U32 Count, RDCU_EHCI_U32 *Index,
-                                 RDCU_EHCI_U32 *Kind);
+                                 RDCU_EHCI_U32 Count, RDCU_EHCI_U32 Vmm,
+                                 RDCU_EHCI_U32 *Index, RDCU_EHCI_U32 *Kind);
 
 /*
  * Design record 0052, steps 2 and 3: what the host learns of a

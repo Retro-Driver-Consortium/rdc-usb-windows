@@ -20,6 +20,7 @@ param(
     [ValidateSet("98-up", "noboot", "full")][string]$ReleaseScope = "98-up",
     [ValidateRange(1, 1024)][int]$Jobs = [Environment]::ProcessorCount,
     [ValidateSet("Release", "Test", "None")][string]$Sign = "Release",
+    [ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignerThumbprint,
     [string]$ReleaseKeyDir = "D:/OneDrive/git-projects/rdc-admin-release-sign-keys/rdc-usb-windows",
     [string]$TestPfx = $env:RDCU_TESTSIGN_PFX,
     [string]$TestPasswordFile = $env:RDCU_TESTSIGN_PASSWORD_FILE,
@@ -48,6 +49,7 @@ if ($Commit) { $cutArgs.Commit = $Commit }
 if ($DryRun) { $cutArgs.DryRun = $true }
 if ($AllowScopeStrip) { $cutArgs.AllowScopeStrip = $true }
 if ($ScopeStripReason) { $cutArgs.ScopeStripReason = $ScopeStripReason }
+if ($PSBoundParameters.ContainsKey("SignerThumbprint")) { $cutArgs.SignerThumbprint = $SignerThumbprint }
 foreach ($pair in @(@("Readme", $Readme), @("Previous", $Previous), @("TestPfx", $TestPfx),
         @("TestPasswordFile", $TestPasswordFile), @("CoreDir", $CoreDir), @("ClassDir", $ClassDir),
         @("BootInputs", $BootInputs))) {

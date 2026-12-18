@@ -16,6 +16,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 SUITES = {
     "test_hcdperf": (),
+    "test_hcdmap": ("../wdm/rdcu_wsvc_pure.c",),
     "test_snap": ("../include/xhci_snap.c",),
     "test_hcddrain": (),
     "test_xhci_work": ("../wdm/rdcu_wsvc_pure.c",),
@@ -32,6 +33,24 @@ HEADER_MUTATIONS = (
     ("report-map", '" deferred=", p->MapsDeferred', '" deferred=", p->MapsInline'),
 )
 SOURCE_MUTATIONS = (
+    ("pump-setting-off", "test_hcdmap", "rdcu_hcd_urb.c",
+     "return hc->UasMapPump && pdo->OwnClient &&", "return pdo->OwnClient &&"),
+    ("pump-foreign-client", "test_hcdmap", "rdcu_hcd_urb.c",
+     "return hc->UasMapPump && pdo->OwnClient &&", "return hc->UasMapPump &&"),
+    ("pump-non-uas", "test_hcdmap", "rdcu_hcd_urb.c",
+     "pdo->Xport.Transport == XHCI_XPORT_UAS &&\n           function",
+     "function"),
+    ("pump-read-after-allocator", "test_hcdmap", "rdcu_hcd_dma.c",
+     "} else if (hc->MapGrantState != HCD_MAP_GRANT_INLINE)",
+     "} else if (!u->PumpOk || hc->MapGrantState != HCD_MAP_GRANT_INLINE)"),
+    ("pump-ordinary-next", "test_hcdmap", "rdcu_hcd_dma.c",
+     "remaining == 0 || !u->PumpOk", "remaining == 0"),
+    ("pump-refusal-stays-asked", "test_hcdmap", "rdcu_hcd_dma.c",
+     "/* No request is outstanding: the drain must not see ASKED. */\n"
+     "            hc->MapPhase = HCD_MAP_PHASE_IDLE;\n",
+     "/* No request is outstanding: the drain must not see ASKED. */\n"),
+    ("pump-count-maps-inline", "test_hcdmap", "rdcu_hcd_dma.c",
+     "hc->PerfStages.PumpRetiredInline++;", "hc->PerfStages.MapsInline++;"),
     ("door-timing-word", "test_snap", "rdcu_hcd_door.c",
      "[word - HCD_PERF_SNAP_TIMING]",
      "[word - HCD_PERF_SNAP_TIMING + (word == HCD_PERF_SNAP_TIMING)]"),
@@ -72,7 +91,7 @@ def stage_fixtures(core, out, sources):
     for name in ("xhci.h", "xhci_poll.h", "xhci_snap.c"):
         shutil.copyfile(core / "src/xhci" / name, include / name)
     shutil.copyfile(ROOT / "src/include/rdcu_hcdperf_snap.h", include / "rdcu_hcdperf_snap.h")
-    for name in ("rdcu_wsvc_pure.c", "rdcu_wsvc_pure.h"):
+    for name in ("rdcu_wsvc_pure.c", "rdcu_wsvc_pure.h", "rdcu_hcdmap.h"):
         shutil.copyfile(ROOT / "src/wdm" / name, wdm / name)
     for name, source in sources.items():
         (wdm / name).write_text(source, encoding="ascii")
@@ -102,6 +121,25 @@ def stage_fixtures(core, out, sources):
             block = f"#if defined(_M_AMD64)\n{block}\n#endif"
         work.append(block)
     (test / "xhci_work_bodies.h").write_text("\n".join(work) + "\n", encoding="ascii")
+
+    dma = sources["rdcu_hcd_dma.c"]
+    map_source = sources["rdcu_hcd.h"]
+    mapping = [one(map_source, rf"^#define HCD_MAP_PHASE_{part} [^\n]+")
+               for part in ("IDLE", "ASKED", "ROUTINE")]
+    mapping.append(one(dma, r"^#define HCD_MAP_QUARANTINE_ROUNDS [^\n]+"))
+    mapping.extend(body(dma, name) for name in (
+        "hcdUxVa", "hcdMapProcessor", "hcdMapQueueDone", "hcdMapPumpHandOff",
+        "hcdMapPump", "hcdMapStart", "hcdMapDoneDpc", "hcdMapDpc", "HcdDmaMapKick",
+        "hcdMapExecute", "HcdDmaUxQueue", "HcdDmaUxUnmap", "HcdDmaMapDrain",
+    ))
+    (test / "test_hcdmap.inc").write_text("\n".join(mapping) + "\n", encoding="ascii")
+    candidate = body(sources["rdcu_hcd_urb.c"], "hcdMapPumpCandidate")
+    eligibility = one(io, r"^        u->PumpOk = [^\n]+;")
+    (test / "test_hcdmap_eligibility.inc").write_text(
+        candidate + "\nstatic VOID set_pump_eligibility(PHCD_URB_XFER u, "
+        "ULONG pumpCandidate, ULONG pipeType)\n{\n" + eligibility + "\n}\n",
+        encoding="ascii",
+    )
 
     for fixture, name, first, end in (
         ("xhci_work_map.inc", "rdcu_hcd_dma.c",

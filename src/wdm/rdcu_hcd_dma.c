@@ -37,6 +37,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_hcdmap.h"
 #include "xhci_hw.h"
 #include "xhci_stage.h"
 #include "xhci_pages.h"
@@ -783,11 +784,11 @@ VOID HcdDmaBlockKeep(PHCD_CONTROLLER hc, ULONG bytes)
  * reads no page; the pieces are mapped all the same, since the contract's
  * submit takes no transfer with data and no device address. The pump runs
  * one channel request at a time - the request borrows the controller FDO's
- * own wait block, so a second one cannot be outstanding - and the next is
- * started from MapDpc. Whether Windows 98 runs the execution routine inside
- * the call or later is section 11.4's open reading: MapsSynchronous and
- * MapsDeferred count it. MapLock is never held across a DMA_OPERATIONS
- * call. IRQL: <= DISPATCH_LEVEL unless stated.
+ * own wait block, so a second one cannot be outstanding. MapDoneDpc
+ * retires ordinary grants. A proven inline own-client UAS grant can
+ * retire when the allocation call returns (record 0268 section 3).
+ * MapsSynchronous and MapsDeferred count in-call versus later grants.
+ * MapLock is never held across a DMA_OPERATIONS call.
  */
 
 static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
@@ -802,9 +803,148 @@ static PUCHAR hcdUxVa(PHCD_URB_XFER u)
     return (PUCHAR)MmGetMdlVirtualAddress(u->Mdl) + u->PieceStart;
 }
 
+/*
+ * On x86 NT 4.0 and later, the public NT DDK inlines
+ * KeGetCurrentProcessorNumber. NT 3.x and an unknown platform supply no
+ * proof and use the DPC path; an unread version (a boot start) counts as
+ * NT 4.0 or later unless HcdPoolLegacyNt says NT 3.1 to 4.0. On amd64
+ * the WDK's per-processor PCR pointer avoids group-local numbers. At DISPATCH_LEVEL the allocating
+ * context cannot migrate. VMM (98 and ME) needs only a constant identity
+ * because it is single-processor. These reads add no imports.
+ * IRQL: DISPATCH_LEVEL. No lock needed; MapLock may be held.
+ */
+static ULONG_PTR hcdMapProcessor(VOID)
+{
+#if defined(_M_AMD64)
+    return (ULONG_PTR)KeGetPcr();
+#else
+    ULONG major;
+
+    if (RdcuPlatIsVmm()) {
+        return 1;
+    }
+    /* A boot start reads no version (major 0); then only NT 3.1 to 4.0,
+     * which HcdPoolLegacyNt detects by the host's registry path, is
+     * refused. */
+    major = HcdPoolNtMajor();
+    if (RdcuPlatIsNt() &&
+        (major >= 4 || (major == 0 && !HcdPoolLegacyNt()))) {
+        return (ULONG_PTR)KeGetCurrentProcessorNumber() + 1;
+    }
+    return 0;
+#endif
+}
+
+/* Queue the grant's release, counted before publication. IRQL:
+ * DISPATCH_LEVEL. Takes no lock; MapLock may be held. */
+static VOID hcdMapQueueDone(PHCD_CONTROLLER hc)
+{
+    (VOID)InterlockedIncrement((PLONG)&hc->MapDpcsInFlight);
+    if (!KeInsertQueueDpc(&hc->MapDoneDpc, NULL, NULL)) {
+        (VOID)InterlockedDecrement((PLONG)&hc->MapDpcsInFlight);
+    }
+}
+
+/* Publish a continuation before making the map idle. The reservation
+ * keeps a producer from starting an ordinary head in the pump's turn.
+ * IRQL: DISPATCH_LEVEL; caller holds MapLock. */
+static VOID hcdMapPumpHandOff(PHCD_CONTROLLER hc)
+{
+    hc->MapGrantState = HCD_MAP_GRANT_KICK;
+    HcdDmaMapKick(hc);
+    hc->MapBusy = 0;
+}
+
+/* The removed entry is eligible. Keep ownership through the allocator's
+ * return and any failure handoff, which can post back into this queue.
+ * IRQL: DISPATCH_LEVEL; caller holds MapLock, released before returning
+ * at oldIrql. XferLock is taken separately for the counters. */
+static VOID hcdMapPump(PHCD_CONTROLLER hc, PHCD_URB_XFER u, KIRQL oldIrql)
+{
+    KIRQL innerIrql;
+    NTSTATUS status;
+    ULONG remaining;
+
+    remaining = HCD_MAP_BUDGET;
+    for (;;) {
+        hc->MapGrantState = HCD_MAP_GRANT_CALLING;
+        hc->MapProcessor = hcdMapProcessor();
+        KeReleaseSpinLock(&hc->MapLock, DISPATCH_LEVEL);
+
+        if (hc->PerfEnabled && remaining != HCD_MAP_BUDGET) {
+            KeAcquireSpinLock(&hc->XferLock, &innerIrql);
+            hc->PerfStages.PumpLoopStarts++;
+            KeReleaseSpinLock(&hc->XferLock, innerIrql);
+        }
+        remaining--;
+        /* The allocator may complete and free the transfer on success.
+         * Only a refusal without a grant leaves it owned by this call. */
+        u->MapBase = NULL;
+        if (HCD_IO_UX_MEASURED(u)) {
+            HcdTscStamp(&HcdIoUxPerf(u)->MapRequest);
+        }
+        status = hc->Dma->DmaOperations->AllocateAdapterChannel(
+            hc->Dma, hc->Common.Self, u->MapCount, hcdMapExecute, u);
+
+        KeAcquireSpinLock(&hc->MapLock, &innerIrql);
+        hc->MapInCall = 0;
+        if (!NT_SUCCESS(status)) {
+            hc->MapRefusals++;
+            /* No request is outstanding: the drain must not see ASKED. */
+            hc->MapPhase = HCD_MAP_PHASE_IDLE;
+            KeReleaseSpinLock(&hc->MapLock, innerIrql);
+            HcdIoUxMapped(u, 0);
+            KeAcquireSpinLock(&hc->MapLock, &innerIrql);
+        } else if (hc->MapGrantState != HCD_MAP_GRANT_INLINE) {
+            if (hc->MapGrantState == HCD_MAP_GRANT_EARLY_DPC) {
+                hc->MapGrantState = HCD_MAP_GRANT_DEFERRED;
+                hcdMapQueueDone(hc);
+            }
+            break;
+        } else if (hc->PerfEnabled) {
+            /* Keep MapBusy set until the retirement is recorded. */
+            KeReleaseSpinLock(&hc->MapLock, innerIrql);
+            KeAcquireSpinLock(&hc->XferLock, &innerIrql);
+            hc->PerfStages.PumpRetiredInline++;
+            KeReleaseSpinLock(&hc->XferLock, innerIrql);
+            KeAcquireSpinLock(&hc->MapLock, &innerIrql);
+        }
+
+        hc->MapPhase = HCD_MAP_PHASE_IDLE;
+        hc->MapGrantState = HCD_MAP_GRANT_NONE;
+        hc->MapGrantPump = 0;
+        u = NULL;
+        if (!IsListEmpty(&hc->MapQueue)) {
+            u = CONTAINING_RECORD(hc->MapQueue.Flink, HCD_URB_XFER, MapLink);
+        }
+        if (NT_SUCCESS(status) && u == NULL) {
+            hc->MapBusy = 0;
+            break;
+        }
+        if (!NT_SUCCESS(status) || remaining == 0 || !u->PumpOk) {
+            /* Count while busy so drain also waits for this update. */
+            if (hc->PerfEnabled) {
+                KeReleaseSpinLock(&hc->MapLock, innerIrql);
+                KeAcquireSpinLock(&hc->XferLock, &innerIrql);
+                hc->PerfStages.PumpHandOffs++;
+                KeReleaseSpinLock(&hc->XferLock, innerIrql);
+                KeAcquireSpinLock(&hc->MapLock, &innerIrql);
+            }
+            hcdMapPumpHandOff(hc);
+            break;
+        }
+        (VOID)RemoveHeadList(&hc->MapQueue);
+        hc->MapGrantPump = u->PumpOk;
+        hc->MapInCall = 1;
+        hc->MapPhase = HCD_MAP_PHASE_ASKED;
+    }
+    KeReleaseSpinLock(&hc->MapLock, oldIrql);
+}
+
 /* Start the next queued piece's channel request if none is outstanding.
- * IRQL: <= DISPATCH_LEVEL; takes MapLock, no lock held on entry. */
-static VOID hcdMapStart(PHCD_CONTROLLER hc)
+ * IRQL: <= DISPATCH_LEVEL; no lock held on entry. Takes MapLock and, in
+ * the pump, XferLock separately. */
+static VOID hcdMapStart(PHCD_CONTROLLER hc, ULONG continuation)
 {
     PLIST_ENTRY entry;
     PHCD_URB_XFER u;
@@ -813,6 +953,13 @@ static VOID hcdMapStart(PHCD_CONTROLLER hc)
     NTSTATUS status;
 
     KeAcquireSpinLock(&hc->MapLock, &oldIrql);
+    if (hc->MapGrantState == HCD_MAP_GRANT_KICK) {
+        if (!continuation) {
+            KeReleaseSpinLock(&hc->MapLock, oldIrql);
+            return;
+        }
+        hc->MapGrantState = HCD_MAP_GRANT_NONE;
+    }
     if (hc->MapBusy || hc->MapQuarantined || IsListEmpty(&hc->MapQueue)) {
         KeReleaseSpinLock(&hc->MapLock, oldIrql);
         return;
@@ -821,9 +968,14 @@ static VOID hcdMapStart(PHCD_CONTROLLER hc)
     hc->MapBusy = 1;
     hc->MapInCall = 1;
     hc->MapPhase = HCD_MAP_PHASE_ASKED;
+    u = CONTAINING_RECORD(entry, HCD_URB_XFER, MapLink);
+    hc->MapGrantPump = u->PumpOk;
+    if (hc->MapGrantPump) {
+        hcdMapPump(hc, u, oldIrql);
+        return;
+    }
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
 
-    u = CONTAINING_RECORD(entry, HCD_URB_XFER, MapLink);
     KeRaiseIrql(DISPATCH_LEVEL, &raised);
     if (HCD_IO_UX_MEASURED(u)) {
         HcdTscStamp(&HcdIoUxPerf(u)->MapRequest);
@@ -831,9 +983,13 @@ static VOID hcdMapStart(PHCD_CONTROLLER hc)
     status = hc->Dma->DmaOperations->AllocateAdapterChannel(
         hc->Dma, hc->Common.Self, u->MapCount, hcdMapExecute, u);
     /* Under the lock, so the drain's quarantine never sees a request still
-     * inside this call as one only the HAL holds. */
+     * inside this call as one only the HAL holds. An ordinary grant's
+     * remote DPC may already have started an eligible request. Leave
+     * that allocator's state to its pump turn. */
     KeAcquireSpinLock(&hc->MapLock, &oldIrql);
-    hc->MapInCall = 0;
+    if (!hc->MapGrantPump) {
+        hc->MapInCall = 0;
+    }
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
     if (!NT_SUCCESS(status)) {
         hc->MapRefusals++;
@@ -852,30 +1008,46 @@ static VOID hcdMapStart(PHCD_CONTROLLER hc)
 /*
  * The channel's release, queued only by the execution routine: a DPC queued
  * on this processor from DISPATCH_LEVEL runs after the routine has
- * returned, so MapBusy is cleared only then, and no restart queued by
- * anything else can clear it early (batch (c)). IRQL: DISPATCH_LEVEL (a DPC
- * routine); no lock held on entry, MapLock taken.
+ * returned. For an eligible grant, the allocation call must also have
+ * returned. IRQL: DISPATCH_LEVEL (a DPC); no lock held on entry, MapLock
+ * and XferLock taken separately.
  */
 static VOID NTAPI hcdMapDoneDpc(PKDPC Dpc, PVOID Context, PVOID Arg1,
                                 PVOID Arg2)
 {
     PHCD_CONTROLLER hc;
     KIRQL oldIrql;
+    ULONG resume;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(Arg1);
     UNREFERENCED_PARAMETER(Arg2);
     hc = (PHCD_CONTROLLER)Context;
+    resume = 1;
     KeAcquireSpinLock(&hc->MapLock, &oldIrql);
-    hc->MapBusy = 0;
-    hc->MapPhase = HCD_MAP_PHASE_IDLE;
+    if (hc->MapGrantPump) {
+        if (hc->MapInCall) {
+            /* A remote grant's DPC can arrive while the allocator is active. */
+            hc->MapGrantState = HCD_MAP_GRANT_EARLY_DPC;
+            resume = 0;
+        } else {
+            hc->MapGrantPump = 0;
+            hc->MapGrantState = HCD_MAP_GRANT_NONE;
+        }
+    }
+    if (resume) {
+        hc->MapBusy = 0;
+        hc->MapPhase = HCD_MAP_PHASE_IDLE;
+    }
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
     if (hc->PerfEnabled) {
         KeAcquireSpinLock(&hc->XferLock, &oldIrql);
         hc->PerfStages.MapDoneDpcs++;
         KeReleaseSpinLock(&hc->XferLock, oldIrql);
     }
-    hcdMapStart(hc);
+    if (resume) {
+        hcdMapStart(hc, 0);
+    }
     (VOID)InterlockedDecrement((PLONG)&hc->MapDpcsInFlight);
 }
 
@@ -889,12 +1061,13 @@ static VOID NTAPI hcdMapDpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
     UNREFERENCED_PARAMETER(Arg1);
     UNREFERENCED_PARAMETER(Arg2);
     hc = (PHCD_CONTROLLER)Context;
-    hcdMapStart(hc);
+    hcdMapStart(hc, 1);
     (VOID)InterlockedDecrement((PLONG)&hc->MapDpcsInFlight);
 }
 
 /* Restart the pump from its DPC, counted at queue time as the event DPC is
- * (the stop waits the count out). IRQL: <= DISPATCH_LEVEL; takes no lock. */
+ * (the stop waits the count out). IRQL: <= DISPATCH_LEVEL; takes no lock
+ * and may be called with MapLock held. */
 VOID HcdDmaMapKick(PHCD_CONTROLLER hc)
 {
     (VOID)InterlockedIncrement((PLONG)&hc->MapDpcsInFlight);
@@ -936,6 +1109,7 @@ static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
     ULONG fit;
     ULONG quarantined;
     ULONG synchronous;
+    ULONG inlineGrant;
     BOOLEAN toDevice;
     HCD_PERF_URB *perf;
     XHCI_XSTAT_STAMP executed;
@@ -950,11 +1124,17 @@ static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
      * pointer the stop dropped, or the pump - and hands the registers it
      * was just given straight back. */
     KeAcquireSpinLock(&hc->MapLock, &oldIrql);
+    inlineGrant = 0;
     quarantined = hc->MapQuarantined;
     if (quarantined) {
         hc->MapsQuarantinedLate++;
     } else {
         hc->MapPhase = HCD_MAP_PHASE_ROUTINE;
+        if (hc->MapGrantPump) {
+            inlineGrant = HcdMapInline(hc->MapGrantState == HCD_MAP_GRANT_CALLING &&
+                                       hc->MapInCall, hc->MapProcessor, hcdMapProcessor());
+            hc->MapGrantState = inlineGrant ? HCD_MAP_GRANT_INLINE : HCD_MAP_GRANT_DEFERRED;
+        }
     }
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
     if (quarantined) {
@@ -1019,16 +1199,16 @@ static IO_ALLOCATION_ACTION NTAPI hcdMapExecute(PDEVICE_OBJECT DeviceObject,
 
     /*
      * The channel is not free until this routine has returned (the
-     * AllocateAdapterChannel contract): MapBusy is cleared by the pump's
-     * DPC, queued on this processor and so unable to run before this
-     * DISPATCH_LEVEL code has left, and counted before anything is cleared
+     * AllocateAdapterChannel contract). The allocator retires proven inline
+     * grants on return. Otherwise the DPC is queued on this processor and
+     * cannot run before this DISPATCH_LEVEL code has left. It is counted
+     * before anything is cleared
      * so the stop's drain cannot see an idle pump meanwhile (batch (c)).
      * The piece is handed on after the count, and touched no more here: its
      * URB may end inside the call.
      */
-    (VOID)InterlockedIncrement((PLONG)&hc->MapDpcsInFlight);
-    if (!KeInsertQueueDpc(&hc->MapDoneDpc, NULL, NULL)) {
-        (VOID)InterlockedDecrement((PLONG)&hc->MapDpcsInFlight);
+    if (!inlineGrant) {
+        hcdMapQueueDone(hc);
     }
     HcdIoUxMapped(u, !ok ? 0UL : fit ? 1UL : 2UL);
     return DeallocateObjectKeepRegisters;
@@ -1046,7 +1226,7 @@ VOID HcdDmaUxQueue(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
     KeAcquireSpinLock(&hc->MapLock, &oldIrql);
     InsertTailList(&hc->MapQueue, &u->MapLink);
     KeReleaseSpinLock(&hc->MapLock, oldIrql);
-    hcdMapStart(hc);
+    hcdMapStart(hc, 0);
 }
 
 /* A piece's end: flushed, then its map registers given back; a NULL base
@@ -1081,6 +1261,8 @@ VOID HcdDmaInitObjects(PHCD_CONTROLLER hc)
     KeInitializeDpc(&hc->MapDpc, hcdMapDpc, hc);
     KeInitializeDpc(&hc->MapDoneDpc, hcdMapDoneDpc, hc);
     hc->MapBusy = 0;
+    hc->MapGrantPump = 0;
+    hc->MapGrantState = HCD_MAP_GRANT_NONE;
     hc->MapPhase = HCD_MAP_PHASE_IDLE;
     hc->MapQuarantined = 0;
     hc->MapDpcsInFlight = 0;
@@ -1128,8 +1310,8 @@ VOID HcdDmaMapDrain(PHCD_CONTROLLER hc)
     asked = 0;
     for (;;) {
         busy = 1;
+        KeAcquireSpinLock(&hc->MapLock, &oldIrql);
         if (hc->MapDpcsInFlight == 0) {
-            KeAcquireSpinLock(&hc->MapLock, &oldIrql);
             busy = hc->MapBusy;
             if (busy && hc->Core->CommonBufferPinned && !hc->MapInCall &&
                 hc->MapPhase == HCD_MAP_PHASE_ASKED) {
@@ -1141,8 +1323,8 @@ VOID HcdDmaMapDrain(PHCD_CONTROLLER hc)
             } else {
                 asked = 0;
             }
-            KeReleaseSpinLock(&hc->MapLock, oldIrql);
         }
+        KeReleaseSpinLock(&hc->MapLock, oldIrql);
         if (!busy && hc->UxWorkInFlight != 0) {
             busy = 1;
         }

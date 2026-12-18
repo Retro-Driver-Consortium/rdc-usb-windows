@@ -63,7 +63,12 @@ if not exist %XL%\STBYCFG.ON (
     if exist %SystemRoot%\system32\reg.exe if exist %XC%:\SS-1.ON goto standbyconfig
 )
 echo x>%XL%\Q3.ON
-echo E0 PHASE 2 sleep>COM1
+set "XNT5=0"
+ver | find "Version 5.00" >NUL
+if not errorlevel 1 set "XNT5=1"
+set "XPHASE=sleep"
+if "%XNT5%"=="1" if not exist %XC%:\STANDBY.REG set "XPHASE=devices"
+>COM1 echo E0 PHASE 2 %XPHASE%
 if exist %SystemRoot%\System32\drivers\rdcuxhci.sys (
     echo E0 CHECK driver-file PASS>COM1
 ) else (
@@ -74,10 +79,12 @@ ping -n 61 127.0.0.1 >NUL 2>&1
 call :snap base
 call :devs base RAND1.BIN
 if exist %XC%:\STANDBY.REG goto standby
-set "XNT5=0"
-ver | find "Version 5.00" >NUL
-if not errorlevel 1 set "XNT5=1"
 if "%XNT5%"=="1" (
+    if exist %XC%:\UAS.ON (
+        call :uasbefore
+        if errorlevel 1 goto fixturefail
+        call :uasfresh uas-read
+    )
     >COM1 echo E0 NOTE power not served: Windows 2000 runs with ACPI off here, no standby or hibernation
     goto ph2ss
 )
@@ -117,7 +124,7 @@ if exist %XC%:\UAS.ON if not defined XPID goto fixturefail
 call :snap s3
 call :devs s3 RAND2.BIN
 if exist %XC%:\UAS.ON (
-    call :uasfresh
+    call :uasfresh uas-s3-read
     call :prunstop
 )
 >COM1 echo E0 WANT mark s3-done
@@ -156,7 +163,7 @@ exit /b %XDE%
 :badarch
 >COM1 echo E0 CHECK guest-arch FAIL UAS fixture requires 32-bit Windows
 :fixturefail
->COM1 echo E0 END standby fixture failed
+>COM1 echo E0 END UAS fixture failed
 goto off
 
 :uasbefore
@@ -187,7 +194,7 @@ set /a XUW=0
 call :uasdrive
 if defined XUAS goto uasfreshread
 if %XUW% GEQ 120 (
-    >COM1 echo E0 CHECK uas-s3-read FAIL UAS drive did not mount within 120 s
+    >COM1 echo E0 CHECK %1 FAIL UAS drive did not mount within 120 s
     goto :eof
 )
 ping -n 6 127.0.0.1 >NUL 2>&1
@@ -196,9 +203,9 @@ goto uasfreshwait
 :uasfreshread
 fc /b %XC%:\E0DATA\UASHOLD.BIN %XUAS%\UASHOLD.BIN >%XL%\UASFRESH.TXT 2>&1
 if errorlevel 1 (
-    >COM1 echo E0 CHECK uas-s3-read FAIL fresh file open, read or comparison on %XUAS%
+    >COM1 echo E0 CHECK %1 FAIL fresh file open, read or comparison on %XUAS%
 ) else (
-    >COM1 echo E0 CHECK uas-s3-read PASS %XUAS%
+    >COM1 echo E0 CHECK %1 PASS %XUAS%
 )
 call :send uas-fresh %XL%\UASFRESH.TXT
 goto :eof

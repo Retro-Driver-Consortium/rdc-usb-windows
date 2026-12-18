@@ -4,13 +4,43 @@ These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13
 
 Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means"). Where a section's part is not yet built here, the section says so.
 
-See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0, the [0.1.7.0 release notes](release-notes-0.1.7.0.md) for what changed since 0.1.6.0, and the [0.1.8.0 release notes](release-notes-0.1.8.0.md) for what changed since 0.1.7.0.
+See the [0.1.2.0 draft release notes](release-notes-0.1.2.0.md) for the first public download. See the [0.1.3.0 draft release notes](release-notes-0.1.3.0.md) for what changed after it, the [0.1.4.0 release notes](release-notes-0.1.4.0.md) for what changed after that, and the [0.1.5.0 release notes](release-notes-0.1.5.0.md) for what changed since. See the [0.1.6.0 release notes](release-notes-0.1.6.0.md) for what changed since 0.1.5.0, the [0.1.7.0 release notes](release-notes-0.1.7.0.md) for what changed since 0.1.6.0, the [0.1.8.0 release notes](release-notes-0.1.8.0.md) for what changed since 0.1.7.0, and the [0.1.9.0 release notes](release-notes-0.1.9.0.md) for what changed since 0.1.8.0.
+
+## Changes in 0.1.9.0
+
+See also the [0.1.9.0 release notes](release-notes-0.1.9.0.md).
+
+- **Text-mode Setup (F6).** On Windows 2000, XP and Server 2003, `nt-x86\` and `nt-x64\` hold `txtsetup.oem`, and two ready floppy images, `rdc-usb-f6-2kxp-x86-0.1.9.0.img` and `rdc-usb-f6-2kxp-x64-0.1.9.0.img`, are published beside the download with their `.sha256` files. On the 32-bit image, add four files of your Windows CD; `INTEGRATE.TXT`, "TEXT-MODE SETUP (F6)", has the steps. Installing Windows onto a USB disk is not in this release.
+- **USB4 networking on Windows 95.** USB4 and Thunderbolt networking does not work on Windows 95 yet; it is not supported in this release. On Windows 95, `RDCUPFW.VXD` leaves the Thunderbolt or USB4 controller's IRQ as the BIOS gave it, and it publishes the network adapter's mailbox address at startup ([design record 0275](../design/0275-rdcupfw-windows-95-line-pass-and-mailbox.md), [issue 0106](../issues/0106-w95-usb4-nhi-line-and-mailbox.md)). The adapter's INF (`95\cm\tbnet\rdcun95.inf`) no longer copies its driver file, because Setup already places `rdcun95.sys` where Windows loads it, so Windows 95 OSR2 no longer asks for the "RDC USB Driver Disk" during the adapter's install (design record 0276).
+- **AMD chipsets and processors.** Where the USB 3 controller reports more than four port groups, such as AMD X570, the driver no longer refuses the controller at its start with Code 10 ([issue 0105](../issues/0105-amd-matisse-xhci-five-protocol-groups-code-10.md)).
+- **USB4 networking on Windows 98 first edition.** USB4 and Thunderbolt networking is offered on Windows 98 first edition through its own NDIS. [Setup steps](install.md#thunderbolt-and-usb4)
+- **USB 3 controller driver, interrupt line.** In automatic mode, when Windows grants an interrupt line that cannot be connected, the driver polls the controller on every Windows, where it failed to start before except on 2000 and XP. `RdcUsbInterruptMode=1` makes the start fail instead.
+- **USB 3 controller driver, Bus Master Enable.** On Windows 95, 98 SE, Me and NT 3.1 to 4.0, a controller that the firmware left without Bus Master Enable now starts. If a PCI bridge above it has Bus Master Enable off, the driver turns it on, except on NT 3.1 to 4.0 with more than one processor.
+- **Registers above 4 GB.** On Windows 95, 98 SE and Me, a controller whose registers lie above 4 GB is refused before the driver touches it, and, for a USB 3 controller, USB Tree says to turn off Above 4G Decoding in the firmware setup.
+- **USB 2.0 and 1.1 controller driver (`rdcuehci.sys`).** A controller whose initialisation fails is now shown with a problem code in Device Manager. It was shown as working before.
+- **USB 1.1 controllers.** On Windows 95 and NT 3.1 to 4.0, USB 1.1 controllers use their interrupt line by default where Windows grants one, as USB 2.0 controllers already did.
+- USB 1.1 controllers (OHCI): a transfer slot of an audio or video stream could be reused too early. This is fixed.
+- **USB Tree.** When the initialisation of a USB 3 controller fails, the start-failure record also holds the controller registers read at that point.
+- **Setup, Windows 98 SE and Me.** An update also replaces the previous release's INF of serial, MIDI and gamepad devices ([issue 0100](../issues/0100-w98me-upgrade-keeps-previous-owned-inf.md)).
+- **Setup, Windows 2000 and XP.** An update moves a device that was bound by hand to the previous release's package onto the new one. On Windows XP, Setup could end with exit 4 before ([issue 0102](../issues/0102-xp-upgrade-midi-bound-by-hand-exit-4.md)).
+- **Setup, Windows 2000.** Uninstalling could leave the `LEGACY_RDCUFIN` registry key. This is fixed ([issue 0101](../issues/0101-legacy-rdcufin-residue-after-uninstall.md)).
+- **Setup, Components page.** The page says more clearly what the USB 3 box does when another USB 3 driver is installed.
+- **SETTINGS.TXT.** At the top of the download, it lists every registry setting the drivers read. `otherpkgs.txt` is no longer in the download.
+- **Core.** The drivers build against rdc-usb-core 0.1.7.0.
+- **Windows 98 SE and Me, USB storage.** A disk under load could stop after a cache flush with "Error Reading Disk". The cause is fixed in rdc-usb-function-drivers 0.1.9.0 ([issue 0103](../issues/0103-w98se-bulk-only-load-error-reading-disk-at-flush.md)). A file-system read that Windows 98 runs inside one of the driver's own transfers could still wait about 20 seconds.
+- **Windows NT 3.1, replugged disk.** `rdcumsc.sys` reads the disk geometry before the partition layout on NT 3.1, so a replugged disk gets its drive letter back (function drivers 0.1.9.0).
+
+### Known limits
+
+- After the USB4 network adapter is disabled and enabled again on Windows 98 first edition, no traffic passes, and network programs on the other computer can stop responding. This is not fixed yet. ([issue 0114](../issues/0114-98fe-usb4-net-no-traffic-after-disable-enable.md))
+- **Windows Me, blue screen at a start with USB4 networking installed.** Some starts of Windows Me can stop before the desktop at a blue screen that says "An error has occurred" and "Error: 0E". Switch the computer off and on again. Windows Me then usually starts in Safe mode. Restart from there. If the blue screen comes again, repeat these steps. [Issue 0112](../issues/0112-me-kernel32-fault-at-start-with-the-usb4-network-drivers.md)
+- **USB4 networking, connected but no traffic.** On Windows 98 to Me, NT 3.1 to 4.0, 2000, XP and Server 2003, two computers joined by a Thunderbolt 3 cable can in rare cases choose the same network address; both then show a connection but exchange nothing. Try restarting one of the two. This mostly concerns two copies of one virtual machine started at the same moment.
 
 ## Changes in 0.1.8.0
 
 See also the [0.1.8.0 release notes](release-notes-0.1.8.0.md).
 
-- **USB4 networking.** USB4 and Thunderbolt networking is offered on Windows 95, Windows NT 3.1 to 4.0, Windows 98 first edition, Windows 98 SE and Windows Me through each system's own NDIS. Each system family uses a native network driver. The drivers use no rdc-winwdm NDIS component. Run Setup with `/thunderbolt /tbnet`. Add the adapter in the Network applet on NT. Windows 95 binds it through a Net-class INF. Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller. [Windows 98 first edition](thunderbolt-usb4.md#usb4-networking-on-windows-98-first-edition), [Windows 95](install-winwdm.md#usb4-networking-on-windows-95), [Windows NT](install-winwdm.md#usb4-networking-on-windows-nt)
+- **USB4 networking.** USB4 and Thunderbolt networking is offered on Windows 95, Windows NT 3.1 to 4.0, Windows 98 SE and Windows Me through each system's own NDIS. Each system family uses a native network driver. The drivers use no rdc-winwdm NDIS component. Run Setup with `/thunderbolt /tbnet`. Add the adapter in the Network applet on NT. Windows 95 binds it through a Net-class INF. Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller. [Windows 95](install-winwdm.md#installing-on-windows-95), [Windows NT](install-winwdm.md#usb4-networking-on-windows-nt)
 - **UAS watchdog timer.** Fixed in the function drivers (0.1.8.0); an improvement is expected; the reading is owed.
 - **Tree.** Bulk transfer timing counts with `RdcUsbUasPerf` on (no times yet, issue 0093); Save Report now holds everything for a problem report (records 0261 and 0262).
 - **USB 2.0 controller interrupt (GitHub issue 7).** `rdcuehci.sys` uses a USB 2.0 controller's interrupt line by default on Windows 95, 98 SE, Me, 2000, XP and NT 3.1 to 4.0, where Windows grants one; UHCI and OHCI stay polled. `RdcUsbInterruptMode` is `0` automatic, `1` the line, `2` polling. A faster USB 2.0 stick on Windows 98 SE is expected; no figure is stated (issue 0095).
@@ -21,7 +51,7 @@ See also the [0.1.8.0 release notes](release-notes-0.1.8.0.md).
 
 ### Known limits
 
-- **USB4 networking.** USB4 and Thunderbolt networking does not work on Windows 95 yet. USB4 and Thunderbolt networking does not work on Windows 98 first edition yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
+- **USB4 networking.** USB4 and Thunderbolt networking does not work on Windows 95 yet. On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again.
 - **Windows NT 3.1 to 3.51, USB disk at startup.** On Windows NT 3.1 to 3.51, a USB disk that is attached while Windows starts gets no drive letter when rdc-winwdm's host starts with Windows: plug the disk in after Windows has started. On Windows NT 3.1, a disk that is unplugged and plugged in again gets no drive letter; restart Windows without the disk attached, then plug it in.
 
 - **Windows 98 SE, unplugging a USB disk during a write (approved wording).**
@@ -77,7 +107,7 @@ See also the [0.1.6.0 release notes](release-notes-0.1.6.0.md). The download is 
 - **Windows 95 OSR2, disks on xHCI.** A disk behind a SuperSpeed hub may fail to appear as a drive. The same symptom can occur at a root port. [Hub and storage record](../testing/w95-osr2-hubs-and-network.md)
 - **Windows 2000, CDC ACM board with an interface association.** `rdcuehci.sys` names a single-configuration board of this kind as composite. Windows' own hub keeps it whole. [Design record 0251](../design/0251-whole-device-compatible-ids.md)
 - **Windows 2000 SP4 standby.** S3 suspend and resume with the RDC USB drivers remains unverified. [Standby test record](../testing/power-standby-2000.md)
-- The [limits inherited from rdc-winwdm 1.2](install-winwdm.md#limits-inherited-from-rdc-winwdm-12) still apply on Windows 95 and NT 3.1 to 4.0.
+- The [limits inherited from rdc-winwdm 1.2](install-winwdm.md#limits-inherited-from-rdc-winwdm) still apply on Windows 95 and NT 3.1 to 4.0.
 
 ## Changes in 0.1.5.0
 
@@ -105,7 +135,7 @@ See also the [0.1.4.0 release notes](release-notes-0.1.4.0.md).
 
 - Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported on rdc-winwdm 1.2, which you install first, and on each only what rdc-winwdm supports there. Setup no longer stops on these systems where rdc-winwdm is installed. Where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm and where it is found. With the OSR 2.1 USB supplement on Windows 95 Setup still stops before any change. See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md).
 - **Correction.** The 0.1.4.0 download did not carry the `95` and `nt3-4` folders; Windows 95 and NT 3.1 to 4.0 are supported from 0.1.5.0.
-- The limits rdc-winwdm 1.2 lists for these systems are this package's too; they are listed in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12) and in the README.
+- The limits rdc-winwdm 1.2 lists for these systems are this package's too; they are listed in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm) and in the README.
 - The package's older-systems folder `winwdm` is replaced by `95` and `nt3-4`, beside `98-me`, `nt-x86` and `nt-x64`; the offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
 - Setup no longer checks for WINUSB on Windows 95 and NT 3.1 to 4.0: do not install this package beside WINUSB (USBNT, USBWIN) there, as both drive the USB controllers directly; uninstall it first.
 - **USB Tree, Safely Remove of a USB disk on NT 3.1 to 4.0.** The USB Tree now offers Safely Remove for a USB stick's disk under rdc-winwdm. The removal flushes, locks and dismounts the disk's volumes and is refused while a file on it is open. The Tree shows a refusal for access denied as such (design record 0246).
@@ -164,7 +194,7 @@ The download includes the [RDC USB Tree](usb-tree.md) in `tools\rdcutree\`, with
 
 ## The systems
 
-Windows 98 SE, ME, 2000 SP4, XP SP3, XP x64 SP2 and Server 2003 (x86/x64), and Vista SP2, 7 SP1, 8, 8.1 and 10 below build 22000 (32-bit and 64-bit). On Windows 8, 8.1 and 10, the RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them. With the RDC USB drivers selected, the Thunderbolt and USB4 box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router. With the RDC USB drivers left out, the box starts ticked on Windows 98 SE through 7 even if no host is found. For a new install on Windows 8, 8.1 and 10, it starts ticked when Setup finds a Thunderbolt or USB4 host and otherwise starts unticked. Where Intel's Thunderbolt driver runs the controller, the box starts unticked. On an update with Intel's driver out of use, installed RDC Thunderbolt and USB4 support also makes the box start ticked, even if Setup finds no host. If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10. Windows 95 (retail and OSR2) and Windows NT 3.1, 3.50, 3.51 and 4.0 are supported from 0.1.4.0 on rdc-winwdm 1.2, with the limits in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm-12); NDIS 5 on Windows 98 first edition is planned for a later release.
+Windows 98 SE, ME, 2000 SP4, XP SP3, XP x64 SP2 and Server 2003 (x86/x64), and Vista SP2, 7 SP1, 8, 8.1 and 10 below build 22000 (32-bit and 64-bit). On Windows 8, 8.1 and 10, the RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them. With the RDC USB drivers selected, the Thunderbolt and USB4 box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router. With the RDC USB drivers left out, the box starts ticked on Windows 98 SE through 7 even if no host is found. For a new install on Windows 8, 8.1 and 10, it starts ticked when Setup finds a Thunderbolt or USB4 host and otherwise starts unticked. Where Intel's Thunderbolt driver runs the controller, the box starts unticked. On an update with Intel's driver out of use, installed RDC Thunderbolt and USB4 support also makes the box start ticked, even if Setup finds no host. If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10. Windows 95 (retail and OSR2) and Windows NT 3.1, 3.50, 3.51 and 4.0 are supported from 0.1.5.0 on rdc-winwdm, 1.5 or later from 0.1.9.0, with the limits in [the install page](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
 Windows 98 first edition is supported for ordinary USB and EHCI through its own NTKERN, with the limits in the [installation guide](install.md#windows-98-first-edition); booting it from a USB system disk is planned for release 2.
 
@@ -223,7 +253,7 @@ Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kin
 - With the installer, and its unattended mode; with the script installer. On Windows 98 SE and ME, Setup supplies the install folder to the hardware wizard for staged RDC files. Windows still uses its own setup source for system files.
 - In Device Manager, choose **Have Disk** and browse to the INF in the matching family folder for a controller or basic driver. For an offered driver, browse to its INF under `USBDRV\<kind>\<family>\`. See [Installing by hand](install.md#installing-by-hand).
 - Use slipstreaming to add the applicable controller, EHCI, class and UAS drivers to release 1 install media. The F6 floppy for Windows Setup and the Recovery Console is planned for release 2.
-- Integration into install media. [Integration guide](integration.md). <!-- Draft link wording for the maintainers (roadmap question 30). -->
+- Integration into install media. [Integration guide](integration.md).
 - Updating, upgrading from xHCI98, and uninstalling.
 - The install log, and where it is written: [The install log](install-log.md).
 
@@ -231,7 +261,7 @@ Both downloads have the offered class and manufacturers' drivers in `USBDRV\<kin
 
 - What Device Manager shows: the names on [Controller names](controller-names.md).
 - The controller's Advanced tab and the hubs' Power tab.
-- The USB Tree. The only command-line eject form is `/eject "id=<instance id>"`. <!-- Draft command-line wording for the maintainers (roadmap question 30). -->
+- The USB Tree. The only command-line eject form is `/eject "id=<instance id>"`.
 - USB storage: UAS and Bulk-Only.
 - The Intel 7-, 8- and 9-series port switchover ([Settings](settings.md), "The Intel 7/8/9-series port switchover").
 - When a device or the controller keeps failing.

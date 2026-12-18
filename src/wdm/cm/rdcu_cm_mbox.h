@@ -6,15 +6,31 @@
 
 #include "../net/ndisn/rdcu_nc_mbox.h"
 
+/* IRQL: PASSIVE_LEVEL (lookup); no lock held. The reason codes are
+ * recorded in design record 0275 section 2. */
+static ULONG cmMboxWhy(RDCU_MBOX *box, ULONG ordinal, BOOLEAN ddbFound)
+{
+    if (!ddbFound)
+        return 1;
+    if (box == NULL)
+        return 2;
+    if (box->Magic != RDCU_MBOX_MAGIC)
+        return 3;
+    if (box->Version != RDCU_MBOX_VERSION)
+        return 4;
+    if (box->Size != sizeof(*box))
+        return 5;
+    if (box->Slots != RDCU_MBOX_SLOTS)
+        return 6;
+    if (ordinal >= RDCU_MBOX_SLOTS)
+        return 7;
+    return 0;
+}
+
 /* IRQL: PASSIVE_LEVEL (lookup); no lock held. */
 static RDCU_MBOX_SLOT *cmMboxSlot(RDCU_MBOX *box, ULONG ordinal)
 {
-    if (box == NULL || box->Magic != RDCU_MBOX_MAGIC ||
-        box->Version != RDCU_MBOX_VERSION || box->Size != sizeof(*box) ||
-        box->Slots != RDCU_MBOX_SLOTS || ordinal >= RDCU_MBOX_SLOTS) {
-        return NULL;
-    }
-    return &box->Slot[ordinal];
+    return cmMboxWhy(box, ordinal, TRUE) == 0 ? &box->Slot[ordinal] : NULL;
 }
 
 /* IRQL: PASSIVE_LEVEL, publisher only; no lock held. The caller transfers

@@ -457,10 +457,13 @@ static VOID hcdSuspendSettled(PHCD_CONTROLLER hc)
     HcdSuspSettleStale(hc);
 }
 
+/* IRQL: PASSIVE_LEVEL. The caller holds the power gate, no spin lock. */
+static VOID hcdD0Refused(PHCD_CONTROLLER hc, NTSTATUS status, ULONG resumeAttempt);
+
 /*
  * The resume on the contract (design record 0060, step W3), the power gate
- * held, the port switchover's route and the interrupt route repaired by
- * the caller before it. The contract's resume (RdcuCtlResume, rdc-usb-
+ * held, the port switchover's route and the interrupt route repaired
+ * after the bridge check. The contract's resume (RdcuCtlResume, rdc-usb-
  * core's adapter) clears the shutdown latch, advances the tolerance's start
  * generation, breaks the retry's clean run (task 50.31), and, unless the
  * controller stands at a terminal a resume would clear (hcdResumeContained,
@@ -481,14 +484,30 @@ static VOID hcdSuspendSettled(PHCD_CONTROLLER hc)
  * after it; when contained, the retry's latched resume after it (task
  * 50.31, design record 38 section 9: with tries enabled and every row
  * true, a latched controller taken to D0 without reinitializing).
- * IRQL: PASSIVE_LEVEL; the power gate held, on the power work item's
- * thread when a mode 4 connection is live (hcdD0Done defers then).
+ * IRQL: PASSIVE_LEVEL; the power gate held and no spin lock held.
+ * On the power work item's thread when mode 4 is live (hcdD0Done
+ * defers then).
  */
-static VOID hcdResumeOnContract(PHCD_CONTROLLER hc)
+static NTSTATUS hcdResumeOnContract(PHCD_CONTROLLER hc)
 {
     ULONG contained;
     ULONG failed;
+    ULONG bridge;
+    NTSTATUS status;
 
+    /* Only a resume that the core can attempt may open a bridge. */
+    contained = hcdResumeContained(hc);
+    status = HcdBmeCheck(hc, &bridge, contained ? HcdBmeRefuse : HcdBmeRepair);
+    HcdBmeNotes(hc);
+    if (!NT_SUCCESS(status)) {
+        hc->SuspendedInD0 = 1;
+        hc->ResumeFailures++;
+        hcdD0Refused(hc, status, 1);
+        return status;
+    }
+    hc->SuspendedInD0 = 0;
+    HcdPswRoute(hc);
+    HcdPirqResume(hc);
     contained = hcdResumeContained(hc);
     failed = 0;
     if (!contained) {
@@ -499,7 +518,7 @@ static VOID hcdResumeOnContract(PHCD_CONTROLLER hc)
     (VOID)RdcuCtlResume(hc->Ctl);
     if (contained) {
         (VOID)HcdRetryResumeLatched(hc);
-        return;
+        return STATUS_SUCCESS;
     }
     /* A resume that was attempted and failed ends FAILED (a D0 the bus
      * failed before it left FAILED too, but the attempt set PENDING
@@ -511,6 +530,7 @@ static VOID hcdResumeOnContract(PHCD_CONTROLLER hc)
         HcdMsg4LostLatch(hc, (failed == 2) ? HCD_MSG4_LOST_BRAKED
                                            : HCD_MSG4_LOST_REARM);
     }
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -627,7 +647,7 @@ static VOID hcdResumeKeepWait(PHCD_CONTROLLER hc)
  * HID stack) then sees it fail, its D0 ends, and PnP's removal of the
  * controller can run. The power gate held; IRQL: PASSIVE_LEVEL.
  */
-static VOID hcdD0Refused(PHCD_CONTROLLER hc, NTSTATUS status)
+static VOID hcdD0Refused(PHCD_CONTROLLER hc, NTSTATUS status, ULONG resumeAttempt)
 {
     KIRQL oldIrql;
     ULONG mask;
@@ -636,7 +656,8 @@ static VOID hcdD0Refused(PHCD_CONTROLLER hc, NTSTATUS status)
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     hc->D0Refusals++;
     hc->Core->ShutLatched = 1;
-    if (hc->Core->ResumePhase == RDCU_RESUME_PENDING) {
+    if (hc->Core->ResumePhase == RDCU_RESUME_PENDING ||
+        (resumeAttempt && hc->Core->ResumePhase != RDCU_RESUME_FAILED)) {
         hc->Core->ResumePhase = RDCU_RESUME_FAILED;
         hc->Core->MarkGen++;
     }
@@ -664,15 +685,16 @@ static VOID hcdD0Refused(PHCD_CONTROLLER hc, NTSTATUS status)
     XhciLogNote(&hc->Core->Hc, "power.d0.flush", (cmds << 8) | mask);
 }
 
-/* The resume half of a D0, then the IRP's completion; a D0 the bus below
- * failed is hcdD0Refused's, and completes with the bus's status. IRQL:
- * PASSIVE_LEVEL. The caller holds no lock; it takes and lets go the power
+/* The resume half of a D0, then the IRP's completion. A D0 refused by
+ * the bus or the bridge check leaves the published device power alone.
+ * IRQL: PASSIVE_LEVEL. The caller holds no lock; it takes and lets go the power
  * gate (an event, not a spin lock) around the state change and the resume,
  * and has left it before hcdResumeKeepWait and the IRP's completion. */
 static VOID hcdD0Finish(PHCD_CONTROLLER hc, PIRP irp)
 {
     PIO_STACK_LOCATION stack;
     ULONG resumed;
+    NTSTATUS status;
 
     stack = IoGetCurrentIrpStackLocation(irp);
     if (!NT_SUCCESS(irp->IoStatus.Status)) {
@@ -683,7 +705,7 @@ static VOID hcdD0Finish(PHCD_CONTROLLER hc, PIRP irp)
 #endif
         HcdPowerGateEnter(hc);
         if (hc->Common.DevicePower != PowerDeviceD0 || hc->SuspendedInD0) {
-            hcdD0Refused(hc, irp->IoStatus.Status);
+            hcdD0Refused(hc, irp->IoStatus.Status, 0);
         }
         HcdPowerGateLeave(hc);
 #if defined(XHCI_FLAVOUR_QEMU)
@@ -705,31 +727,30 @@ static VOID hcdD0Finish(PHCD_CONTROLLER hc, PIRP irp)
     resumed = 0;
     if (hc->ControllerStarted &&
         (hc->Common.DevicePower != PowerDeviceD0 || hc->SuspendedInD0)) {
-        hc->SuspendedInD0 = 0;
-        /* Task 34.3: firmware may have put the connectors back on EHCI
-         * across the sleep; route them before the ports are resumed. */
-        HcdPswRoute(hc);
-        /* Task 36.3: and may have put the xHCI's interrupt route back. */
-        HcdPirqResume(hc);
-        /* The contract's resume, which grants the poller itself once the
-         * controller reads powered (its own admission refuses a resume
-         * that failed or was contained). */
-        hcdResumeOnContract(hc);
+        /* The contract grants the poller only after its resume. */
+        status = hcdResumeOnContract(hc);
+        if (!NT_SUCCESS(status)) {
+            irp->IoStatus.Status = status;
+        }
         resumed = 1;
     }
-    hc->Common.DevicePower = PowerDeviceD0;
-    /* The poller's service where no resume granted it, once D0 is
-     * published and inside the gate (design record 15 section 5.3). */
-    if (hc->ControllerStarted && !resumed) {
-        HcdPollGrant(hc->Core);
+    if (NT_SUCCESS(irp->IoStatus.Status)) {
+        hc->Common.DevicePower = PowerDeviceD0;
+        /* The poller's service where no resume granted it, once D0 is
+         * published and inside the gate (design record 15 section 5.3). */
+        if (hc->ControllerStarted && !resumed) {
+            HcdPollGrant(hc->Core);
+        }
     }
     HcdPowerGateLeave(hc);
 #if defined(XHCI_FLAVOUR_QEMU)
     HcdEnumLeaveClear(hc->Core, HCD_LEAVE_POWER);
 #endif
-    hcdResumeKeepWait(hc);
-    (VOID)PoSetPowerState(hc->Common.Self, DevicePowerState,
-                          stack->Parameters.Power.State);
+    if (NT_SUCCESS(irp->IoStatus.Status)) {
+        hcdResumeKeepWait(hc);
+        (VOID)PoSetPowerState(hc->Common.Self, DevicePowerState,
+                              stack->Parameters.Power.State);
+    }
     PoStartNextPowerIrp(irp);
     IoCompleteRequest(irp, IO_NO_INCREMENT);
 #if defined(XHCI_FLAVOUR_QEMU)
@@ -758,7 +779,8 @@ static VOID hcdD0Finish(PHCD_CONTROLLER hc, PIRP irp)
  *
  * IRQL: PASSIVE_LEVEL.
  */
-static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack);
+static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack,
+                                      PNTSTATUS resumeStatus);
 
 /* IRQL: PASSIVE_LEVEL (hcdPowerWork, the one caller). The caller holds no
  * lock; this takes and lets go the power gate (an event, not a spin lock)
@@ -772,6 +794,7 @@ static ULONG hcdDirectTransition(PHCD_CONTROLLER hc, PIRP irp)
     ULONG flush;
     ULONG leaving;
     ULONG handBack;
+    NTSTATUS resumeStatus;
 
     /* Task 50.30 step 3 (design record 17 section 4.15.3): toward sleep or
      * shutdown, the thread's command wait ends before the gate. */
@@ -793,7 +816,8 @@ static ULONG hcdDirectTransition(PHCD_CONTROLLER hc, PIRP irp)
 #endif
     HcdPowerGateEnter(hc);
     handBack = 0;
-    flush = hcdDirectTransitionGated(hc, &handBack);
+    resumeStatus = STATUS_SUCCESS;
+    flush = hcdDirectTransitionGated(hc, &handBack, &resumeStatus);
     HcdPowerGateLeave(hc);
 #if defined(XHCI_FLAVOUR_QEMU)
     HcdEnumLeaveClear(hc->Core, HCD_LEAVE_DIRECT);
@@ -802,9 +826,11 @@ static ULONG hcdDirectTransition(PHCD_CONTROLLER hc, PIRP irp)
         HcdEnumLeaveClear(hc->Core, HCD_LEAVE_DIRECT);
     }
 #endif
-    /* A resume this route made waits for its keep as a D0 does (task
-     * 45.23), before the system IRP completes and the children follow. */
-    hcdResumeKeepWait(hc);
+    /* A successful resume waits for its keep as a D0 does (task 45.23).
+     * The system set-power IRP must keep its own completion status. */
+    if (NT_SUCCESS(resumeStatus) && NT_SUCCESS(irp->IoStatus.Status)) {
+        hcdResumeKeepWait(hc);
+    }
     /* Task 38.10: the shutdown's records flushed, the gate left (design
      * record 20 section 6.4). */
     if (flush) {
@@ -827,10 +853,12 @@ static ULONG hcdDirectTransition(PHCD_CONTROLLER hc, PIRP irp)
 /* The body of hcdDirectTransition, the power gate held. Returns 1 when a
  * shutdown quirk acted and its records want flushing; *handBack set to 1
  * when the shutdown is to give the controller back (hcdShutWhy, read with
- * the function still in D0, no device IRP having come). IRQL:
- * PASSIVE_LEVEL (the gate's holder waited on it). Takes no lock itself:
- * the caller holds the power gate, and no spin lock. */
-static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack)
+ * the function still in D0, no device IRP having come). *resumeStatus
+ * receives the outcome if the controller resumes. IRQL: PASSIVE_LEVEL
+ * (the gate's holder waited on it). Takes no lock itself: the caller
+ * holds the power gate, and no spin lock. */
+static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack,
+                                      PNTSTATUS resumeStatus)
 {
     ULONG flush;
 
@@ -864,12 +892,7 @@ static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack)
     }
     if (hc->SuspendedInD0) {
         hcdShutClear(hc);
-        hc->SuspendedInD0 = 0;
-        HcdPswRoute(hc);
-        HcdPirqResume(hc);
-        /* As hcdD0Finish's: the contract's resume, which grants the
-         * poller itself. */
-        hcdResumeOnContract(hc);
+        *resumeStatus = hcdResumeOnContract(hc);
         return 0;
     }
     hc->WakesWithoutPower++;

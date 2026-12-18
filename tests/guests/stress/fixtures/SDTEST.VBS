@@ -2,7 +2,10 @@
 Dim testFiles, testRows, testRc, testReceipt, testCommand
 Dim testHung, testLaunchError, testTreeRc, testLoadRc, testCompare, testAutoPlug
 Dim testExport, testRegValue, testCopyError, testBefore, testAfter, testMissing, testStale
-Dim testUasLetter
+Dim testUasLetter, testPullReceipt
+Dim testActive, testActivateError, testKeyError, testKey
+Dim testConsoleKey, testStallCopy, testStallDirect, testStallReplug, testNoDiskAccess
+Dim testBotImage, testComparePaths, testStallStart, testProbeClearAt, testProbeDelay
 
 Class TestText
     Private lines, index, journalFile
@@ -24,6 +27,44 @@ Class TestText
     Sub WriteLine(row)
         If journalFile Then
             testRows = testRows & row & vbCrLf
+            If testPullReceipt <> "" Then
+                If row = "E0 SD ASK UNPLUG UAS" Then
+                    testFiles.Remove "D:\SDU.ID"
+                    testFiles("C:\E0\PULL.DON") = testPullReceipt
+                End If
+                If row = "E0 SD ASK PLUG UAS" Then testFiles("D:\SDU.ID") = "UAS"
+            End If
+            If row = "E0 SD ASK STALL CONSOLE" And testConsoleKey <> "" Then
+                testFiles("C:\E0\STALL.KEY") = testConsoleKey & vbCrLf
+            End If
+            If row = "E0 SD ASK STALL UAS" Or row = "E0 SD ASK STALL BOTSTALL" Then
+                testFiles("C:\E0\STALL.RUN") = testStallStart & vbCrLf
+            End If
+            If row = "E0 SD ASK STALL LOOK" And captureDriverLog Then
+                If testFiles.Exists("C:\E0\UASDBG.LOG") Then
+                    testFiles("C:\E0\UASDBG.LOG") = testFiles("C:\E0\UASDBG.LOG") & vbCrLf & _
+                        "00000025" & vbTab & "19.63626766" & vbTab & "rdcumsis: unit 0: IOP answered 1e" & vbCrLf & _
+                        "00000029 partial"
+                End If
+            End If
+            If row = "E0 SD ASK PLUG BOTSTALL" And testProbeClearAt > 0 Then
+                Check testClock >= testProbeClearAt, "plug requested only once old marker disappeared"
+                If testStallReplug <> "no answer" Then
+                    testFiles("C:\E0\PROBER.UP") = "found"
+                    testFiles("C:\E0\PROBER.DON") = "done"
+                End If
+                If testStallReplug = "ok" Then testFiles("C:\E0\PROBER.ID") = "test media"
+            End If
+            If row = "E0 SD ASK UNSTALL UAS" And captureDriverLog And testFiles.Exists("C:\E0\UASDBG.LOG") Then
+                testFiles("C:\E0\UASDBG.LOG") = testFiles("C:\E0\UASDBG.LOG") & vbCrLf & _
+                    "00000030" & vbTab & "210.0" & vbTab & "rdcumsis: IOP 166 callback IOR/SRB 1e00" & vbCrLf
+            End If
+            If (row = "E0 SD ASK STALL CHECK" Or (row = "E0 SD ASK STALL UAS" And testStallCopy = "complete")) And testStallCopy <> "" Then
+                testFiles("C:\E0\STALL.DON") = testStallCopy & vbCrLf
+            End If
+            If row = "E0 SD ASK STALL RELEASE" And testStallCopy <> "" Then
+                testFiles("C:\E0\STALL.REL") = "u" & vbCrLf
+            End If
             If testAutoPlug Then
                 If row = "E0 SD ASK PLUG S1" Then testFiles("D:\SD1.ID") = "S1"
                 If row = "E0 SD ASK UNPLUG S1" Then testFiles.Remove "D:\SD1.ID"
@@ -40,6 +81,10 @@ End Class
 
 Class TestFS
     Function FileExists(path)
+        If testNoDiskAccess And Left(path, 2) = "D:" Then Check False, "worker touched stalled drive"
+        If path = "C:\E0\PROBER.GON" And testProbeClearAt > 0 And testClock >= testProbeClearAt Then
+            testFiles(path) = "gone"
+        End If
         FileExists = testFiles.Exists(path)
     End Function
     Function DriveExists(drive)
@@ -54,6 +99,7 @@ Class TestFS
     End Function
     Function OpenTextFile(path, access, OptionalCreate)
         Set OpenTextFile = New TestText
+        If path = "C:\E0\UASDBG.LOG" And Not testFiles.Exists(path) Then Err.Raise 53
         If testFiles.Exists(path) Then
             OpenTextFile.Start testFiles(path), path
         Else
@@ -88,6 +134,15 @@ End Class
 
 Class TestShell
     Public CurrentDirectory
+    Function AppActivate(title)
+        If title <> "DebugView" Then Err.Raise 5
+        If testActivateError Then Err.Raise 438, "TestShell", "AppActivate unavailable"
+        AppActivate = testActive
+    End Function
+    Sub SendKeys(key)
+        testKey = key
+        If testKeyError Then Err.Raise 70, "TestShell", "SendKeys denied"
+    End Sub
     Function Exec(cmd)
         Dim row, code, dev, words
         If testLaunchError Then Err.Raise 70
@@ -118,6 +173,7 @@ Class TestShell
     Function Run(cmd, style, wait)
         Run = 0
         If InStr(cmd, " fc /b ") Then
+            testComparePaths = testComparePaths & cmd & vbCrLf
             testFiles("C:\E0\FC.TXT") = testCompare
         ElseIf InStr(cmd, "regedit.exe") Then
             If testExport <> "" Then testFiles("C:\E0\SDENUM.REG") = testExport
@@ -133,6 +189,25 @@ Class TestShell
             testAfter = True
             testFiles("C:\E0\RESTART.OUT") = "restart receipt"
             Run = testTreeRc
+        ElseIf InStr(cmd, "SDSTALL.BAT") Then
+            If testLaunchError Then Err.Raise 70
+            Check style = 1 And Not wait And Right(cmd, 2) = " D", "visible asynchronous stall console"
+        ElseIf InStr(cmd, "SDPROBE.BAT") Then
+            Dim probeTag, probeMode
+            probeTag = Right(cmd, 1)
+            Check style = 7 And Not wait, "minimised asynchronous stall probe"
+            If probeTag = "D" Then
+                Check InStr(cmd, "SDPROBE.BAT D ") > 0, "direct probe starts on old letter"
+                probeMode = testStallDirect
+            Else
+                Check probeTag = "R" And InStr(cmd, "SDPROBE.BAT D ") > 0, "replug sees old letter first"
+                If testProbeDelay >= 0 Then testProbeClearAt = testClock + testProbeDelay
+                probeMode = "no answer"
+            End If
+            If probeMode <> "no answer" Then testFiles("C:\E0\PROBE" & probeTag & ".DON") = "done"
+            If probeMode = "ok" Then testFiles("C:\E0\PROBE" & probeTag & ".ID") = "test media"
+        ElseIf InStr(cmd, "SDPULL.BAT") Then
+            testFiles("D:\UASLD000.TMP") = "load started"
         ElseIf InStr(cmd, "UASLOAD.EXE") Then
             testClock = testClock + 700
             Run = testLoadRc
@@ -143,6 +218,10 @@ Class TestShell
         End If
     End Function
     Function RegRead(key)
+        If Right(key, 11) = "\NTMPDriver" Then
+            RegRead = testBotImage
+            Exit Function
+        End If
         If testRegValue = "" Then Err.Raise 2
         RegRead = testRegValue
     End Function
@@ -185,6 +264,19 @@ Sub ResetFixture(system)
     testMissing = ""
     testStale = ""
     testUasLetter = ""
+    testPullReceipt = ""
+    stallDevice = ""
+    captureDriverLog = False
+    testConsoleKey = ""
+    testStallStart = "g"
+    testProbeDelay = -1
+    testProbeClearAt = 0
+    testStallCopy = ""
+    testStallDirect = "no answer"
+    testStallReplug = "no answer"
+    testNoDiskAccess = False
+    testBotImage = ""
+    testComparePaths = ""
     xpStaleLetter = False
     medium = "A:\"
     tree = "A:\RDCUTR32.EXE"
@@ -210,7 +302,7 @@ Sub CheckProbeAbort(which, receipt)
 End Sub
 
 Sub RunSelfTest()
-    Dim letters, devs, ids, t0, system, mode, path, scratch
+    Dim letters, devs, ids, t0, system, mode, path, scratch, pullText
     If WScript.Arguments(1) <> "run" Then
         ResetFixture "xp"
         mode = WScript.Arguments(1)
@@ -414,6 +506,161 @@ Sub RunSelfTest()
     testStale = "LOADBOT"
     StorageLoad 9, "LOADBOT", "SDB.ID", "bot-load"
     CheckRow "RESULT 9 FAIL LOADBOT drive D: still there 150 s after the unplug"
+
+    For Each pullText In Array("interrupted", "  InTeRrUpTeD  ", "completed")
+        ResetFixture "98se"
+        Check ReadCfg(), "forced removal config"
+        testRegValue = "rdcuas.inf"
+        testExport = "[" & EnumRoot() & "USB\VID_0000\SDUAS]"
+        testFiles("D:\SDU.ID") = "UAS"
+        testPullReceipt = pullText & vbCrLf
+        Check ForceUasRemoval(9, "D", "SDU.ID") = (pullText <> "completed"), "forced removal receipt " & pullText
+    Next
+
+    ResetFixture "98se"
+    Check ReadCfg(), "stall console config"
+    testConsoleKey = "timeout"
+    Check Not StallReading(3, "UAS", "D", "SDU.ID"), "console timeout aborts"
+    CheckRow "RIG STALL console proof failed (timeout)"
+    Check InStr(testRows, "IDLE BEGIN") = 0 And Not testFiles.Exists("C:\E0\STALL.RUN"), "withhold workload"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "throttle acknowledgement config"
+    testConsoleKey = "x"
+    testStallStart = "timeout"
+    Check Not StallReading(3, "UAS", "D", "SDU.ID"), "CHOICE timeout aborts"
+    CheckRow "RIG STALL throttle acknowledgement timed out"
+    CheckRow "ASK UNSTALL UAS"
+    Check InStr(testRows, "STALL LOAD BEGIN") = 0 And InStr(testRows, "STALL OUTCOME") = 0, "no workload after timeout"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "stall launch failure config"
+    testLaunchError = True
+    Check Not StallReading(3, "UAS", "D", "SDU.ID"), "console launch error aborts"
+    CheckRow "RIG STALL console launch failed 70"
+    Check InStr(testRows, "IDLE BEGIN") = 0, "no workload after launch error"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "stall direct probe config"
+    testConsoleKey = "x"
+    testStallCopy = "failed"
+    testStallDirect = "ok"
+    captureDriverLog = True
+    stallDevice = "UAS"
+    testFiles("C:\E0\UASDBG.LOG") = "00000011" & vbTab & "13.63626766" & vbTab & "rdcumsis: unit 0: IOP answered 1e"
+    testNoDiskAccess = True
+    Check Not StallReading(3, "UAS", "D", "SDU.ID"), "direct recovery does not pass a failed read"
+    CheckRow "STALL CONSOLE KEY x"
+    CheckRow "STALL IDLE BEGIN"
+    CheckRow "STALL IDLE END"
+    CheckRow "ASK STALL LOOK"
+    CheckRow "ASK UNSTALL UAS"
+    CheckRow "STALL OUTCOME failed"
+    CheckRow "STALL PROBE direct ok 0s"
+    CheckRow "RESULT 3 FAIL stalled copy failed"
+    Check InStr(testRows, "ASK UNPLUG") = 0, "direct recovery leaves disk attached"
+    CheckRow "STALL RELEASE KEY u"
+    Check testClock = 196, "probe starts after the release key"
+    ReadDriverLog
+    CheckRow "UAS DRIVER LOG 00000030" & vbTab & "210.0" & vbTab & "rdcumsis: IOP 166 callback IOR/SRB 1e00"
+    CheckRow "UAS DRIVER LOG 00000011" & vbTab & "13.63626766" & vbTab & "rdcumsis: unit 0: IOP answered 1e"
+    CheckRow "UAS DRIVER LOG 00000025" & vbTab & "19.63626766" & vbTab & "rdcumsis: unit 0: IOP answered 1e"
+
+    ResetFixture "98se"
+    testFiles("A:\SDCFG.TXT") = testFiles("A:\SDCFG.TXT") & vbCrLf & "candidate" & vbCrLf & "stall-bot"
+    Check ReadCfg() And stallDevice = "BOTSTALL", "BOT config"
+    testConsoleKey = "x"
+    testStallReplug = "ok"
+    testProbeDelay = 24
+    testNoDiskAccess = True
+    Check Not StallReading(3, "BOTSTALL", "D", "SDB.ID"), "replug recovery does not pass a timed-out read"
+    CheckRow "ASK STALL BOTSTALL"
+    CheckRow "STALL OUTCOME timeout"
+    CheckRow "STALL PROBE direct no answer 90s"
+    CheckRow "ASK UNPLUG BOTSTALL"
+    CheckRow "STALL PROBE old marker gone"
+    CheckRow "ASK PLUG BOTSTALL"
+    CheckRow "STALL PROBE marker returned"
+    CheckRow "STALL PROBE replug ok 0s"
+    Check InStr(testRows, "STALL PROBE old marker gone") < InStr(testRows, "ASK PLUG BOTSTALL"), "stale marker clears before plug"
+    CheckRow "RESULT 3 FAIL stalled copy timeout"
+    Check testClock = 680, "400 s release wait and bounded direct probe before delayed replug"
+    Check InStr(testRows, "STALL PROBE direct") < InStr(testRows, "ASK UNPLUG"), "probe precedes unplug"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "stale probe config"
+    testStallReplug = "ok"
+    testProbeDelay = -1
+    Check Not StallProbe("replug", "D", "SDSTALL.ID", "BOTSTALL"), "stale letter does not pass the replug probe"
+    CheckRow "STALL PROBE old marker not cleared"
+    Check InStr(testRows, "ASK PLUG") = 0 And testClock = 90, "bounded wait withholds plug"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "stall direct compare config"
+    testConsoleKey = "x"
+    testStallCopy = "complete"
+    testFiles("D:\SDU.ID") = "UAS"
+    Check StallReading(3, "UAS", "D", "SDU.ID"), "successful read compares directly"
+    CheckRow "COMPARE STALL 3145728 2097152 OK"
+    CheckRow "STALL RECOVERY BEGIN"
+    CheckRow "STALL RELEASE KEY u"
+    Check InStr(testRows, "STALL RELEASE KEY u") < InStr(testRows, "STALL RECOVERY BEGIN"), "release precedes recovery"
+    Check testClock = 46, "early copy resumes as soon as the host acknowledges"
+    CheckRow "STALL RECOVERY END"
+    Check InStr(testRows, "STALL RECOVERY BEGIN") < InStr(testRows, "COMPARE STALL"), "recovery begins before compare"
+    Check InStr(testRows, "COMPARE STALL") < InStr(testRows, "STALL RECOVERY END"), "recovery ends after compare"
+    CheckRow "STALL RECOVERED direct"
+    Check InStr(testRows, "STALL PROBE") = 0 And InStr(testRows, "ASK UNPLUG") = 0, "success uses direct compare"
+
+    ResetFixture "98se"
+    Check ReadCfg(), "BOT binding config"
+    Check BotStallBinding() = "RIG STALL BOT fixture did not enumerate", "missing fixture is a rig error"
+    testRegValue = "USB\0003"
+    testExport = "[" & EnumRoot() & "USB\VID_0000\SDBOTSTALL]"
+    Check BotStallBinding() = "RIG STALL BOT fixture binding unreadable", "unknown driver is a rig error"
+    testBotImage = "USBSTOR.SYS"
+    Check BotStallBinding() = "RESULT 3 FAIL BOT bound to usbstor.sys", "different binding fails"
+    CheckRow "BOT DRIVER usbstor.sys USB\VID_0000\SDBOTSTALL"
+    testBotImage = "RDCUMSC.SYS"
+    testCompare = "files differ"
+    Check BotStallBinding() = "RESULT 3 FAIL BOT candidate rdcumsc.sys differs from package", "candidate SYS must match"
+    testCompare = "FC: no differences encountered"
+    Check BotStallBinding() = "", "candidate BOT binding"
+    CheckRow "BOT BOUND rdcumsc USB\VID_0000\SDBOTSTALL"
+    CheckRow "BOT BRIDGE MATCH rdcumsio.pdr"
+    Check InStr(testComparePaths, "PKG\98-ME\RDCUMSC.SYS C:\WINDOWS\SYSTEM32\DRIVERS\RDCUMSC.SYS") > 0, "SYS bytes"
+    Check InStr(testComparePaths, "PKG\98-ME\RDCUMSIO.PDR C:\WINDOWS\SYSTEM\IOSUBSYS\RDCUMSIO.PDR") > 0, "PDR bytes"
+
+    ResetFixture "98se"
+    testKey = ""
+    testActive = False
+    testActivateError = True
+    testKeyError = False
+    Check Not SendWindowKey("DebugView", "%{F4}", "LOG CLOSE ERROR"), "unsupported activation"
+    CheckRow "LOG CLOSE ERROR AppActivate DebugView 438 AppActivate unavailable"
+    testActivateError = False
+    Check Not SendWindowKey("DebugView", "%{F4}", "LOG CLOSE ERROR"), "window not activated"
+    CheckRow "LOG CLOSE ERROR AppActivate DebugView returned False"
+    Check testKey = "", "failed activation leaves keyboard alone"
+    testActive = True
+    testKeyError = True
+    Check Not SendWindowKey("DebugView", "%{F4}", "LOG CLOSE ERROR"), "send failure"
+    CheckRow "LOG CLOSE ERROR SendKeys DebugView 70 SendKeys denied"
+    testKeyError = False
+    Check SendWindowKey("DebugView", "%{F4}", "LOG CLOSE ERROR"), "close DebugView"
+    Check testKey = "%{F4}", "DebugView close key"
+
+    ResetFixture "98se"
+    captureDriverLog = True
+    stallDevice = "BOTSTALL"
+    testActive = False
+    testFiles("C:\E0\UASDBG.LOG") = "rdcuxhci: reset" & vbCrLf & "RDCUMSC: reset" & vbCrLf & _
+                                    "rdcumsis: unit 0: IOS timeout" & vbCrLf & "unrelated debug"
+    ReadDriverLog
+    CheckRow "UAS DRIVER LOG rdcuxhci: reset"
+    CheckRow "UAS DRIVER LOG RDCUMSC: reset"
+    CheckRow "UAS DRIVER LOG rdcumsis: unit 0: IOS timeout"
+    Check InStr(testRows, "unrelated debug") = 0, "driver log filter"
 
     CheckProbeAbort "pnp", "RIG STORAGE S1 pnp pnp=120000 stable=0 error=258"
     CheckProbeAbort "hung", "RIG STORAGE S1 ready guest watchdog expired"

@@ -1,5 +1,6 @@
 """Host checks for the 9x setup reboot and poller handoff."""
 
+from base64 import b64decode
 import os
 from pathlib import Path
 import sys
@@ -7,7 +8,9 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'power'))
 import run_matrix as matrix
+from run_power import Power
 
 screens = matrix.run_e0.screens
 q = matrix.q
@@ -426,8 +429,8 @@ class CorepinSetup(unittest.TestCase):
     def frame(self, name, rig=6):
         return q.read_rig_png(self.fixtures / ('rig%d-%s.png' % (rig, name)))
 
-    def rig(self, guest):
-        rig = object.__new__(matrix.Matrix)
+    def rig(self, guest, rig_class=matrix.Matrix):
+        rig = object.__new__(rig_class)
         rig.a = Mock(guest=guest)
         rig.p = matrix.run_e0.PROFILES[guest]
         rig.qmp, rig.layout, rig.dir, rig.shots = 1234, rig.p['layout'], 'WORK', 'SHOTS'
@@ -503,6 +506,20 @@ class CorepinSetup(unittest.TestCase):
                     self.assertTrue(rig.open_run(watcher))
                     rig.send_input.assert_called_once_with('meta_l-r', console=False)
                     rig.send_input.reset_mock()
+
+    def test_keyboard_run_opens_on_the_captured_xp_qxl_desktop(self):
+        capture = self.fixtures / 'uasfast3-xp-qxl-desktop.png.b64'
+        frame = q.decode_rig_png(b64decode(capture.read_bytes()))
+        rig = self.rig('xp')
+        watcher = Mock()
+        watcher.capture.return_value = frame
+        self.assertTrue(rig.open_run(watcher, console=True))
+        rig.send_input.assert_called_once_with('meta_l-r', console=True)
+
+        rig.send_input.reset_mock()
+        watcher.capture.return_value = self.changed(frame, 400, 300)
+        self.assertFalse(rig.open_run(watcher, console=True))
+        rig.send_input.assert_not_called()
 
     def test_xp64_usb_desktop_accepts_one_relocated_pointer(self):
         kind = 'desktop-xp64'
@@ -616,6 +633,230 @@ class CorepinSetup(unittest.TestCase):
         with patch.object(q, 'grab', return_value=prompt), patch.object(q, 'send_chord') as chord:
             rig.clear_error_box(rig.p['family'])
             chord.assert_not_called()
+
+    def uasfast3_frame(self, name):
+        path = self.fixtures / ('uasfast3-2000-' + name + '.png.b64')
+        return q.decode_rig_png(b64decode(path.read_bytes()))
+
+    def vvfat_restart(self):
+        return self.uasfast3_frame('restart-over-explorer')
+
+    def r22_frame(self, name):
+        return self.uasfast3_frame('r22-' + name)
+
+    def test_2000_matrix_leg_keeps_its_watcher_factory(self):
+        rig = self.rig('2000')
+        rig.max_boots = 1
+        rig.start = Mock(return_value=Mock(**{'poll.return_value': 0}))
+        rig.ended = Mock(return_value=True)
+        with patch.object(q, 'stop_qemu'):
+            self.assertTrue(matrix.run_e0.Reading.leg(rig, rig.make_watcher))
+        self.assertIs(type(rig.watcher), matrix.Watch)
+        self.assertIsNone(rig.watcher.answer_windows_2000_restart)
+
+    def power_2000_rig(self):
+        rig = self.rig('2000', Power)
+        rig.plan = []
+        rig.start = Mock(return_value=Mock(**{'poll.return_value': 0}))
+        rig.ended = Mock(return_value=True)
+        return rig
+
+    def test_2000_r22_boot_watch_defers_restart_after_cancelling_fnh(self):
+        rig = self.power_2000_rig()
+        rig.start.return_value.poll.side_effect = [None, None, 0, 0]
+        rig.install_seen = Mock(return_value=False)
+        wizard = self.r22_frame('b1-w006')
+        prompt = self.r22_frame('b1-w008')
+        with patch.object(q, 'serial_lines', return_value=['E0 BOOT nt', 'E0 WANT quiet']), \
+                patch.object(q, 'stop_qemu'), patch.object(q, 'send_chord') as chord, \
+                patch.object(matrix.Watch, 'capture', side_effect=[wizard, prompt, prompt, self.r22_frame('b2-w009')]), \
+                patch.object(matrix.Watch, 'keep', return_value='screen.png') as keep, \
+                patch.object(matrix.time, 'sleep'):
+            self.assertTrue(rig.leg())
+        chord.assert_called_once_with(rig.qmp, 'esc', rig.layout)
+        rig.send_input.assert_called_once_with('alt-n')
+        self.assertEqual(keep.call_args_list, [call(wizard, 'fnh-cancel'), call(prompt, 'restart-deferred')])
+
+    def test_2000_r22_boot_watch_requires_a_confirmed_restart_and_caps_retries(self):
+        rig = self.power_2000_rig()
+        with patch.object(q, 'stop_qemu'):
+            self.assertTrue(rig.leg())
+        w = rig.watcher
+        first, later = self.r22_frame('b1-w007'), self.r22_frame('b1-w008')
+        for changed in (self.changed(later, 548, 436), self.changed(later, 927, 750),
+                        self.changed(later, 400, 300), self.vvfat_restart(), None):
+            w.capture = Mock(return_value=changed)
+            w.keep = Mock(return_value='screen.png')
+            w.lookxp(first)
+            rig.send_input.assert_not_called()
+        w.capture.return_value = later
+        for _ in range(rig.RESTART_2000_LIMIT + 1):
+            w.lookxp(first)
+        self.assertEqual(rig.send_input.call_args_list, [call('alt-n')] * rig.RESTART_2000_LIMIT)
+
+    def test_2000_r22_fnh_pages_then_desktop(self):
+        rig = self.power_2000_rig()
+        with patch.object(q, 'stop_qemu'):
+            self.assertTrue(rig.leg())
+        w = rig.watcher
+        w.keep = Mock(return_value='screen.png')
+        busy = self.r22_frame('b2-w004')
+        with patch.object(q, 'send_chord') as chord, patch.object(matrix.time, 'sleep'):
+            w.lookxp(busy)
+            w.keep.assert_not_called()
+            self.assertFalse(screens.run_desktop_match(busy, 'desktop-2000'))
+            for number in range(5, 9):
+                page = self.r22_frame('b2-w%03d' % number)
+                w.lookxp(page)
+                w.keep.assert_called_with(page, 'w2k-fnh-page')
+            self.assertEqual(chord.call_args_list, [call(rig.qmp, 'ret', rig.layout)] * 4)
+            w.keep.reset_mock()
+            for name in ('b2-w009', 'b2-w010', 'b2-w021'):
+                desktop = self.r22_frame(name)
+                w.lookxp(desktop)
+                w.keep.assert_not_called()
+                w.capture = Mock(return_value=desktop)
+                self.assertTrue(rig.open_run(w, console=True))
+                rig.send_input.assert_called_once_with('meta_l-r', console=True)
+                rig.send_input.reset_mock()
+            unknown = self.changed(desktop, 400, 300)
+            w.lookxp(unknown)
+            w.keep.assert_called_with(unknown, 'modal-not-recognised')
+            w.capture.return_value = unknown
+            self.assertFalse(rig.open_run(w, console=True))
+            rig.send_input.assert_not_called()
+            self.assertEqual(chord.call_count, 4)
+
+    def test_2000_r22_desktop_template_keeps_pixels_outside_tray_and_clock(self):
+        desktop = self.r22_frame('b2-w009')
+        kind = 'desktop-2000-r22'
+        self.assertTrue(screens.fixed_match(self.changed(self.changed(desktop, 940, 750), 980, 755), kind))
+        for x, y in ((2, 2), (400, 300), (50, 750), (927, 750), (954, 755), (1011, 755), (940, 766)):
+            with self.subTest(pixel=(x, y)):
+                self.assertFalse(screens.fixed_match(self.changed(desktop, x, y), kind))
+
+    def test_2000_r22_no_typing_when_win_r_leaves_the_desktop_visible(self):
+        rig = self.rig('2000')
+        watcher = Mock()
+        before, after = self.r22_frame('b2-w009'), self.r22_frame('b2-w010')
+        watcher.capture.side_effect = [before, after]
+        self.assertTrue(rig.open_run(watcher, console=True))
+        self.assertFalse(rig.window_input(watcher, 'run', 'ret', console=True))
+        rig.send_input.assert_called_once_with('meta_l-r', console=True)
+        watcher.keep.assert_called_once_with(after, 'run-not-open')
+
+    def test_2000_power_1024_retries_d_in_the_same_setup_attempt(self):
+        rig = self.rig('2000')
+        error = self.uasfast3_frame('d-not-accessible')
+        desktop = self.uasfast3_frame('clear')
+        run = self.uasfast3_frame('run')
+        self.assertTrue(screens.run_desktop_match(desktop, 'desktop-2000'))
+        self.assertFalse(screens.run_desktop_match(error, 'desktop-2000'))
+        self.assertFalse(screens.input_match(desktop, 'run'))
+        self.assertTrue(screens.input_match(run, 'run'))
+        command = r'D:\E0SETUP.CMD D'
+        with patch.object(q, 'grab', side_effect=[error, desktop] + [run] * (3 + len(command))), \
+                patch.object(q, 'write_png'), patch.object(matrix.time, 'sleep'):
+            self.assertTrue(rig.run_box(command))
+        self.assertEqual(rig.send_input.call_args_list, [
+            call('ret'), call('meta_l-r', console=False),
+            call('home', text=False, console=False), call('shift-end', text=False, console=False),
+            *(call(c, text=True, console=False) for c in command),
+            call('ret', text=False, console=False)])
+
+    def test_2000_power_1024_clean_desktop_after_unanswered_win_r(self):
+        rig = self.rig('2000')
+        rig.layout = 'qwerty'
+        desktop = self.uasfast3_frame('clear')
+        with patch.object(q, 'grab', return_value=desktop), patch.object(q, 'write_png'), \
+                patch.object(matrix.time, 'sleep'):
+            self.assertFalse(rig.run_box(r'D:\E0SETUP.CMD D'))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+        rig.note.assert_called_with('Run input withheld: Windows 2000 desktop still visible after Win+R')
+
+    def test_2000_power_1024_only_dismisses_the_captured_drive_errors(self):
+        rig = self.rig('2000')
+        d_error = self.uasfast3_frame('d-not-accessible')
+        e_error = self.uasfast3_frame('e-run-error')
+        desktop = self.uasfast3_frame('clear')
+        run = self.uasfast3_frame('run')
+        for shot in (d_error, e_error):
+            self.assertTrue(rig.setup_2000_media_error(shot))
+            self.assertFalse(rig.setup_2000_media_error(self.changed(shot, 495, 370)))
+            self.assertFalse(self.open_setup(rig, [self.changed(shot, 495, 370)]))
+        rig.send_input.assert_not_called()
+        self.assertTrue(self.open_setup(rig, [e_error, run, desktop]))
+        self.assertEqual(rig.send_input.call_args_list,
+                         [call('ret'), call('esc', console=False), call('meta_l-r', console=False)])
+
+    def test_2000_power_1024_error_after_closing_explorer(self):
+        rig = self.rig('2000')
+        restart = self.vvfat_restart()
+        explorer = q.read_rig_png(self.fixtures / 'uasfast3-2000-vvfat.png')
+        error = self.uasfast3_frame('d-not-accessible')
+        desktop = self.uasfast3_frame('clear')
+        self.assertTrue(self.open_setup(rig, [restart, restart, explorer, error, desktop]))
+        self.assertEqual(rig.send_input.call_args_list,
+                         [call('alt-n'), call('alt-f4'), call('ret'), call('meta_l-r', console=False)])
+
+    def test_2000_setup_defers_1024_vvfat_restart_and_closes_explorer(self):
+        rig = self.rig('2000')
+        prompt = self.vvfat_restart()
+        explorer = q.read_rig_png(self.fixtures / 'uasfast3-2000-vvfat.png')
+        desktop = q.read_rig_png(self.fixtures / '2000-desktop.png')
+        self.assertFalse(screens.setup_run_variant(prompt, 'desktop-2000'))
+        self.assertTrue(self.open_setup(rig, [prompt, prompt, explorer, desktop]))
+        self.assertEqual(rig.send_input.call_args_list,
+                         [call('alt-n'), call('alt-f4'), call('meta_l-r', console=False)])
+
+    def test_2000_1024_vvfat_restart_gate_requires_setup_and_two_matching_captures(self):
+        rig = self.rig('2000')
+        prompt = self.vvfat_restart()
+        watcher = rig.setup_watcher()
+        watcher.capture = Mock(return_value=prompt)
+        watcher.keep = Mock(return_value='screen.png')
+        self.assertFalse(rig.open_run(watcher))
+        self.assertFalse(rig.open_run(watcher, setup=True, console=True))
+        for x, y in ((230, 334), (300, 362), (554, 436), (170, 272), (900, 500)):
+            with self.subTest(pixel=(x, y)):
+                altered = self.changed(prompt, x, y)
+                self.assertFalse(self.open_setup(rig, [altered]))
+                self.assertFalse(self.open_setup(rig, [prompt, altered]))
+        rig.send_input.assert_not_called()
+
+    def test_2000_1024_vvfat_restart_checks_the_screen_before_and_after_closing_explorer(self):
+        prompt = self.vvfat_restart()
+        explorer = q.read_rig_png(self.fixtures / 'uasfast3-2000-vvfat.png')
+        for after_no, expected in (
+                ([prompt] * 4, [call('alt-n')]),
+                ([self.changed(explorer, 188, 195)] * 4, [call('alt-n')]),
+                ([explorer] * 5, [call('alt-n'), call('alt-f4')])):
+            with self.subTest(keys=expected, frame_count=len(after_no)):
+                rig = self.rig('2000')
+                self.assertFalse(self.open_setup(rig, [prompt, prompt] + after_no))
+                self.assertEqual(rig.send_input.call_args_list, expected)
+
+    def test_2000_setup_accepts_the_1024_vvfat_explorer(self):
+        rig = self.rig('2000')
+        explorer = q.read_rig_png(self.fixtures / 'uasfast3-2000-vvfat.png')
+        watcher = rig.setup_watcher()
+        watcher.capture = Mock(return_value=explorer)
+        watcher.keep = Mock(return_value='screen.png')
+        self.assertFalse(rig.open_run(watcher))
+        self.assertFalse(rig.open_run(watcher, setup=True, console=True))
+
+        for x, y in ((141, 122), (188, 195), (170, 272), (900, 500)):
+            with self.subTest(pixel=(x, y)):
+                self.assertFalse(self.open_setup(rig, [self.changed(explorer, x, y)]))
+        rig.send_input.assert_not_called()
+
+        self.assertTrue(self.open_setup(rig, [self.changed(explorer, 350, 250)]))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
+        rig.send_input.reset_mock()
+        with patch.object(q, 'grab', return_value=explorer), patch.object(q, 'write_png'), \
+                patch.object(matrix.time, 'sleep'):
+            self.assertFalse(rig.run_box(r'D:\E0SETUP.CMD D'))
+        rig.send_input.assert_called_once_with('meta_l-r', console=False)
 
     def test_2000_explorer_must_be_active_and_run_dialog_must_open_before_typing(self):
         rig = self.rig('2000')

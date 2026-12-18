@@ -1,5 +1,5 @@
 /*
- * rdcu_pfw.c - RDCUPFW.VXD, the Windows 98 SE and ME static VxD that closes
+ * rdcu_pfw.c - RDCUPFW.VXD, the Windows 95, 98 SE and ME static VxD that closes
  * every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB
  * before the configuration manager and the PCI enumerator read the
  * bridges, and logs any xHCI controller whose register BAR lies above
@@ -8,8 +8,9 @@
  * Sys_Critical_Init: the step (rdcu_pfw_scan.c's PfwRun), interrupts
  * disabled, then the interrupt-line pass (PfwLines, section 12.10), its
  * switch RdcUsbPfwNhiLine read first with VMM's _RegOpenKey,
- * _RegQueryValueEx and _RegCloseKey, the only VMM services this message
- * calls. Device_Init: the result written once to the registry (section 6),
+ * _RegQueryValueEx and _RegCloseKey, and the version read with
+ * Get_VMM_Version. These are the only VMM services this message calls.
+ * Device_Init: the result written once to the registry (section 6),
  * the pass's part of it, RdcUsbPfwLines and RdcUsbPfwLineSwitch, included.
  * Every other message: nothing. The VxD returns success to VMM in every
  * case (section 5.1). No file-scope static anywhere (the 98 DDK's LINK
@@ -23,8 +24,18 @@
 
 #include "rdcu_pfw.h"
 #include "rdcu_pfw_mbox.h"
-#ifdef PFW_DEBUGCON
+#if defined(PFW_DEBUGCON) && !defined(RDCU95_HOST_TEST)
 #include <conio.h>
+#endif
+
+/* The host suite supplies these services without executing VMM dynalinks. */
+/* Get_VMM_Version is VMM service 0 (Windows 95 DDK VMM.H line 1235,
+ * Windows 98 DDK VMM.H line 1326). AX gives major in AH and minor in AL.
+ * The dynalink may clobber ECX, EDX and flags. */
+PFW_U32 PfwGetVmmVersion(void);
+#ifndef RDCU95_HOST_TEST
+#pragma aux PfwGetVmmVersion = 0xcd 0x20 0x00 0x00 0x01 0x00 \
+        parm [] value [eax] modify [eax ecx edx];
 #endif
 
 /* VMM's registry services, C-callable (rdcu_pfw_vmm.h): the int 20h call with
@@ -32,28 +43,38 @@
  * C cannot emit a dynalink, so these are byte sequences; the parameters
  * are ordinary C ones, removed by the caller. */
 PFW_U32 PfwRegCreateKey(PFW_U32 hkey, const char *sub, PFW_U32 *result);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwRegCreateKey = 0xcd 0x20 0x4a 0x01 0x01 0x00 \
         parm caller [] value [eax] modify [eax ecx edx];
+#endif
 
 PFW_U32 PfwRegSetValueEx(PFW_U32 hkey, const char *name, PFW_U32 reserved,
                          PFW_U32 type, const void *data, PFW_U32 bytes);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwRegSetValueEx = 0xcd 0x20 0x52 0x01 0x01 0x00 \
         parm caller [] value [eax] modify [eax ecx edx];
+#endif
 
 PFW_U32 PfwRegCloseKey(PFW_U32 hkey);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwRegCloseKey = 0xcd 0x20 0x49 0x01 0x01 0x00 \
         parm caller [] value [eax] modify [eax ecx edx];
+#endif
 
 PFW_U32 PfwRegOpenKey(PFW_U32 hkey, const char *sub, PFW_U32 *result);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwRegOpenKey = 0xcd 0x20 0x48 0x01 0x01 0x00 \
         parm caller [] value [eax] modify [eax ecx edx];
+#endif
 
 PFW_U32 PfwRegQueryValueEx(PFW_U32 hkey, const char *name, PFW_U32 *reserved,
                            PFW_U32 *type, void *data, PFW_U32 *bytes);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwRegQueryValueEx = 0xcd 0x20 0x51 0x01 0x01 0x00 \
         parm caller [] value [eax] modify [eax ecx edx];
+#endif
 
-#ifdef PFW_DEBUGCON
+#if defined(PFW_DEBUGCON) && !defined(RDCU95_HOST_TEST)
 /* The qemu build's lines to QEMU's debug console (section 6). */
 void PfwPut(const char *s)
 {
@@ -234,15 +255,21 @@ void PfwReadSwitch(void)
 
 /* VMM passes the message in EAX; the C result 0 is success. */
 int PfwCtrl(PFW_U32 msg);
+#ifndef RDCU95_HOST_TEST
 #pragma aux PfwCtrl parm [eax] value [eax];
+#endif
 int PfwCtrl(PFW_U32 msg)
 {
     if (msg == PFW_SYS_CRITICAL_INIT) {
+        PFW_U32 vmmVersion;
+
         PFW_LINE("sys_critical_init order", PFW_INIT_ORDER, 0, 0);
-        PfwMboxInit(&PfwMailbox);
+        PfwMboxPublish(&RDCUPFW_DDB, &PfwMailbox);
+        vmmVersion = PfwGetVmmVersion() & 0xFFFFUL;
+        PFW_LINE("vmm version", vmmVersion, 0, 0);
         PfwRun(&PfwRes);
         PfwReadSwitch();
-        PfwLines(&PfwRes);
+        PfwLines(&PfwRes, vmmVersion);
         PFW_TRACE();
     } else if (msg == PFW_DEVICE_INIT) {
         PFW_LINE("device_init", 0, 0, 0);
@@ -251,6 +278,7 @@ int PfwCtrl(PFW_U32 msg)
     return 0;
 }
 
+#ifndef RDCU95_HOST_TEST
 void __declspec(naked) PfwControl(void)
 {
     __asm {
@@ -259,3 +287,4 @@ void __declspec(naked) PfwControl(void)
         ret             ; a naked function gets no epilogue from the compiler
     }
 }
+#endif

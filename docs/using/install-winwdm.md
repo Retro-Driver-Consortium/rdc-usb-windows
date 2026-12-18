@@ -1,6 +1,6 @@
 # Installing on Windows 95 and NT 3.1 to 4.0
 
-Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.5.0, on rdc-winwdm 1.2 or 1.3, and on each only what rdc-winwdm supports there. This page describes how to install this package on those systems. The limits this package inherits from rdc-winwdm 1.2 are in [the limits below](#limits-inherited-from-rdc-winwdm-12).
+Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported from 0.1.5.0, on rdc-winwdm (then 1.2 or 1.3), and on each only what rdc-winwdm supports there; this release needs rdc-winwdm 1.5 or later. This page describes how to install this package on those systems. The limits this package inherits from rdc-winwdm are in [the limits below](#limits-inherited-from-rdc-winwdm).
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `95` and `nt3-4` folders, the commands that install from it, the stacks that stop the install, and where the settings are. The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
 
@@ -8,7 +8,7 @@ The maintainers approved the wording inventoried at the revision named in roadma
 
 ## rdc-winwdm prerequisite for the ordinary installer
 
-The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.2 or 1.3 separately before running the ordinary installer (maintainers: "Work with 1.2 and 1.3"); this package neither bundles nor installs it.
+The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.5 or later separately before running the ordinary installer (maintainers: "1.5 or later for everything"; earlier, "Work with 1.2 and 1.3"); this package neither bundles nor installs it.
 
 Before it changes anything, Setup looks for the host rdc-winwdm installs:
 
@@ -46,12 +46,12 @@ The class drivers (`rdcuhdu`, `rdcumsc` and `rdcuser` with `hidclass.sys`) are c
 
 On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids (design record 0257). The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
 
-USB4 networking is off by default. See the adapter steps below for [Windows NT 3.1 to 4.0](#usb4-networking-on-windows-nt) and [Windows 95](#usb4-networking-on-windows-95). Before moving to rdc-winwdm v1.4, remove v1.3 first with its own uninstaller.
+USB4 networking is off by default. See the adapter steps below for [Windows NT 3.1 to 4.0](#usb4-networking-on-windows-nt). Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart.
 
 
-## Limits inherited from rdc-winwdm 1.2
+## Limits inherited from rdc-winwdm
 
-This package runs on rdc-winwdm 1.2 on these systems, so the limits rdc-winwdm 1.2 lists for them are this package's too (rdc-winwdm's `README.md`, "Known limitations", and its release notes). The readings of this package on these systems are made on rdc-winwdm 1.2, with the connection manager layout also read on a test kit of a later rdc-winwdm; this release does not wait for a later rdc-winwdm.
+This package needs rdc-winwdm 1.5 or later. The limits below are those of rdc-winwdm; see its release notes for the ones a later version lifts.
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that rdc-winwdm's issue 0001 records is answered on Windows 95 OSR2 by one emulator reading; on the first release it is open. Issues 0002 to 0004 (Windows 95 OSR2 and the first release, on an emulator) are open too.
 - **WDM levels.** By default rdc-winwdm reports WDM 1.0 on Windows 95 and WDM 1.10 on NT 3.1 to 4.0; WDM 1.20 is reported only where the user chooses approximate WDM 1.20 in rdc-winwdm's Setup. Some drivers need that option to load. Full WDM 6.0 compatibility is open: which drivers load depends on the services rdc-winwdm has implemented.
@@ -226,11 +226,6 @@ With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL
 - `/uninstall` removes the controllers the record names, the INFs Setup placed, the images and this project's `usbd.sys`; Windows finds each controller again at its next start.
 
 The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model (design record 0257).
-
-### USB4 networking on Windows 95
-
-1. Run Setup with `/thunderbolt /tbnet` and restart Windows. The Net-class INF binds the adapter when Windows finds it. If Windows asks for the INF, point it to `95\cm\tbnet\rdcun95.inf` in the package.
-2. To remove the adapter, run Setup with `/notbnet` and restart Windows. This turns networking off and leaves the staged files in place. If the adapter is still listed in Control Panel, Network, select it and choose Remove.
 
 ### USB audio and MIDI on Windows 95
 

@@ -158,7 +158,8 @@ int PfwPortOf(PFW_U32 sec, PFW_U32 *portBus, PFW_U32 *portDevFn)
 }
 
 /* Steps 4 and 5 for one selected function; its record (step 6). */
-void PfwLineOne(PFW_RESULT *r, PFW_U32 bus, PFW_U32 devfn, PFW_U32 role)
+void PfwLineOne(PFW_RESULT *r, PFW_U32 bus, PFW_U32 devfn, PFW_U32 role,
+                int writeLine)
 {
     PFW_U32 before;
     PFW_U32 after;
@@ -174,7 +175,7 @@ void PfwLineOne(PFW_RESULT *r, PFW_U32 bus, PFW_U32 devfn, PFW_U32 role)
     after = before;
     if ((PfwCfgRead(bus, devfn, PFW_CFG_CMD) & 3UL) == 0) {
         outcome = PFW_LN_NODECODE;
-    } else if (r->Switch.Setting != PFW_SW_ON) {
+    } else if (!writeLine) {
         outcome = PFW_LN_LEFT;
     } else if ((before & 0xFFUL) == 0xFFUL) {
         outcome = PFW_LN_ALREADY;
@@ -208,12 +209,25 @@ void PfwLineOne(PFW_RESULT *r, PFW_U32 bus, PFW_U32 devfn, PFW_U32 role)
     r->NLines++;
 }
 
-void PfwLines(PFW_RESULT *r)
+int PfwLineSystem(PFW_U32 vmmVersion)
+{
+    return vmmVersion >= 0x040AUL;
+}
+
+void PfwLines(PFW_RESULT *r, PFW_U32 vmmVersion)
 {
     PFW_U32 i;
     PFW_U32 pb;
     PFW_U32 pdf;
+    int lineSystem;
+    int writeLine;
 
+    /* On Windows 95 the connection manager needs the IRQ VMM routes. */
+    lineSystem = PfwLineSystem(vmmVersion);
+    if (!lineSystem) {
+        r->Result |= PFW_RES_LINE_95;
+    }
+    writeLine = lineSystem && r->Switch.Setting == PFW_SW_ON;
     if (r->Switch.Setting == PFW_SW_OFF) {
         r->Result |= PFW_RES_LINE_OFF;
     } else if (r->Switch.Setting != PFW_SW_ON) {
@@ -221,11 +235,11 @@ void PfwLines(PFW_RESULT *r)
     }
     PfwFindNhi(r);
     for (i = 0; i < r->NNhi; i++) {
-        PfwLineOne(r, r->NhiBus[i], r->NhiDevFn[i], PFW_ROLE_NHI);
+        PfwLineOne(r, r->NhiBus[i], r->NhiDevFn[i], PFW_ROLE_NHI, writeLine);
         if (r->NhiBus[i] == 0 || !PfwAlone(r->NhiBus[i], r->NhiDevFn[i]) ||
             !PfwPortOf(r->NhiBus[i], &pb, &pdf)) {
             continue;               /* the root bus, or no port of its own */
         }
-        PfwLineOne(r, pb, pdf, PFW_ROLE_PORT);
+        PfwLineOne(r, pb, pdf, PFW_ROLE_PORT, writeLine);
     }
 }

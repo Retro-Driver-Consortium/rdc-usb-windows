@@ -212,10 +212,18 @@ static VOID netSendUp(PNET_ADAPTER a, PNDIS_PACKET p, NDIS_STATUS status)
 /* One receive indication made: a packet of the pool filled with `len`
  * bytes, sent up with NDIS_STATUS_RESOURCES when the pool runs low, so
  * the protocols copy it and it is back on return, and a long split never
- * empties the pool. IRQL: DISPATCH_LEVEL, no lock held. */
+ * empties the pool. Always use RESOURCES on 98 FE or an unread 4.10
+ * build. On FE, NDIS may give a packet indicated with SUCCESS back at
+ * the return, without MiniportReturnPacket (record 0267 section 4.2.2). IRQL:
+ * DISPATCH_LEVEL, no lock held. */
 static VOID netIndicateUp(PNET_ADAPTER a, PNDIS_PACKET p, ULONG len,
                           ULONG low)
 {
+#if NET_DEFER
+    if (a->CopyReceives) {
+        low = 1;
+    }
+#endif
     NDIS_SET_PACKET_STATUS(p, low ? NDIS_STATUS_RESOURCES
                                   : NDIS_STATUS_SUCCESS);
 #if NET_DIAG

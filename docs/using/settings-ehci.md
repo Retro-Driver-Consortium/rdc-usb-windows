@@ -1,6 +1,10 @@
 # Settings of the USB 2.0 controller driver for Windows 98 SE, ME, 2000 and XP
 
-The maintainers approved the wording inventoried at the revision named in roadmap question 30. Every name on it but `RdcUsbHubMultiTt`, `RdcUsbLogVerbosity`, `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` is one decided earlier for the Windows NT 3.1 to 4.0 driver `rdcuusb.sys` (since retired; roadmap question 493), with the same meaning; `RdcUsbHubMultiTt`, and its default `0`, were decided by the maintainers for the hub logic this driver shares with the project's other drivers; `RdcUsbLogVerbosity` is the logging level every driver of this project reads on one scale (maintainers), in place of the `RdcUsbDebugLevel` this driver read before, which it no longer reads; `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` have the names and meanings decided for `rdcuxhci.sys`.
+<!-- The download carries a plain-text form of this page, SETTINGS.TXT, at its root
+(source: docs/using/settings.txt, made from settings.md and settings-ehci.md by scripts/md2txt.py).
+Keep them in step: run python scripts/md2txt.py --root . --out docs/using/settings.txt after changing either. -->
+
+The maintainers approved the settings wording. Every name below except `RdcUsbHubMultiTt`, `RdcUsbLogVerbosity`, `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` is one decided earlier for the Windows NT 3.1 to 4.0 driver `rdcuusb.sys` (since retired), with the same meaning; `RdcUsbHubMultiTt`, and its default `0`, were decided by the maintainers for the hub logic this driver shares with the project's other drivers; `RdcUsbLogVerbosity` is the logging level every driver of this project reads on one scale (maintainers), in place of the `RdcUsbDebugLevel` this driver read before, which it no longer reads; `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` have the names and meanings decided for `rdcuxhci.sys`.
 
 Every registry setting the USB 2.0 (EHCI) controller driver, `rdcuehci.sys`, reads: where it is, its default, and what it does.
 
@@ -11,7 +15,7 @@ Each value is a `DWORD`. Windows 95's setup has no `DWORD` type, so on Windows 9
 | Order | Key |
 |---|---|
 | 1 | The controller's driver key (on Windows 98 SE and ME under `HKLM\System\CurrentControlSet\Services\Class\USB`, on Windows 2000 and XP under `HKLM\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}`), the key Device Manager's driver belongs to |
-| 2 | `HKLM\System\CurrentControlSet\Services\RdcUsb`, the key whose values apply to every controller, which the USB 3 controller driver also reads (`settings.md`) |
+| 2 | `HKLM\System\CurrentControlSet\Services\RdcUsb`, the key whose values apply to every controller, which the USB 3 controller driver also reads (see the [USB 3 settings section](settings.md)) |
 
 For every value but `RdcUsbLogVerbosity`, a usable number in the driver key, a `DWORD` or four bytes of binary, wins; the `RdcUsb` key's is the fallback where the driver key holds none; a value that neither key holds as a number keeps its default. The driver reads the values each time a controller starts: disable and enable the controller in Device Manager, or restart Windows, after changing one. Each controller keeps the values it read at its own start, from its own driver key or, where that holds no usable number, the machine-wide fallback, so two controllers may run with different values; the logging level alone is one for all the driver's controllers, and the controller started last sets it.
 
@@ -34,7 +38,9 @@ The USB Tree's Settings window shows these values, all but `RdcUsbEhciSystemOwn`
 | `RdcUsbBulkOnlyOwnId` | A drive that offers both UAS and Bulk-Only and is used as Bulk-Only (with `RdcUsbForceBulkOnly` set) gets a Device Manager entry of its own for Bulk-Only, apart from its UAS entry, so Windows installs the Bulk-Only driver there (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0); `0` gives the drive one entry. Absent is `1`. Read at the controller's start: disable and enable the controller, or restart Windows, after a change | The installation writes `1` on Windows 98 SE, ME, 2000 and XP, and on Windows 95 and NT 3.1 to 4.0 |
 | `RdcUsbEhciSystemOwn` | A record the installer writes, not the installation, at each of its runs: `1` where its reading found the system's own EHCI driver (the system INF names `PCI\CC_0C0320` with the service `usbehci`); `0` otherwise. The driver reads it at each start and, at `1`, logs once that Windows' own EHCI driver is now installed. A value that is missing or not a `DWORD` reads as `0` | absent |
 
-With the default, EHCI uses its interrupt line when available on Windows 95, 98 SE, ME, 2000, XP and NT 3.1 to 4.0. UHCI and OHCI use polling on every system. A machine-wide `RdcUsbInterruptMode` value has no effect on an `rdcuehci.sys` controller while its installed driver-key value is present. In Tree, `/set ehci:RdcUsbInterruptMode=default` writes `0` to the controller driver key.
+The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI. In automatic mode each bound controller prefers its interrupt line. It polls if Windows grants no usable line, the connection fails, or the controller refuses to enable it. A machine-wide `RdcUsbInterruptMode` value has no effect on an `rdcuehci.sys` controller while its installed driver-key value is present. In Tree, `/set ehci:RdcUsbInterruptMode=default` writes `0` to the controller driver key.
+
+0: if Windows grants a line that cannot be connected, the controller is polled; 1: the start fails instead. If the core fails to start with a connected line, mode 0 can retry in polling mode. Mode 1 fails the start.
 
 ## Not a setting: `RdcUsbDebugLevel`
 
@@ -50,9 +56,9 @@ The driver writes its log to the kernel debugger.
 
 ## What the driver leaves to Windows
 
-The companion USB 1.1 controllers (UHCI or OHCI) of each USB 2.0 controller keep Windows' own drivers. A full- or low-speed device, a keyboard or a mouse, plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there. A controller with no companions serves only high-speed devices: a full- or low-speed device on one of its ports is logged and not served.
+On Windows 98 SE, ME, 2000 and XP, the companion USB 1.1 controllers (UHCI or OHCI) of each USB 2.0 controller keep Windows' own drivers. A full- or low-speed device, a keyboard or a mouse, plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there. A controller with no companions serves only high-speed devices: a full- or low-speed device on one of its ports is logged and not served.
 
-## The test build's value
+## The test build's values
 
 Only the `qemu` flavour (`RDCU_EHCI_FLAVOUR_QEMU`) reads
 `RdcUsbQemuTakeOverHold`. It is a `DWORD`, default `0`, read at each start
@@ -70,3 +76,21 @@ away from S0 or D0 cancels the pending take-over; shutdown can complete
 with the value still set. Set `RdcUsbLogVerbosity` to at least `1` for the
 hold and cancellation lines on the QEMU debug port. Clear the value and
 start the controller again to allow normal take-over.
+
+Only the `qemu` flavour reads `RdcUsbQemuStartFailLate`, as the `qemu`
+flavour of `rdcuxhci.sys` does (see the [USB 3 settings section](settings.md)). It is a
+`DWORD`, default `0`, read at each start from the machine-wide key alone.
+Any nonzero value fails the controller's start after the stack below has
+started and the register window is picked, before the controller is made:
+the start-failure record is written (step 14, detail 3, marked as a test
+build's), and the controller is at Code 10 (on 98 SE and ME the driver's door stays open so the log can be read). Clear
+the value and start the controller again to start it. The release flavour
+contains no read of it.
+
+Only the `qemu` flavour reads `RdcUsbQemuCoreFail`, a `DWORD` with
+default `0` read from the machine-wide key alone. A nonzero value makes
+the core creation step fail after the register window has been checked.
+The start-failure record uses step 13 (controller initialisation), and
+the USB Tree shows the failed controller. The controller is at Code 10,
+or Code 33 on 98 SE and ME when its start was deferred. Clear the value
+and start the controller again to allow the core to start.

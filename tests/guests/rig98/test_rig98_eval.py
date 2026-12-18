@@ -6,6 +6,9 @@ guest, no QEMU).
 
 import os
 import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -88,6 +91,19 @@ check('started pass', status(ev.check_started(K, SNAP)) == ev.PASS)
 check('started altered', status(ev.check_started(K, alt(SNAP, dyn=DYN_OK.replace('hex:00,00,00,00', 'hex:0a,00,00,00')))) == ev.FAIL)
 check('started no devnode', status(ev.check_started(K, alt(SNAP, dyn='REGEDIT4\r\n'))) == ev.FAIL)
 check('log pass', status(ev.check_log(K, LOGOK, 'qemu')) == ev.PASS)
+BMELOG = ('rdcuxhci: bme.found=00000406\n'
+          'bme.clear.granted=00000402\r\n'
+          'qemu.bme.cleared=04060402\r\n'
+          'rdcuxhci: qemu.bme.started.ports=00000008\n')
+check('BME hook and core note with ports', status(ev.check_bme_cleared(BMELOG)) == ev.PASS)
+check('BME already clear', status(ev.check_bme_cleared(BMELOG.replace('04060402', '04020402'))) == ev.PASS)
+for old, new in (('qemu.bme.cleared', 'qemu.bme.ignored'), ('04060402', '04060406'),
+                 ('04060402', '04060400'), ('bme.clear.granted', 'bme.set.granted'),
+                 ('bme.clear.granted=00000402', 'bme.clear.granted=00000002'),
+                 ('00000008', '00000000')):
+    check('BME altered ' + old, status(ev.check_bme_cleared(BMELOG.replace(old, new))) == ev.FAIL)
+check('BME no debugcon', status(ev.check_bme_cleared(None)) == ev.NOTREAD)
+
 check('log altered', status(ev.check_log(K, LOGOK.replace('started, 6 ports', 'start failed'), 'qemu')) == ev.FAIL)
 check('log release skipped', status(ev.check_log(K, None, 'release')) == ev.SKIP)
 check('companions pass', status(ev.check_companions(K, SNAP)) == ev.PASS)
@@ -116,6 +132,42 @@ check('stick-enum pass (log)', status(ev.check_stick_enum(K, SNAP, LOGOK, 'qemu'
 check('stick-enum altered (full speed)', status(ev.check_stick_enum(K, SNAP, LOGOK.replace('high speed', 'full speed'), 'qemu')) == ev.FAIL)
 check('stick-enum pass (registry)', status(ev.check_stick_enum(K, SNAP, None, 'release')) == ev.PASS)
 check('stick-enum altered (registry)', status(ev.check_stick_enum(K, alt(SNAP, **{'enum-usb': 'x'}), None, 'release')) == ev.FAIL)
+
+# Trimmed use logs and registry exports from the base and branch 98 SE runs.
+for source in ('base', 'branch'):
+    fixtures = Path(HERE, 'fixtures')
+    debug = (fixtures / ('xhci-stick-%s-debugcon.txt' % source)).read_text(encoding='ascii')
+    usb = (fixtures / ('xhci-stick-%s-enum.txt' % source)).read_text(encoding='ascii')
+    result = ev.check_stick_enum('xhci', {'enum-usb': usb}, debug, 'qemu')
+    check('xhci stick-enum %s fixture' % source, status(result) == ev.PASS, result)
+    other_usb = '\n\n'.join(block for block in usb.split('\n\n') if 'VID_46F4&PID_0001' not in block)
+    check('xhci stick-enum %s without the stick instance' % source,
+          status(ev.check_stick_enum('xhci', {'enum-usb': other_usb}, debug, 'qemu')) == ev.FAIL)
+    check('xhci stick-enum %s without the stick descriptor' % source,
+          status(ev.check_stick_enum('xhci', {'enum-usb': usb},
+                                     debug.replace('46F40001', '46F40002'), 'qemu')) == ev.FAIL)
+    # The keyboard's high-speed evidence must not make a stick pass.
+    no_speed = ''.join(line for line in debug.splitlines(keepends=True)
+                       if 'high speed=00000002' not in line)
+    check('xhci stick-enum %s without stick speed' % source,
+          status(ev.check_stick_enum('xhci', {'enum-usb': usb}, no_speed, 'qemu')) == ev.FAIL)
+    before, descriptor, after = debug.partition('rdcuxhci: hcd: device descriptor, idVendor/idProduct=46F40001')
+    assert descriptor
+    for counter in ('devices addressed', 'port speed decoded - high speed',
+                    'slot context speed - high speed'):
+        line = 'rdcuxhci: %s=00000002\n' % counter
+        assert line in after
+        prefix = 'rdcuxhci: %s=' % counter
+        no_baseline = ''.join(line for line in before.splitlines(keepends=True)
+                              if not line.startswith(prefix)) + descriptor + after
+        check('xhci stick-enum %s without a baseline for %s' % (source, counter),
+              status(ev.check_stick_enum('xhci', {'enum-usb': usb}, no_baseline,
+                                         'qemu')) == ev.FAIL)
+        check('xhci stick-enum %s without an advance in %s' % (source, counter),
+              status(ev.check_stick_enum('xhci', {'enum-usb': usb},
+                                         debug.replace(line, line.replace('00000002', '00000001')),
+                                         'qemu')) == ev.FAIL)
+
 chk = ev.checks(LINES)
 check('stick-rw pass', status(ev.check_stick_rw(chk, ev.PASS, 'drive')) == ev.PASS)
 check('stick-rw altered (host differs)', status(ev.check_stick_rw(chk, ev.FAIL, 'drive')) == ev.FAIL)
@@ -247,6 +299,80 @@ check('message: the desktop timer is reset', _rig.desk_since is None)
 _keys, _lines, _rig = watch98([_a, _b])
 check('message: two looks get Escape from the base watcher', _keys == ['esc'])
 check('message: the act is logged', len(_lines) == 1 and '9x message: Escape' in _lines[0])
+
+# ---- an enumeration-only stick must not compete with the companion keyboard
+def use_args(**altered):
+    return SimpleNamespace(**dict(dict(guest='98se', controller='ich9', stick_rw='none', real=None,
+                                        work='work', port=0, layout='qwerty'), **altered))
+
+
+def use_events(a, settle='cond'):
+    r = rr.Rig(a)
+    events = []
+
+    def start(tag, devices):
+        r.tag = tag
+        args = r.boot_args(tag, devices)
+        events.append(('cold', any('id=rdkbd' in arg for arg in args),
+                       any('id=rdstick' in arg for arg in args)))
+
+    def wait(cond, limit, what):
+        events.append(what)
+        return settle if what == 'the storage wizard to end' else 'cond'
+
+    r.start, r.wait = start, wait
+    r.note = r.shot = Mock()
+    r.snapshot = lambda name: events.append(('snapshot', name)) or True
+    r.run_and_wait = lambda line, marker, *args, **kw: events.append(marker)
+    r.shutdown = lambda: events.append('shutdown')
+    with patch.object(rr.V, 'plug', side_effect=lambda ns: events.append(('plug', ns.what))), \
+            patch.object(rr.q, 'console_chord'), patch.object(rr.q, 'console_text'), \
+            patch.object(rr.time, 'sleep'):
+        r.use_start()
+    return events
+
+
+check('ich9 enumeration only: keyboard first, then hotplug, snapshot and end',
+      use_events(use_args()) == [('cold', True, False), 'the device wizards to end', 'the token',
+                                 ('plug', 'stick'), 'the storage wizard to end', ('snapshot', 'use'),
+                                 'RD END', 'shutdown'])
+check('ich9 enumeration only altered: stuck storage wizard stops the reading',
+      use_events(use_args(), settle='limit') == [('cold', True, False), 'the device wizards to end',
+                                                'the token', ('plug', 'stick'), 'the storage wizard to end'])
+for altered in ({'stick_rw': 'drive'}, {'guest': 'me'}, {'controller': 'ohci'}):
+    check('ich9 enumeration only altered: cold stick %s' % altered,
+          use_events(use_args(**altered))[0] == ('cold', True, True))
+check('xhci keeps hotplugging both devices after the desktop',
+      use_events(use_args(controller='xhci'))[0:4] ==
+      [('cold', False, False), 'the desktop', ('plug', 'kbd'), ('plug', 'stick')])
+real = rr.Rig(use_args(real='rtl8157'))
+check('ich9 real fixture still boots with only the keyboard',
+      real.boot_args('use', True) == plan.controller_devices('ich9')[0])
+
+
+def use_wizard(skip_storage, looks, page):
+    r = rr.Rig(use_args())
+    r.tag, r.use_hid, r.skip_storage = 'use', plan.HID_STEPS['98se'], skip_storage
+    r.note, r.walk = Mock(), Mock()
+    s = Mock()
+    s.digest.return_value = 'stable'
+    w = rr.Watch(0, 'qwerty', '9x', tempfile.gettempdir(), r.note)
+    w.rig, w.keep = r, Mock()
+    with patch.object(scr, 'blue_message', return_value=False), \
+            patch.object(scr, 'dialog98', return_value='wizard'), patch.object(scr, 'titlebar'), \
+            patch.object(plan, 'window_body', return_value=True), \
+            patch.object(plan, 'first_page', return_value=page), \
+            patch.object(rr.q, 'send_chord') as key, patch.object(rr.time, 'sleep'):
+        for _ in range(looks):
+            w.look9x(s)
+    return [call.args[1] for call in key.call_args_list], [call.args[1] for call in r.walk.call_args_list]
+
+
+check('ich9 storage welcome: Escape instead of HID search', use_wizard(True, 2, 'other') == (['esc'], []))
+check('ich9 storage welcome altered: one look sends nothing', use_wizard(True, 1, 'other') == ([], []))
+check('ich9 storage welcome altered: unknown page gets no Enter', use_wizard(True, 2, None) == ([], []))
+check('ich9 storage welcome altered: keyboard phase keeps HID walk',
+      use_wizard(False, 2, 'other') == ([], ['hid']))
 
 # The control reading: xHCI98's own driver expected on the xhci controller.
 _saved = dict(ev.CONTROLLERS['xhci'])

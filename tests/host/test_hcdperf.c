@@ -202,6 +202,9 @@ static void test_bulk_timing(void)
     CHECK_EQ(t->Total.Count, 3, "missing map still has end-to-end timing");
 
     r.Stages.MapsInline = 12;
+    r.Stages.PumpRetiredInline = 11;
+    r.Stages.PumpLoopStarts = 7;
+    r.Stages.PumpHandOffs = 2;
     r.Stages.MapsDeferred = 2;
     HcdPerfSample(&r.Stages.DeferredMap, 90);
     HcdPerfSample(&r.Stages.Events, 0);
@@ -214,6 +217,9 @@ static void test_bulk_timing(void)
     CHECK(strstr(text, "inline=12 deferred=2") != NULL &&
           strstr(text, "deferred request to execute: count=1 avg=0 max=0 us") != NULL,
           "map grant report");
+    HcdPerfLine(&r, 32, text, sizeof(text));
+    CHECK(strstr(text, "inline retirements=11 loop starts=7 DPC handoffs=2") != NULL,
+          "pump counts have their own registry line");
     HcdPerfLine(&r, 30, text, sizeof(text));
     CHECK(strstr(text, "count=2 sum=4 avg=2 max=4; MapDoneDpc runs=12") != NULL,
           "transfer event and map DPC report");

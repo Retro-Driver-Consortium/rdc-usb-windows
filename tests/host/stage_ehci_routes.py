@@ -40,11 +40,13 @@ removal_routes = [function(engine, name) for name in (
 upgrade_text = [re.search(r'^static const char ' + name + r'\[\]\s*=\s*"[^"\n]+";',
                           engine, re.M)[0]
                 for name in ('upgradeConfirm', 'upgradeSummary')]
-source = upgrade_text + [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M)[0]]
+wait_advice = re.search(r'^static const char unjWaitAdvice\[\]\s*=\s*"[^"\n]+";',
+                        engine, re.M)[0]
+source = upgrade_text + [wait_advice] + [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M)[0]]
 source += [function(engine, name) for name in (
     'usb_apply', 'inst_eng_usb_choose', 'ehci_in', 'flat_inf_in_plan',
     'stage_plan',
-    'confirm_words', 'nothing_pending', 'run_install_nt', 'copy_plan_9x',
+    'confirm_words', 'inst_unj_set_service_context', 'nothing_pending', 'run_install_nt', 'copy_plan_9x',
     'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'stale_usb_repair_skipped',
     'uas_boot_logon_enabled', 'run_install_9x',
     'upgrade_work_text', 'inst_eng_confirm_text', 'inst_eng_summary_head')]
@@ -139,9 +141,20 @@ pnp = (root / 'src/wdm/ehci/rdcu_ehci_pnp.c').read_text(encoding='ascii')
 writes += [re.search(r'(?ms)^#define EHCI_PCI_BUS_MASTER .*?^} EHCI_POWER_HEADER;', pnp).group()]
 pure = (root / 'src/wdm/ehci/rdcu_ehci_pure.c').read_text(encoding='ascii')
 writes += [function(pure, name) for name in ('RdcuEhciHeaderBar', 'RdcuEhciHeaderCheckKind')]
-writes += [function(pnp, name) for name in ('PowerHeader', 'ReadPowerHeader', 'HeaderOk')]
+writes += [function(pnp, name) for name in ('PowerHeader', 'ReadPowerHeader', 'HeaderCheck')]
 (stage / 'ehci_pci_write.h').write_bytes(
     ('\n\n'.join(writes) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+# Use the real MMIO and port accessors with fake hardware.
+start = pci.index('static LONG PortRefusedLogged;')
+end = pci.index("/* The interrupt's exclusion", start)
+end = pci.rindex('/* ----------------', start, end)
+windows = [function(pure, name) for name in (
+    'RdcuEhciOwnedAddKind', 'RdcuEhciOwnedReachableKinds', 'RdcuEhciPortInWindow',
+    'RdcuEhciPackPortWindow', 'RdcuEhciPackedPortContains')]
+windows.append(pci[start:end])
+(stage / 'test_ehcipci_window.inc').write_bytes(
+    ('\n\n'.join(windows) + '\n').replace('\n', '\r\n').encode('ascii'))
 
 # Compile the real scope gates with synthetic Windows APIs. Stop at the
 # next operation that could use the package or the local Windows system.
@@ -240,7 +253,7 @@ upgrade_routes = upgrade_text + [function(engine, name) for name in (
     'inst_eng_found',
     'inst_eng_upgrade_pending', 'upgrade_work_text', 'inst_eng_confirm_text',
     'inst_eng_summary_head',
-    'inst_eng_usb_state', 'run_guard_give', 'inst_eng_guard_release',
+    'inst_eng_usb_state', 'inst_eng_stk_keeps', 'run_guard_give', 'inst_eng_guard_release',
     'inst_eng_end', 'driver_start_read', 'cm_boot_gate', 'cm_boot_refusal', 'testsigning_note_cm',
     'usb_signing_note', 'testsigning_note0', 'testsigning_note',
     'inst_eng_refusal_text', 'inst_eng_plan_refusal', 'stk_gb_stop',
@@ -371,15 +384,11 @@ start_routes += [function(pure, name) for name in (
     'RdcuEhciIrqParameters')]
 start_routes += [function(door, name) for name in (
     'DoorCtrlOpen', 'RdcuEhciDoorCtrlFailed')]
-start_routes += [function(pnp, name) for name in (
-    'ExtWindow', 'WindowRead', 'WindowProbe', 'CoreAdd', 'StartRes', 'StartInterrupt',
-    'StartInterruptGrant', 'FdoStartFailed')]
-# The rest of FdoStart prepares power and publishes the running controller.
-# Stop at that boundary after exercising the real early failure routes.
 start_routes += [re.search(r'^#define EHCI_START_RES_MAX .*$', pnp, re.M)[0]]
-start_routes += [function(pnp, 'FdoStart').split('    /* On VMM, power dispatch')[0]
-                 .replace('    ULONG initState;\n    BOOLEAN wait;\n', '') +
-                 '    CoreLeave();\n    return STATUS_SUCCESS;\n}']
+start_routes += [function(pnp, name) for name in (
+    'ExtWindow', 'WindowRead', 'WindowProbe', 'CoreAdd', 'CoreRemove',
+    'Report', 'TakeOverStarts', 'StartRes', 'StartInterrupt',
+    'StartInterruptGrant', 'FdoStartFailed', 'StartLeaveSlot', 'FdoStart')]
 (stage / 'ehci_start_failure.h').write_bytes(
     ('\n\n'.join(start_routes) + '\n').replace('\n', '\r\n').encode('ascii'))
 
@@ -414,11 +423,22 @@ n5_upcalls += [function(n5main, name) for name in (
 # The startup tests use the real CM open/close glue and frame assembly.
 n5cm = (ndis5 / 'rdcu_n5_cm.c').read_text(encoding='ascii')
 n5_open = [function(n5cm, name) for name in ('NetCmOpen', 'NetCmClose', 'NetCmLog')]
+n5_open += ['#if NET_DIAG']
 n5_open += [function(n5data, name) for name in (
-    'netUpSet', 'netUpKick', 'NetUpMedia', 'NetUpPowerDone', 'netUpRx',
-    'netUpcalls', 'NetCbReceive', 'NetCbLinkChange')]
+    'netDgBad', 'netDgTick', 'netDgUpcall', 'netDgRxState')]
+n5_open += ['#endif']
+n5_open += [function(n5data, name) for name in (
+    'NetCopy', 'netIndicateUp', 'netRxTake', 'netRxGive', 'netIndicate',
+    'NetReturnPacket', 'netDeliver', 'netUpSet', 'netUpKick', 'NetUpMedia',
+    'NetUpPowerDone', 'netUpRx', 'netUpcalls', 'NetCbReceive', 'NetCbLinkChange')]
 n5_open += [function(n5main, name) for name in (
     'netOpenInitial', 'netRetryReady', 'netTakeWork', 'netRetryOpen',
     'netPowerOpen', 'netStopWorker', 'netHalt')]
+# Compile netInitialize's registration decisions with the host's VMM stubs.
+n5_init = function(n5main, 'netInitialize')
+n5_modes = between(n5_init, '    ULONG attributes =', '    netEarlyTrace("net.init.enter"')
+n5_modes += between(n5_init, '#if defined(_M_IX86)\n    vmmVersion =',
+                    '    NdisMSetAttributesEx(')
+n5_open += ['static void testInitializeModes(PNET_ADAPTER a)\n{\n' + n5_modes + '}']
 (stage / 'test_n5_open.inc').write_bytes(
     ('\n\n'.join(n5_open) + '\n').replace('\n', '\r\n').encode('ascii'))

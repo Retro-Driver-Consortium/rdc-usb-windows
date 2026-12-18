@@ -1,12 +1,12 @@
 # tests/guests/rig98
 
-Scripted install-and-use readings on Windows 98 SE and Windows ME, one controller type a run: the package's driver put on the controller through the system's own Add New Hardware wizards by keys from the host, a restart, then a start with a USB keyboard and a stick (on the command line, so present from power-on; plugged once the desktop is quiet on the xHCI), the keyboard read through a token typed with it, the stick written and compared, and the stick image read back on the host. It is the scripted form of the hand-driven readings of `tests/guests/rdcu-9x/README.md` (`vm9x.py`, which this rig imports for the machine and the medium and does not edit). Every run is an emulator reading and is recorded as one (`AGENTS.md`, "How work is done"). A run is built, not read, until a record in `docs/testing/` says what it showed.
+Scripted install-and-use readings on Windows 98 SE and Windows ME, one controller type a run: the package's driver put on the controller through the system's own Add New Hardware wizards by keys from the host, a restart, then a start with a USB keyboard and a stick, with attachment timing described under "A reading". The rig reads a token typed with the USB keyboard and checks the stick's enumeration. The drive reading writes and compares a file and reads it back from the stick image on the host. It is the scripted form of the hand-driven readings of `tests/guests/rdcu-9x/README.md` (`vm9x.py`, which this rig imports for the machine and the medium and does not edit). Every run is an emulator reading and is recorded as one (`AGENTS.md`, "How work is done"). A run is built, not read, until a record in `docs/testing/` says what it showed.
 
 ## Controllers
 
 | `--controller` | Machine | What the package puts on it |
 |---|---|---|
-| `ich9` | QEMU's ICH9 EHCI at 00:1d.7 with its three UHCI companions at 00:1d.0 to .2; the keyboard full speed (`usb_version=1`, a companion's), the stick high speed on the EHCI | `rdcuehci.inf` on the EHCI; the companions keep Windows' own driver |
+| `ich9` | QEMU's ICH9 EHCI at 00:1d.7 with its three UHCI companions at 00:1d.0 to .2; the keyboard full speed (`usb_version=1`, a companion's), the stick high speed on the EHCI (attached after the keyboard check for the 98 SE enumeration-only leg) | `rdcuehci.inf` on the EHCI; the companions keep Windows' own driver |
 | `xhci` | `qemu-xhci`, four USB 2.0 root ports | `rdcuxhci.inf` |
 | `uhci` | one PIIX3 UHCI | nothing: Windows' own driver serves it; the reading shows the package's folder changes nothing |
 | `ohci` | one `pci-ohci` | as `uhci` |
@@ -27,13 +27,13 @@ Scripted install-and-use readings on Windows 98 SE and Windows ME, one controlle
 
 | File | What it does |
 |---|---|
-| `run_rig98.py` | One reading: the overlay and medium (`vm9x.py new`), the install starts (the wizards answered by `rig98_plan.py`, then `RDSNAP.BAT`), the use start (the HID wizards, `RDSNAP.BAT`, the token typed with the USB keyboard alone, `RDSTICK.BAT`, `RDEND.BAT`, switch off), the read-back, the record and the exit code |
+| `run_rig98.py` | One reading: the overlay and medium (`vm9x.py new`), the install starts (the wizards answered by `rig98_plan.py`, then `RDSNAP.BAT`), the use start (device wizards, the registry snapshot, the USB keyboard token, the stick checks, and shut down), the read-back, the record and the exit code |
 | `rig98_eval.py` | The pure functions the reading is judged by: the guest's lines, the registry exports `RDSNAP.BAT` sends, the driver's log on port 0xE9, the rows and the verdict |
 | `rig98_plan.py` | Which wizard of a start gets which answer, the keys of each answer, the count of wizards the screens show, the devices on QEMU's command line |
-| `test_rig98_eval.py` | Host self-test of the two modules above, with an altered copy per check proving it can fail (`python test_rig98_eval.py`; no guest) |
+| `test_rig98_eval.py` | Host self-test of the two modules above, with an altered copy per check proving it can fail (`python -I -B test_rig98_eval.py`; no guest) |
 | `guest/RDEND.BAT` | `RD END` on COM1 |
 | `guest/RDFAIL.BAT`, `guest/RDFON.REG`, `guest/RDFOFF.REG`, `guest/RDFRUN.REG` | The failed-start reading's steps: the late start fault on and off, the Tree's start at login, and the Tree's unified report files on COM1 |
-| `test_rig98_failstart.py` | Host self-test of the failed-start reading's rows |
+| `test_rig98_failstart.py` | Host self-test of the failed-start reading's rows (`python -I -B test_rig98_failstart.py`; no guest) |
 
 The other guest scripts are `rdcu-9x/guest`'s (`RDSNAP.BAT`, `RDSTICK.BAT`, `RDKBD.BAT`, `RDSEND.BAT`).
 
@@ -46,8 +46,9 @@ python run_rig98.py one --guest 98se --controller ich9 --base IMAGE --cdrom CD.i
 `--package` holds the controller's INF and SYS, or has a `98-me` folder that does. `--flavour qemu` says the driver writes its log to port 0xE9; the release flavour writes none, so the log row is not read and the stick row falls back to the registry, which does not give the speed. `--stick-rw none` (the default for 98 SE, question 1398) is for a system that has no storage class driver, in the system or the package (98 SE has none of its own): the row is then information, not required; `drive` (the default for ME) requires it. 98 SE needs `--cdrom` (its HID and storage files); ME finds its own.
 
 1. **Install starts.** No device on the controller. The wizards come in order; each is answered by its kind: Enter (and the copy prompts' folders in turn, the CD's `E:\WIN98` twice because the Insert Disk box before a prompt takes one turn), or, for the first page of a wizard for a device that is not a companion controller (told apart on 98 SE by its pixels measured from the window's title bar, `MARKS`), the keys of `DRIVER_STEPS` (the location `D:\RDCU`). ME has no marks: its wizards are told apart by their order, `install_plan`. A desktop of 98's own navy and the guest's own batch window are not taken for a dialog. A restart question ("System Settings Change", found by its title's pixels) is answered Yes (Enter) in an install start, and No (Alt+N) every time in the use start: QEMU ends at the restart (`-action reboot=shutdown`) and the next start, which has no wizard left, is the one `RDSNAP.BAT` reads. When the wizards end with the guest still running, they are given a minute with no dialog, then `RDSNAP.BAT` reads the registry. Another start is made while the install is not yet there (at most `--max-installs`).
-2. **Use start.** The keyboard and the stick on QEMU's command line, so that a cold start finds them (on the xHCI they are plugged once the desktop, its taskbar, has been in front with no dialog for a minute; the reason is in `docs/testing/rig98-shakedown.md`). 98 SE's HID wizard is walked by `HID_STEPS`; then `RDSNAP.BAT use`, the token `K123456` typed through the USB keyboard alone (Start, Run), `RDSTICK.BAT D stick RAND1.BIN`, `RDEND.BAT`, and a shut down.
-3. **Read-back.** `RAND1.BIN` read from the stick image and compared with `RAND.BIN` by SHA-256.
+2. **Use start.** The keyboard and stick normally start on QEMU's command line. On xHCI the rig plugs both after the desktop has been quiet (see `docs/testing/rig98-shakedown.md`). On 98 SE, `HID_STEPS` walks the HID wizard. The rig runs `RDSNAP.BAT use`, types `K123456` through the USB keyboard alone (Start, Run), runs `RDSTICK.BAT D stick RAND1.BIN` and `RDEND.BAT`, then shuts down.
+   - On 98 SE with `--controller ich9 --stick-rw none` and the emulated stick, the keyboard starts alone on its UHCI companion. After the HID wizard and the token check, the rig plugs the stick into EHCI port 3. If the storage wizard opens, the rig sends Escape from its stable welcome page using the existing page marks. Once the desktop settles, the rig runs `RDSNAP.BAT use` and `RDEND.BAT`. This leg skips the guest write/read command. A device wizard that keeps the desktop blocked until the deadline leaves a screen and an incomplete reading.
+3. **Read-back.** For a drive reading, `RAND1.BIN` read from the stick image and compared with `RAND.BIN` by SHA-256.
 
 ## The rows
 
@@ -59,8 +60,8 @@ python run_rig98.py one --guest 98se --controller ich9 --base IMAGE --cdrom CD.i
 | `started` | the configuration manager's problem of the controller's devnode is 0 and its status has DN_STARTED |
 | `companions` | each companion has a class key with a description that is not the package's (`ich9`) |
 | `kbd` | the token arrived through the USB keyboard |
-| `stick-enum` | the log's device record for the stick names the controller's speed (qemu flavour), else `Enum\USB` holds an instance key for it (presence only) |
-| `stick-rw` | `RDSTICK.BAT`'s write and read and the host's read-back |
+| `stick-enum` | qemu flavour on `xhci`: `Enum\USB` has the stick instance and the address, port and slot counters advance at high speed for descriptor `46F40001`. On `ich9`, the log's device record names the stick and its speed. Registry-only checks read the instance key for presence |
+| `stick-rw` | `RDSTICK.BAT`'s write and read and the host's read-back. `--stick-rw none` makes this row optional |
 | `ended` | the use start said `RD END` |
 
 Exit: 0 every required row passed, 2 the reading ended and a row failed or was not read, 1 it did not end, 4 a file is missing. A run writes `<work>/<guest>/`: the overlay, medium, stick, `serial-<start>.log`, `debugcon-<start>.log`, `cmdline-<start>.txt`, `host.log`, `screens/`, `result.json`, `summary.txt` and `log-*.txt` (the guest's registry exports). Nothing of it is tracked.
@@ -71,4 +72,32 @@ Windows 98 FE (no image), a hub, a composite device, Device Manager's disable an
 
 ## The failed-start reading (design record 0261)
 
-`--fail-start` (with `--controller xhci`, `--flavour qemu` and `--tree <RDCUTR32.EXE>`, which goes on the medium as `RTREE.EXE`): once the install is read, `RDFAIL.BAT on` sets `RdcUsbQemuStartFailLate` to 1 (`RDFON.REG`) before the shut down, so the next start, `fail`, fails the controller's start. That start sends `RDSNAP.BAT fail` and the Tree's report (`RDFAIL.BAT tree`, `fail-report`), then sets the fault to 0 (`RDFOFF.REG`) and shuts down; the start after it, `clr`, sends `RDSNAP.BAT clr`, the report again (`clr-report`) and `RDEND.BAT`. `RDFAIL.BAT on` and `off` each send the machine-wide key back (`fault-on`, `fault-off`). The rows, besides `install`: `armed` and `disarmed` (the value read back as 1, then 0); `fail-code` (the devnode at Code 10, its status read and not started); `fail-record` (`RdcUsbStartFailure` in the controller's own class key, read whole by `rigcore/sfr.py`: the test build's fault, step 14, status C0000001, code 3, the package's version); `fail-tree` (the controller listed `not started (Code 10)` with the driver-log pointer in `The device tree`, and the record and test fault's detail in `USB host controllers`); `fail-door-log` (its log in `USB host controllers`, read through the door the driver keeps after the failed start); `started` (the `clr` start); `clear-record` (the cleared record); `clear-tree` (listed running with its root hub and a pointer to its log in `USB host controllers`). `RDFAIL.BAT on` also copies the Tree to `C:\RDC\RDCUTR32.EXE` and registers it with `/tray` in the `RDC USB Tree` Run value (`RDFRUN.REG`). Both `on` and `off` delete any `C:\RDCUDIAG.TXT` before the next login. After 90 seconds of quiet desktop on each boot, `RDFAIL.BAT nofile` sends one check result. The host records `login-nofile` for `fail` and `clear-login-nofile` for `clr`. `RDFAIL.BAT collect` sends the second file written by `/report`, `C:\RDC\DIAG.TXT` (`fail-collect`). The `diag-collect` row checks the head with `Made by: /report`, Code 10, resources, the record and log in `USB host controllers`, `Setup's log`, `The device tree` with its driver-log pointer, and the complete end line. The direct `/collect /auto` refusal is covered by the NT rig, which captures the Tree's redirected output and exit code. `test_rig98_failstart.py` checks these rows with host fixtures.
+`--fail-start` (with `--controller xhci` or `--controller ich9`, `--flavour qemu` and `--tree <RDCUTR32.EXE>`, which goes on the medium as `RTREE.EXE`): once the install is read, `RDFAIL.BAT on` sets `RdcUsbQemuStartFailLate` to 1 (`RDFON.REG`) before the shut down, so the next start, `fail`, fails the controller's start. That start sends `RDSNAP.BAT fail` and the Tree's report (`RDFAIL.BAT tree`, `fail-report`), then sets the fault to 0 (`RDFOFF.REG`) and shuts down; the start after it, `clr`, sends `RDSNAP.BAT clr`, the report again (`clr-report`) and `RDEND.BAT`. `RDFAIL.BAT on` and `off` each send the machine-wide key back (`fault-on`, `fault-off`). The rows, besides `install`: `armed` and `disarmed` (the value read back as 1, then 0); `fail-code` (the devnode at Code 10, its status read and not started); `fail-record` (`RdcUsbStartFailure` in the controller's own class key, read whole by `rigcore/sfr.py`: the test build's fault, step 14, status C0000001, code 3, the package's version); `fail-tree` (the controller listed `not started (Code 10)` with the driver-log pointer in `The device tree`, and the record and test fault's detail in `USB host controllers`); `fail-door-log` (its log in `USB host controllers`, read through the door the driver keeps after the failed start); `started` (the `clr` start); `clear-record` (the cleared record); `clear-tree` (listed running with its root hub and a pointer to its log in `USB host controllers`). `RDFAIL.BAT on` also copies the Tree to `C:\RDC\RDCUTR32.EXE` and registers it with `/tray` in the `RDC USB Tree` Run value (`RDFRUN.REG`). Both `on` and `off` delete any `C:\RDCUDIAG.TXT` before the next login. After 90 seconds of quiet desktop on each boot, `RDFAIL.BAT nofile` sends one check result. The host records `login-nofile` for `fail` and `clear-login-nofile` for `clr`. `RDFAIL.BAT collect` sends the second file written by `/report`, `C:\RDC\DIAG.TXT` (`fail-collect`). The `diag-collect` row checks the head with `Made by: /report`, Code 10, resources, the record and log in `USB host controllers`, `Setup's log`, `The device tree` with its driver-log pointer, and the complete end line. The direct `/collect /auto` refusal is covered by the NT rig, which captures the Tree's redirected output and exit code. `test_rig98_failstart.py` checks these rows with host fixtures.
+
+For the ICH9 EHCI reading on 98 SE, run from the repository root with the qemu package containing `rdcuehci.inf` and `rdcuehci.sys`.
+
+```powershell
+python -I -B tests\guests\rig98\run_rig98.py one --guest 98se --controller ich9 --base WIN98SE.qcow2 --cdrom WIN98SE.iso --package out\pkg\qemu --work WORK-98SE --port 48950 --flavour qemu --fail-start --tree RDCUTR32.EXE
+```
+
+The snapshots select `PCI\VEN_8086&DEV_293A` and its USB class key. The Tree lists `USB 2.0 Enhanced Host Controller (RDC)` as `not started (Code 10)`, with `Driver log (rdcuehci)`. The failed-start door exports the driver's shared text log. The cleared report checks the running EHCI's log, its driver-log pointer, and the root hub.
+
+`--fail-core` requires `--controller ich9 --flavour qemu --tree` with
+the RDC driver and a build that supports `RdcUsbQemuCoreFail`. It runs
+the same failure and recovery starts as `--fail-start`, with
+`guest/RDCON.REG` and `guest/RDCOFF.REG` arming and disarming the core
+fault. The devnode must be not started, at Code 10 for a synchronous
+failure or Code 33 after deferred take-over. For Code 33, the failed
+start's debugcon log must show the deferred take-over and the controller
+reported failed. The Tree's reports must match the devnode's problem
+code and show the controller initialisation record (step 13, status
+C0000182, code -13) and the log through the door. The cleared report
+must show the running controller.
+
+## The clear-BME reading
+
+`--clear-bme` requires `--controller xhci --flavour qemu` with the RDC
+driver. After the install is read, the rig imports `guest/RDBON.REG`
+before shutdown. The use start keeps the normal rows and adds
+`bme-cleared`. Port E9h must show the hook's Command read-back, the
+core's `bme.clear.granted` note and a successful start with ports.

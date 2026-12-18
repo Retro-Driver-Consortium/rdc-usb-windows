@@ -25,6 +25,32 @@ Rows on 98 SE: `install`, `armed`, `disarmed`, `fail-code`, `fail-record`, `fail
 
 ## Not read
 
-Windows Me, 2000, Server 2003, Windows 95 and NT 4.0 under rdc-winwdm, XP x64 and `RDCUTR64.EXE`, Vista and later with the documents-folder place, the wait for a controller still starting, File > Save Report from the window, a machine with no input device, rdcuehci's own failed start (the rigs use the xHCI controller), and a real machine. See `untested-release-1.md`.
+Windows Me, 2000, Server 2003, Windows 95 and NT 4.0 under rdc-winwdm, XP x64 and `RDCUTR64.EXE`, Vista and later with the documents-folder place, the wait for a controller still starting, File > Save Report from the window, a machine with no input device, and a real machine. See `untested-release-1.md`.
 
-The readings above were made before Collect Diagnostics was merged into Save Report (design record 0262, section 7): their `/collect <file>` is now `/report <file>`, and the files they read ended "End of the diagnostics." where the report ends "End of the report.". The rigs now read the one report. The failed start was read again through it (task 12.11-R) on the 0.1.8.0 cut (`e0c358d49`) with the qemu flavour of rdcuxhci.sys, SHA-256 `fd485fc20861e747de4786cf090d0f5a6b498ece2b013f3ab0a3f622cabcccc8`, and RDCUTR32.EXE `1e57f6e8045c3fa08e46dd007d5a5956ba299bd2c777e95842ab19bc176fd05c`. On Windows XP (22 guest checks and the host's record check, none failing) and Windows 98 SE (13 rows: `install`, `armed`, `disarmed`, `fail-code`, `fail-record`, `fail-tree`, `fail-door-log`, `started`, `clear-record`, `clear-tree`, `login-nofile`, `diag-collect`, `clear-login-nofile`), the controller sat at Code 10 with its `RdcUsbStartFailure` record (step 14, status 0xC0000001, code 3). The report, made by `/report`, listed it as `not started (Code 10)` with the record and the fault's detail, and a Driver log item: on XP the text saying Windows removes the driver from a controller whose start failed, on 98 SE the log read through the door. The report and the `/report` file ended "End of the report.". No RDCUDIAG.TXT was written at the failed start or after the start that succeeded, and `/collect /auto` was refused as an unknown switch. With the fault at 0, the record was cleared, the controller was listed running and the report had no not-started line. rdcuehci's own failed start is still not read: it has no forced-fail switch (roadmap task 12.11-E).
+The readings above were made before Collect Diagnostics was merged into Save Report (design record 0262, section 7): their `/collect <file>` is now `/report <file>`, and the files they read ended "End of the diagnostics." where the report ends "End of the report.". The rigs now read the one report. The failed start was read again through it (task 12.11-R) on the 0.1.8.0 cut (`e0c358d49`) with the qemu flavour of rdcuxhci.sys, SHA-256 `fd485fc20861e747de4786cf090d0f5a6b498ece2b013f3ab0a3f622cabcccc8`, and RDCUTR32.EXE `1e57f6e8045c3fa08e46dd007d5a5956ba299bd2c777e95842ab19bc176fd05c`. On Windows XP (22 guest checks and the host's record check, none failing) and Windows 98 SE (13 rows: `install`, `armed`, `disarmed`, `fail-code`, `fail-record`, `fail-tree`, `fail-door-log`, `started`, `clear-record`, `clear-tree`, `login-nofile`, `diag-collect`, `clear-login-nofile`), the controller sat at Code 10 with its `RdcUsbStartFailure` record (step 14, status 0xC0000001, code 3). The report, made by `/report`, listed it as `not started (Code 10)` with the record and the fault's detail, and a Driver log item: on XP the text saying Windows removes the driver from a controller whose start failed, on 98 SE the log read through the door. The report and the `/report` file ended "End of the report.". No RDCUDIAG.TXT was written at the failed start or after the start that succeeded, and `/collect /auto` was refused as an unknown switch. With the fault at 0, the record was cleared, the controller was listed running and the report had no not-started line. rdcuehci's own failed start is read below.
+
+## rdcuehci's own failed start
+
+Roadmap task 12.11-E. The qemu flavour of `rdcuehci.sys` reads `RdcUsbQemuStartFailLate` from the machine-wide key and, for any value but 0, fails the controller's start after the stack below has started and the register window is picked (step 14, detail 3, status 0xC0000001; the release flavour has no such read: its image holds no such name). Emulator readings, each single, on QEMU's ICH9 EHCI set (`ich9-usb-ehci1` and its three companions), through the shared guest queue, with the unified `/report <file>`:
+
+- **Driver and Tree:** the qemu flavour of `rdcuehci.sys`, built from the source of this change (the branch head that records it), SHA-256 `8fcf434bf6a0b0f468fa192740e5e5d0a90f4e276ecea12522d9263713136be3`, with its INF, and `RDCUTR32.EXE` `1e57f6e8045c3fa08e46dd007d5a5956ba299bd2c777e95842ab19bc176fd05c`.
+- **Windows XP** (`tests/guests/ehci/run_ehci.py one --fail-start --tree`, `EHLEG.CMD`): the 10 checks passed. The fault was read back as 1; the controller `PCI\VEN_8086&DEV_293A` was at Code 10; `RdcUsbStartFailure` read whole was step 14, code 3; the Tree's report was complete; the fault was read back as 0 and the controller restarted at Code 0; the record was cleared and the second report was complete.
+- **Windows 98 SE** (`tests/guests/rig98/run_rig98.py one --controller ich9 --flavour qemu --fail-start --tree`): the 13 rows passed: `install`, `armed`, `disarmed`, `fail-code`, `fail-record`, `fail-tree`, `fail-door-log`, `started`, `clear-record`, `clear-tree`, `login-nofile`, `diag-collect`, `clear-login-nofile`. The controller was at Code 10 with the record (step 14, code 3), listed `not started` with the record and its log read through the door, then running with the record cleared after the fault was set to 0.
+
+Not read: Windows Me, 2000, Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, and a real machine.
+
+## Later xHCI start-failure records
+
+The MSVC 6.0 test_trlgx fixture ran 861 checks against the Tree
+parser from b4b5877f8 with five failures. Four were version 3
+display checks for identity, handoff, elapsed wait and port-map
+evidence. The fifth was a No Op record with reserved word 1
+marked valid. The updated parser passed all 861 checks. It
+shows version 2's blocks in the version 3 fixture at the same
+offsets and omits the reserved word.
+
+The test_tr suite passed 2638 checks. The guest parser suites
+test_sfr.py, test_rdcu_failstart.py, test_rig98_failstart.py,
+test_rigparsers.py and test_ehci_eval.py passed 9, 8, 12, 10 and
+114 checks, respectively.
+The source checks and wording register self-test passed.

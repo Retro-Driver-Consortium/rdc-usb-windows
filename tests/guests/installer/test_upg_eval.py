@@ -1137,6 +1137,79 @@ class ReleaseGate(unittest.TestCase):
         self.logs['REMOVE.LOG'] = 'exit 3\n'
         self.assertEqual(self.check('uninstall'), 'FAIL')
 
+    def giveup_fixture(self):
+        journal = r'Software\RdcUsb\Uninstall'
+        node = r'SYSTEM\CurrentControlSet\Enum\Root\LEGACY_RDCUFIN'
+        giveup = 'finish: uninstall journal: removal incomplete, will retry at the next start\n'
+        completed = 'finish: No part of this package was found. Removal complete.\n'
+        self.rec.update(guest='2000', giveup=True, giveup_wizard=True)
+        self.logs['U0REG.TXT'] = self.logs['U0REG.TXT'].replace(
+            f'dev\t{self.ctl}\tUSB\\0001\t', f'dev\t{self.ctl}\t\t')
+        trigger = 'svc\trdcufin\t2\tC:\\WINNT\\SYSTEM32\\rdcufin.exe\n'
+        first_log = giveup + '[00:11:00.000] legacy node ROOT\\LEGACY_RDCUFIN\\0000: removed\n'
+        self.logs.update({
+            'U1REG.TXT': self.logs['U0REG.TXT'] + trigger,
+            'U1JRN.TXT': f'{journal}\tState\tsz\tresuming:1\n',
+            'U1NODE.TXT': f'{node}\t\tabsent\t2\n',
+            'U1RUN.LOG': first_log,
+            'U0JRN.TXT': f'{journal}\t\tabsent\t2\n',
+            'U0RUN.LOG': first_log + completed,
+        })
+
+    def test_giveup_removes_node_and_retry_finishes(self):
+        self.giveup_fixture()
+        checks = U.gate_checks(self.rec, lambda name: self.logs.get(name, ''))
+        for name in ('uninstall', 'giveup-read', 'node-removed-at-giveup', 'retry-finishes'):
+            self.assertEqual(checks[name]['status'], 'PASS')
+
+    def test_giveup_requires_a_fresh_giveup_line_a_pending_trigger_and_the_wizard(self):
+        self.giveup_fixture()
+        self.logs['U1RUN.LOG'] = self.logs['REMOVE.LOG']
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+        self.giveup_fixture()
+        self.logs['REMOVE.LOG'] += self.logs['U1RUN.LOG']
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+        self.setUp()
+        self.giveup_fixture()
+        self.rec['giveup_wizard'] = False
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+        self.rec['giveup_wizard'] = True
+        self.logs['U1REG.TXT'] = self.logs['U0REG.TXT']
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+        self.giveup_fixture()
+        self.logs['U1JRN.TXT'] = self.logs['U0JRN.TXT']
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+
+    def test_giveup_rejects_an_identity_change_even_with_a_giveup_line(self):
+        self.giveup_fixture()
+        self.logs['U1RUN.LOG'] += "finish: uninstall journal: the finisher's identity changed\n"
+        self.assertEqual(self.check('giveup-read'), 'FAIL')
+
+    def test_retry_fails_if_residue_or_journal_remains_or_completion_is_stale(self):
+        self.giveup_fixture()
+        clean = self.logs['U0REG.TXT']
+        self.logs['U0REG.TXT'] = self.logs['U1REG.TXT']
+        self.assertEqual(self.check('uninstall'), 'FAIL')
+        self.assertEqual(self.check('retry-finishes'), 'FAIL')
+        self.logs['U0REG.TXT'] = clean
+        closed = self.logs['U0JRN.TXT']
+        self.logs['U0JRN.TXT'] = self.logs['U1JRN.TXT']
+        self.assertEqual(self.check('retry-finishes'), 'FAIL')
+        self.logs['U0JRN.TXT'] = closed
+        self.logs['U1RUN.LOG'] = self.logs['U0RUN.LOG']
+        self.assertEqual(self.check('retry-finishes'), 'FAIL')
+
+    def test_2000_requires_both_node_removal_and_a_missing_enum_key(self):
+        self.giveup_fixture()
+        absent = self.logs['U1NODE.TXT']
+        self.logs['U1NODE.TXT'] = absent.replace('\t\tabsent\t2', '\tClass\tsz\tLegacyDriver')
+        self.assertEqual(self.check('node-removed-at-giveup'), 'FAIL')
+        self.logs['U1NODE.TXT'] = absent.replace('\t2\n', '\t5\n')
+        self.assertEqual(self.check('node-removed-at-giveup'), 'FAIL')
+        self.logs['U1NODE.TXT'] = absent
+        self.logs['U1RUN.LOG'] = self.logs['U1RUN.LOG'].partition('[')[0]
+        self.assertEqual(self.check('node-removed-at-giveup'), 'FAIL')
+
     def test_uninstall_lists_exact_residue_and_ps2_evidence_without_changing_gate(self):
         self.rec['guest'] = '2000'
         self.use_nt_services()

@@ -16,6 +16,7 @@ TRANSIENT_TITLES = ('New Hardware Found',)
 TITLES_9X = {
     'wizard': WIZARD_98,
     'copy-files': 'Copying Files...',
+    'hard-disk-full': 'Hard Disk is Full',
     'insert-disk': 'Insert Disk',
     'insert-disk-copy': 'Insert Disk',
     'restart': 'System Settings Change',
@@ -29,10 +30,14 @@ FNH_PAGES = ('xp-fnh-internet', 'xp-fnh-next', 'xp-fnh-finish')
 
 def dialog98(s):
     kind = screens.dialog98(s, recognize_restart=True, recognize_insert_disk=True)
-    if kind == 'copy-files' and keyguard.active_title(s) != TITLES_9X[kind]:
-        y, x, _ = screens.titlebar(s)
-        if screens.patch_matches(s, x, y, EXPLORER_98_BOXES, EXPLORER_98_HASH):
-            return 'other'
+    if kind == 'copy-files':
+        title = keyguard.active_title(s)
+        if title == TITLES_9X['hard-disk-full']:
+            return 'hard-disk-full'
+        if title != TITLES_9X[kind]:
+            y, x, _ = screens.titlebar(s)
+            if screens.patch_matches(s, x, y, EXPLORER_98_BOXES, EXPLORER_98_HASH):
+                return 'other'
     return kind
 
 
@@ -138,7 +143,7 @@ class Watcher(screens.Watcher):
             return
         self.blue_last = None
         d = dialog98(s)
-        if d not in ('wizard', 'copy-files', 'box', 'restart', 'insert-disk', 'insert-disk-copy'):
+        if d not in TITLES_9X and d != 'box':
             self.same = 0
             self.last = None
             return
@@ -166,6 +171,12 @@ class Watcher(screens.Watcher):
             self.restart_requested = key == 'ret'
             q.send_chord(self.port, key, self.layout)
             self.log('9x restart: %s (%s)' % (key, name))
+        elif d == 'hard-disk-full':
+            q.send_chord(self.port, 'esc')
+            self.log('9x hard-disk-full: esc')
+            record = getattr(self, 'evidence', None)
+            if record is not None:
+                record('hard-disk-full-dismissed', screenshot='screens/' + name, key='esc')
         elif d in ('copy-files', 'insert-disk-copy'):
             # Each folder of copy_dirs is offered once, in turn; a file
             # none of them holds is skipped (Skip File, Alt+S) from then on,

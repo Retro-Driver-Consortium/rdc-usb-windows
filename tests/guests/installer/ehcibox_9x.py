@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import sys
 
@@ -11,6 +12,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'matrix'))
 sys.path.insert(0, HERE)
 import run_matrix          # noqa: E402
 import ehcibox_eval
+import qemuguest as q
 from ehcibox_rig import EhciMachine
 sys.path.insert(0, os.path.join(HERE, '..', 'power'))
 from run_power import Power
@@ -26,6 +28,12 @@ class Ehci9x(EhciMachine, run_matrix.Matrix):
         args = super().qemu_args(tag)
         if getattr(self.a, 'standby_tool', None):
             args += ['-global', 'PIIX4_PM.disable_s3=0']
+        if getattr(self.a, 'standby_uas', False):
+            args += ['-device', 'qemu-xhci,id=uasxh,p2=4,p3=4']
+            if tag != 'setup':
+                args += ['-drive', 'if=none,id=uas9,format=qcow2,file=' + str(self.uas_disk),
+                         '-device', 'usb-uas,id=uas9host,bus=uasxh.0,port=2,serial=UASSTANDBY9',
+                         '-device', 'scsi-hd,bus=uas9host.0,drive=uas9,removable=on']
         return args
 
     def prepare(self):
@@ -38,6 +46,15 @@ class Ehci9x(EhciMachine, run_matrix.Matrix):
             shutil.copy(self.a.standby_tool, os.path.join(m, 'PSLEEP.EXE'))
             shutil.copy(os.path.join(GUEST, 'E9SLP.BAT'), m)
             self.power = {}
+        if getattr(self.a, 'standby_uas', False):
+            src = Path(self.dir) / 'uas-source'
+            src.mkdir()
+            seed = bytes(range(256)) * 4096
+            (src / 'UAS9.BIN').write_bytes(seed)
+            (Path(m) / 'UAS9.BIN').write_bytes(seed)
+            self.uas_disk = Path(self.dir) / 'uas9.qcow2'
+            q.make_fat_image(self.qimg, src, str(self.uas_disk), disk_signature=0x39534155)
+            (Path(m) / 'UAS9.ON').touch()
         for flag, on in (('EREFUSE.TXT', self.a.ehci_refuse), ('EALONE.TXT', self.a.ehci_alone),
                          ('EWAIT.TXT', self.a.ehci_box and self.a.guest == 'me')):
             if on:
@@ -70,6 +87,12 @@ class Ehci9x(EhciMachine, run_matrix.Matrix):
         if getattr(self.a, 'standby_tool', None):
             rec['power'] = self.power
             checks = standby_checks(self.all_lines(), self.logs(), self.power, back)
+            if getattr(self.a, 'standby_uas', False):
+                lines = self.all_lines()
+                checks['same-mounted-uas'] = checks.pop('same-mounted-stick')
+                checks['uas-before-and-after'] = all(
+                    any(line.startswith('E0 CHECK ' + name + ' PASS ') for line in lines)
+                    for name in ('uas-before-s3', 'uas-after-s3'))
             rec['standby_checks'] = checks
             self.ehcibox_verdict = 'PASS' if all(checks.values()) else 'FAIL'
             rec['ehcibox_verdict'] = self.ehcibox_verdict
@@ -140,7 +163,10 @@ def main():
     ap.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or 'qemu-system-x86_64')
     ap.add_argument('--layout', choices=('qwerty', 'dvorak'))
     ap.add_argument('--standby-tool', help='read EHCI and its companions across S3 with PSLEEP.EXE')
+    ap.add_argument('--standby-uas', action='store_true', help='retain a mounted xHCI UAS file across S3')
     a = ap.parse_args()
+    if a.standby_uas and not a.standby_tool:
+        ap.error('--standby-uas requires --standby-tool')
     if a.standby_tool and not a.ehci_box:
         ap.error('--standby-tool requires --ehci-box')
     a.sleep = 30

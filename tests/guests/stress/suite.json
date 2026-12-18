@@ -329,6 +329,128 @@
       ],
       "note": "CrystalDiskMark 2.2 style load on separate UAS and Bulk-Only disks behind the dual hub. A Disk Write Error (only the 98 SE text screen is matched) outside the confirmed pull window fails the leg and requires a known-issue decision at the cut (issue 0061 - Windows 98 SE, USB 2.0 (EHCI): first write to a USB stick right after it mounts can fail).",
       "load_minutes": 30
+    },
+    {
+      "id": "me-uas-surprise",
+      "required": false,
+      "os": "me",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "me-uas-surprise"
+      ],
+      "bases": [
+        "winme-stock-base.qcow2",
+        "winme-4.90.3000-oem.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "required_checks": [
+        "uas-copy",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "UAS copy compare, live detach and post-replug compare on Windows ME.",
+      "uas_surprise": true
+    },
+    {
+      "id": "xp-ehci-inbox-uas",
+      "required": false,
+      "os": "xp",
+      "controller": "ehci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 120,
+      "wrapper": "leg.ps1",
+      "args": [
+        "xp-ehci-inbox-uas"
+      ],
+      "bases": [
+        "winxp-base.qcow2"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [],
+      "variant": "inbox",
+      "required_checks": [
+        "uas-copy",
+        "foreign-policy",
+        "no-bugcheck",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "High-speed UAS copy compare, live detach and replug with inbox usbehci.",
+      "uas_surprise": true
+    },
+    {
+      "id": "98se-uas-stall",
+      "required": false,
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-uas-stall"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "uas-copy",
+        "stall-timeout",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "One UAS IOP that really times out: the disk idles past the watchdog period, the host holds the block backend, a load runs into the driver timeout, the host releases it and the disk is compared (after a replug if it does not answer).",
+      "storage_stall": true
+    },
+    {
+      "id": "98se-bot-stall",
+      "required": false,
+      "explicit_only": true,
+      "os": "98se",
+      "controller": "xhci",
+      "machine": "local",
+      "kind": "windows",
+      "max_minutes": 150,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98se-bot-stall"
+      ],
+      "bases": [
+        "w98se-nonusb.qcow2",
+        "win98se-4.10.2222.iso"
+      ],
+      "needs": [
+        "candidate"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "bot-copy",
+        "stall-timeout",
+        "no-freeze",
+        "clean-shutdown"
+      ],
+      "note": "Bulk-Only control for the SuperSpeed stalled-device reading.",
+      "storage_stall": true,
+      "bulk_only": true
     }
   ],
   "shared": [
@@ -340,6 +462,7 @@
     "run_e0.py",
     "guest/E0OFF.VBS",
     "guest/E0SEND.BAT",
+    "logs/guest/LDV.REG",
     "gate/gate.py",
     "rigcore/__init__.py",
     "rigcore/rerun.py"

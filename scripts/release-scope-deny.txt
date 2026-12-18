@@ -14,8 +14,13 @@
 # USB boot folders and media. The ordinary Setup launcher is at the root.
 | (^|/)(boot|setup-nt|images|convert|w9x)(/|$)
 | .+/setup\.exe$
-| (^|/)(rdcuboot[^/]*\.[^/]+|txtsetup\.oem|ntsetup\.txt|sources\.txt|own\.json|rdcumsbv\.[^/]+|
-    rdcu(2k|xp|2003|x64|-f6-x86|-f6-x64)\.img|(usbd|hidclass|hidparse|usbstor)\.sy_)$
+| (^|/)(rdcuboot[^/]*\.[^/]+|ntsetup\.txt|sources\.txt|own\.json|rdcumsbv\.[^/]+|
+    (usbd|hidclass|hidparse|usbstor)\.sy_)$
+# No floppy images are carried in the scoped archive.
+| \.img$
+| \.img\.sha256$
+# Only the two root NT driver families carry the ordinary F6 description.
+| ^(?!nt-(?:x86|x64)/txtsetup\.oem$)(?:.*/)?txtsetup\.oem$
 | ^nt-x86/rdcuxhci\.cat$
 # Hosted-only provider, boot images, stand-ins and front ends.
 | ^(?!USBDRV/(?:
@@ -25,7 +30,6 @@
     serial/(98-me|nt-x86)/rdcuser\.sys
 )$)
 (?:.*/)?(
-    rdcun(t(31|35|4)|31x|35x|t4x)\.img |
     rdcudisk\.sys | winwdm\.386 | wkndis\.sys | hidclass\.sys | stream\.sys |
     rdcu(usbd\.sys|pg\.dll|prmn\.dll|(hdu|aud|midi|prn|ser)\.sys|
          (xhcw|ehcw|cmw|netw|hdu|mscw|msiw|serw|prnw|auwn|mdwn|au95|md95)\.inf)

@@ -2,10 +2,12 @@
 
 from contextlib import nullcontext
 from datetime import date
-from hashlib import sha256
+from hashlib import sha1, sha256
 import os
+import re
 from pathlib import Path
 import runpy
+import struct
 import subprocess
 import sys
 import tempfile
@@ -108,10 +110,12 @@ class CutRunTests(unittest.TestCase):
         GIT(root, "add", "-A")
         return self.commit(root, message)
 
-    def version(self, repo, patch_number=3):
+    def version(self, repo, patch_number=3, *, version=None):
+        if version is None:
+            version = (1, 2, patch_number, 4)
         self.put(repo, "src/include/rdcu_version.h", "".join(
             f"#define RDCU_VERSION_{name} {number}\n"
-            for name, number in zip(("MAJOR", "MINOR", "PATCH", "BUILD"), (1, 2, patch_number, 4))))
+            for name, number in zip(("MAJOR", "MINOR", "PATCH", "BUILD"), version)))
 
     def class_payload(self, fd, windows):
         entries = {}
@@ -133,7 +137,7 @@ class CutRunTests(unittest.TestCase):
                  "# Function-driver release 1.2.3.4, DriverVer=01/02/2027,1.2.3.4.\n" + "".join(rows))
         return pin, entries
 
-    def cut_inputs(self):
+    def cut_inputs(self, version=(1, 2, 3, 4)):
         windows, core, fd = (self.repo(name) for name in ("windows", "core", "function"))
         old_core = self.commit(core, "base core")
         old_fd, _ = self.class_payload(fd, windows)
@@ -148,7 +152,7 @@ class CutRunTests(unittest.TestCase):
             for macro, dest in RUN["INSTALLER_CLASS_TRUST"].items()))
         self.put(windows, RUN["INSTALLER_ARRIVAL"], "file_here\tsha256_here\r\n"
                  f'{RUN["INSTALLER_SOURCE"]}\t{sha256(source.read_bytes()).hexdigest()}\r\n')
-        self.version(windows)
+        self.version(windows, version=version)
         candidate = self.save(windows, "Windows pins")
         return (windows, core, fd), candidate, old_core, old_fd
 
@@ -166,27 +170,43 @@ class CutRunTests(unittest.TestCase):
         for gate in ("verify-final-downloads", "final-version", "final-base-catalogs"):
             CUT["report"](cut, gate, True, 0, cut / "fixtur\u00e9 log")
         self.assertTrue((cut / "CUT-REPORT.txt").read_bytes().isascii())
-        name, = CUT["PACK"]["downloads"](meta["version"])
+        name, *images = CUT["PACK"]["downloads"](meta["version"])
         archive = downloads / name
         with ZipFile(archive, "w") as zipped:
             for path, data in entries.items():
                 zipped.writestr(package_path(path), data)
         archive.with_suffix(".zip.sha256").write_bytes(CUT["PACK"]["manifest"](
             {name: CUT["PACK"]["zip_digest"](archive)}))
+        for name in images:
+            image = self.put(downloads, name, name.encode("ascii"))
+            self.put(downloads, name + ".sha256", CUT["PACK"]["F6"]["image_manifest"](image))
         templates = {"shape": SIGN_TEMPLATE.encode("ascii")}
         if os.environ.get("RDCU_CUT_SIGN_TEMPLATE"):
             templates["actual"] = Path(os.environ["RDCU_CUT_SIGN_TEMPLATE"]).read_bytes()
         for label, template in templates.items():
             with self.subTest(template=label):
                 copy = self.put(self.work, label + ".ps1", template)
-                subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py", copy, cut],
-                               check=True)
+                result = subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py", copy, cut],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("--make-images '<signed zip>'", result.stdout)
+                for image in images:
+                    self.assertIn(image + ".sha256", result.stdout)
                 digest = sha256((root / RUN["INVENTORY"]).read_bytes()).hexdigest().upper()
                 text = copy.read_text(encoding="ascii")
                 self.assertIn(f"if ($fdInventoryHash -cne '{digest}') {{", text)
                 self.assertIn("windows'' copy", text)
                 self.assertIn("$expectedFileEntries -ne 18 -or $expectedOwnedInfs -ne 4", text)
                 self.assertTrue(copy.with_suffix(".ps1.diff").is_file())
+        sidecar = downloads / (images[0] + ".sha256")
+        original = sidecar.read_bytes()
+        sidecar.write_bytes(b"wrong digest")
+        copy = self.put(self.work, "wrong-image-digest.ps1", SIGN_TEMPLATE)
+        fill = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))
+        with self.assertRaisesRegex(ValueError, "Unsigned image .* disagrees with its verified sidecar"):
+            fill["prepare"](copy, cut)
+        self.assertEqual(copy.read_bytes(), SIGN_TEMPLATE.encode("ascii"))
+        sidecar.write_bytes(original)
         # The copy protects the UAS set at its package path and signs none of it.
         earlier = SIGN_TEMPLATE.replace("(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\\.(?:inf|sys|cat)$|",
                                         "(?:audio|gamepad|midi|uas)/nt-x64/|")
@@ -252,16 +272,16 @@ class CutRunTests(unittest.TestCase):
         self.assertEqual(signing_list("$images = @('nt-x64/a.sys') ` \n@('USBDRV/gamepad/nt-x64/rdcupad.sys')\n"),
                          ["nt-x64/a.sys"])
         # The signed download keeps every pinned function-driver file.
-        def check_signed(members, label):
-            signed = self.work / f"signed-{label}.zip"
+        def check_signed(members):
+            signed = self.work / "rdc-usb-windows-0.1.8.0.zip"
             with ZipFile(signed, "w") as zipped:
                 for path, data in members.items():
                     zipped.writestr(path, data)
             return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py",
-                                   "--check-signed", signed, cut], capture_output=True, text=True)
+                                   "--check-signed", signed, cut, "--signer-thumbprint", "a" * 40],
+                                  capture_output=True, text=True)
         pinned = {package_path(path): data for path, data in entries.items()}
-        result = check_signed(pinned, "exact")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        CUT["save_meta"](cut, dict(meta, version="0.1.8.0"))
         for label, members, message in (
                 ("resigned", dict(pinned, **{"nt-x64/rdcuas.cat": b"re-signed"}), "changed a pinned"),
                 ("missing", {k: v for k, v in pinned.items() if k != "nt-x64/rdcuas.sys"}, "missing ['nt-x64/rdcuas.sys']"),
@@ -270,9 +290,243 @@ class CutRunTests(unittest.TestCase):
                 ("misplaced", dict(pinned, **{"nt-x86/rdcuas.cat": b"uas cat"}), "outside the family folders"),
                 ("earlier", dict(pinned, **{"USBDRV/uas/nt-x64/rdcuas.cat": b"uas cat"}), "outside the family folders")):
             with self.subTest(signed=label):
-                result = check_signed(members, label)
+                result = check_signed(members)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
+
+    def test_signing_default_matches_the_documented_release_certificate(self):
+        helper = (SCRIPTS / "verify-release-signing.ps1").read_text(encoding="ascii")
+        default = re.search(r'\$approvedThumbprint = "([0-9A-F]{40})"', helper)
+        self.assertIsNotNone(default)
+        for name in ("releases/README.md", "docs/using/release-notes.md"):
+            with self.subTest(document=name):
+                doc = (SCRIPTS.parent / name).read_text(encoding="ascii")
+                thumbprint = re.search(r'nt-x64/rdcutest\.cer`\s*\((?:SHA-1 )?thumbprint\s+`([0-9A-F]{40})`', doc)
+                self.assertIsNotNone(thumbprint)
+                self.assertEqual(thumbprint[1], default[1])
+
+    def test_publication_signer_thumbprint_is_optional_and_validated(self):
+        for mode in ("--make-images", "--check-signed"):
+            for flags, error in (([], "cut.json"),
+                                 (["--signer-thumbprint", "a" * 39], "40-digit SHA-1")):
+                with self.subTest(mode=mode, flags=flags):
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py",
+                         mode, self.work / "return.zip", self.work, *flags],
+                        capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+
+    def test_signed_f6_downloads_use_signed_zip_bytes(self):
+        script = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))
+        check = script["check_signed"]
+        pack = script["CUT"]["PACK"]
+        verify, f6 = pack["VERIFY"], pack["F6"]
+        root = SCRIPTS.parent
+        cut = self.work / "cut"
+        cut.mkdir()
+        version = "0.1.9.0"
+        meta = dict(version=version, scope="noboot", sign="None", date=DAY.isoformat(),
+                    root=str(root), tooling=str(root), core=str(root), ehci=str(root),
+                    function=str(root), pins={"function": "fixture"})
+        images = pack["f6_image_names"](version)
+        archive = self.work / pack["downloads"](version)[0]
+        pinned = {f"usbdrv/{group}/nt-x64/driver.{ext}": b"pinned"
+                  for group in ("audio", "gamepad", "midi") for ext in ("inf", "sys", "cat")}
+        pinned.update({f"nt-x64/rdcuas.{ext}": b"pinned" for ext in ("inf", "sys", "cat")})
+        pinned["usbdrv/rdc-usb-function-drivers.cer"] = b"pinned"
+        pins = {name: sha256(data).hexdigest() for name, data in pinned.items()}
+        required = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"] | verify["OLDER_REQUIRED"]
+        required |= {"98-me/fe/rdcuxhci.inf", "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf", "98-me/rdcumsio.pdr"}
+        required |= {f"tools/rdcuinst/{tool}.exe" for tool in
+                     ("rdcudi", "rdcuwiz", "rdcuscr", "rdcufin", "rdcuin64",
+                      "rdcuwz64", "rdcusc64", "rdcufn64", "rdcuwz31")}
+        files = {**dict.fromkeys(required, b"fixture"), **pinned}
+        files.update({name: (root / template).read_bytes()
+                      for name, (template, _) in f6["F6_TEMPLATES"].items()})
+        files.update({"nt-x86/rdcuxhci.sys": b"x86 driver",
+                      "nt-x86/rdcuhlpr.sys": b"helper",
+                      "nt-x86/rdcuxhci.inf": b"[Version]\r\n",
+                      "integrate.txt": (root / "docs/using/integrate.txt").read_bytes(),
+                      "settings.txt": (root / verify["SETTINGS_SOURCE"]).read_bytes()})
+        # Keep the published signature and catalog valid while exercising the
+        # return checks. The separate stale case uses the current cut stamp.
+        driver_name = "nt-x64/rdcuxhci.sys"
+        catalog_name = "nt-x64/rdcuxhci.cat"
+        cert_name = "nt-x64/rdcutest.cer"
+        inf_name = "nt-x64/rdcuxhci.inf"
+        for name in (driver_name, catalog_name, cert_name, inf_name):
+            files[name] = (root / "releases/0.1.1.0" / name).read_bytes()
+        signed_driver = files[driver_name]
+        pe, = struct.unpack_from("<I", signed_driver, 60)
+        directory = pe + 24 + 112 + 4 * 8
+        cert_offset, = struct.unpack_from("<I", signed_driver, directory)
+        unsigned_driver = bytearray(signed_driver[:cert_offset])
+        unsigned_driver[directory:directory + 8] = bytes(8)
+        additions = {catalog_name, cert_name}
+        baseline = {name: data for name, data in files.items() if name not in additions}
+        baseline[driver_name] = bytes(unsigned_driver)
+        unsigned = cut / "downloads" / archive.name
+        unsigned.parent.mkdir()
+
+        def write(path, members, change_hash=False):
+            hashes = {name: sha256(data).hexdigest() for name, data in members.items()}
+            if change_hash:
+                hashes["setup.exe"] = "0" * 64
+            with ZipFile(path, "w") as zipped:
+                for name, data in members.items():
+                    zipped.writestr(name, data)
+                zipped.writestr("SHA256.TXT", pack["manifest"](hashes))
+
+        def record_baseline(members):
+            write(unsigned, members)
+            CUT["save_meta"](cut, dict(meta, final_zip_sha256=pack["zip_digest"](unsigned)))
+
+        approved = sha1(files[cert_name]).hexdigest()
+
+        def run(make_images=False, path=archive, *, current_stamp=False, signer=approved):
+            audit = script["AUDIT"]
+            stamp = audit["check_inf_stamp"]
+            def fixture_stamp(name, data, day, version, *, required=False):
+                stamp(name, data, date(2026, 11, 30), "0.1.1.0", required=required)
+
+            with patch.dict(script["RUN"], inventory_at=Mock(return_value=pins)), \
+                    patch.dict(check.__globals__, ADDITIONS=additions,
+                               CATALOG_MEMBERS={catalog_name: ("rdcuxhci.inf", "rdcuxhci.sys")}), \
+                    patch.dict(audit, check_inf_stamp=stamp if current_stamp else fixture_stamp):
+                options = {} if signer is None else {"signer_thumbprint": signer}
+                check(path, cut, make_images=make_images, **options)
+
+        record_baseline({**baseline, inf_name: b"[Version]\r\nDriverVer=01/02/2027,0.1.9.0\r\n"})
+        write(archive, files)
+        with self.assertRaisesRegex(ValueError, "DriverVer"):
+            run(True, current_stamp=True)
+        with self.assertRaisesRegex(ValueError, "Signing changed bytes"):
+            run(True)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        record_baseline(baseline)
+        for path, members, change_hash, error in (
+                (archive.with_name("signed.zip"), files, False, "ZIP name"),
+                (archive, {k: v for k, v in files.items() if k != "install.bat"}, False, "Incomplete release base"),
+                (archive, files, True, "SHA-256 mismatch"),
+                (archive, dict(files, **{"cm/TXTSETUP.OEM.": b"stray"}), False, "Unsafe archive path"),
+                (archive, dict(files, **{"cm/txtsetup.oem": b"stray"}), False, "cm/txtsetup.oem"),
+                (archive, dict(files, **{"USBD.SY_": b"stray"}), False, "USBD.SY_"),
+                (archive, dict(files, **{"BOOT/IMAGES/stray.img": b"stray"}), False, "BOOT/IMAGES/stray.img"),
+                (archive, dict(files, **{"nt-x64/txtsetup.oem": b"changed OEM\r\n"}), False, "nt-x64/txtsetup.oem"),
+                (archive, dict(files, **{"setup.exe": b"substituted"}), False, "Signing changed bytes"),
+                (archive, dict(files, **{driver_name: b"placeholder"}), False, "signed driver differs"),
+                (archive, dict(files, **{catalog_name: b"placeholder"}), False, "rdcuxhci.cat")):
+            with self.subTest(error=error):
+                write(path, members, change_hash)
+                for make_images in (False, True):
+                    with self.assertRaisesRegex(ValueError, error):
+                        run(make_images, path)
+                self.assertFalse(any((path.parent / name).exists() for name in images.values()))
+
+        multiple = bytearray(signed_driver + signed_driver[cert_offset:])
+        struct.pack_into("<I", multiple, directory + 4, len(multiple) - cert_offset)
+        write(archive, {**files, driver_name: multiple})
+        for make_images in (False, True):
+            with self.assertRaisesRegex(ValueError, "expected one embedded signature"):
+                run(make_images)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        audit = script["AUDIT"]
+        catalog = bytearray(files[catalog_name])
+
+        def children(field):
+            _, start, end = field
+            return audit["DER"](catalog, start, end)
+
+        # Damage the signature value while keeping the signed message and
+        # its catalog membership readable by the old checks.
+        outer = audit["DER"](catalog, 0, len(catalog))[0]
+        message = children(children(outer)[1])[0]
+        signer = children(children(message)[-1])[0]
+        signature = next(field for field in children(signer) if field[0] == 4)
+        catalog[signature[1]] ^= 1
+        invalid = self.put(self.work, "invalid.cat", catalog)
+        self.assertEqual(audit["BOOT"]["signer_count"](invalid), 1)
+        write(archive, {**files, catalog_name: catalog})
+        for make_images in (False, True):
+            with self.assertRaisesRegex(ValueError, "failed Authenticode verification"):
+                run(make_images)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        other_cert = root / "releases/0.1.1.0/USBDRV/rdc-usb-function-drivers.cer"
+        write(archive, {**files, cert_name: other_cert.read_bytes()})
+        with self.assertRaisesRegex(ValueError, "certificate.*thumbprint"):
+            run(True)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        write(archive, files)
+        other_thumbprint = sha1(other_cert.read_bytes()).hexdigest()
+        for make_images in (False, True):
+            with self.assertRaisesRegex(ValueError, "certificate.*thumbprint"):
+                run(make_images, signer=other_thumbprint)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        with self.assertRaisesRegex(OSError, images["nt-x86"]):
+            run()
+
+        without_cert = {name: data for name, data in files.items() if name != cert_name}
+        write(archive, without_cert)
+        for make_images in (False, True):
+            with self.assertRaisesRegex(ValueError, "nt-x64/rdcutest.cer"):
+                run(make_images)
+        self.assertFalse(any((archive.parent / name).exists() for name in images.values()))
+
+        write(archive, files)
+        run(True)
+        for name in images.values():
+            image = archive.parent / name
+            self.assertEqual(f6["hash_path"](image).read_bytes(), f6["image_manifest"](image))
+        x64 = archive.parent / images["nt-x64"]
+        members, _, _ = f6["read_floppy"](x64.read_bytes(), x64.name)
+        self.assertEqual(members["rdcuxhci.sys"], files["nt-x64/rdcuxhci.sys"])
+        self.assertEqual(members["rdcuxhci.cat"], files["nt-x64/rdcuxhci.cat"])
+        members["rdcuxhci.sys"] = b"unsigned x64 driver"
+        x64.write_bytes(f6["fixture_floppy"](members))
+        with self.assertRaisesRegex(ValueError, "SHA-256 differs"):
+            run()
+        f6["hash_path"](x64).write_bytes(f6["image_manifest"](x64))
+        with self.assertRaisesRegex(ValueError, "FAT12 bytes differ for rdcuxhci.sys"):
+            run()
+        run(True)
+        run(signer=None)
+
+        # Reuse the signed audio set to exercise a complete return signed
+        # with another key without using a signing key in the test.
+        # Use a pre-F6 layout so its original INF and catalog can stay together.
+        version = "0.1.8.0"
+        meta["version"] = version
+        archive = self.work / pack["downloads"](version)[0]
+        unsigned = cut / "downloads" / archive.name
+        alternate = {name: data for name, data in files.items() if not name.endswith("/txtsetup.oem")}
+        older_root = self.work / "older-source"
+        guide = older_root / "docs/using/integrate.txt"
+        guide.parent.mkdir(parents=True)
+        alternate["integrate.txt"] = (root / "releases/0.1.8.0/INTEGRATE.TXT").read_bytes()
+        guide.write_bytes(alternate["integrate.txt"])
+        meta["root"] = str(older_root)
+        audio = root / "releases/0.1.1.0/USBDRV/audio/nt-x64"
+        for name in (driver_name, catalog_name, inf_name):
+            alternate[name] = (audio / f"rdcuaud{Path(name).suffix}").read_bytes()
+        alternate[cert_name] = other_cert.read_bytes()
+        image = alternate[driver_name]
+        pe, = struct.unpack_from("<I", image, 60)
+        directory = pe + 24 + 112 + 4 * 8
+        cert_offset, = struct.unpack_from("<I", image, directory)
+        unsigned_image = bytearray(image[:cert_offset])
+        unsigned_image[directory:directory + 8] = bytes(8)
+        original = {name: data for name, data in alternate.items() if name not in additions}
+        record_baseline({**original, driver_name: unsigned_image})
+        write(archive, alternate)
+        run(path=archive, signer=other_thumbprint)
+        with self.assertRaisesRegex(ValueError, "certificate.*thumbprint"):
+            run(path=archive, signer=None)
 
     def test_bump_records_old_pins_and_checks_written_pins(self):
         (windows, core, fd), candidate, old_core, old_fd = self.cut_inputs()
@@ -324,13 +578,14 @@ class CutRunTests(unittest.TestCase):
         self.run_fixture_cut(("final-version FAIL 1.0s",), keep_candidate=True)
 
     def run_fixture_cut(self, rows, *, keep_candidate=False):
-        repos, candidate, core_pin, class_pin = self.cut_inputs()
+        repos, candidate, core_pin, class_pin = self.cut_inputs(version=(0, 1, 9, 0))
         windows, core, fd = repos
         for repo in repos:
             GIT(repo, "branch", "-M", "fixture")
         before = {repo: GIT(repo, "worktree", "list", "--porcelain") for repo in repos}
         fixture = self.put(self.work, "child.py", """
-from hashlib import sha256
+from argparse import ArgumentParser
+from hashlib import sha1, sha256
 from pathlib import Path
 import runpy, sys
 from zipfile import ZipFile
@@ -338,10 +593,15 @@ cut = runpy.run_path(sys.argv[1])
 out = Path(sys.argv[2])
 assert sys.argv[3:6] == ['-DryRun', '-Commit', sys.argv[8]]
 assert sys.argv[6:8] == ['-Sign', 'None']
+parser = ArgumentParser()
+parser.add_argument('-ReleaseScope', dest='scope', default='98-up')
+args, _ = parser.parse_known_args(sys.argv[13:])
 for name, source in zip(('windows', 'core', 'function'), sys.argv[10:13]):
     tree = cut['checkout'](source, out / 'src' / name, cut['git'](source, 'rev-parse', 'HEAD'))
     assert (tree / '.git').is_dir()
     if name == 'windows':
+        version = cut['version_at'](tree)
+        cut['check_scope_guard'](version, args)
         loose = tree / '.git/objects/0e/fixture'
         loose.parent.mkdir()
         loose.write_bytes(b'loose object fixture')
@@ -354,6 +614,18 @@ archive.parent.mkdir(parents=True)
 with ZipFile(archive, 'w') as payload:
     payload.writestr('README.TXT', data)
     payload.writestr('SHA256.TXT', manifest)
+cut['save_meta'](out, {'version': version})
+zip_name, *image_names = cut['PACK']['downloads'](version)
+def with_sidecar(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.with_suffix(path.suffix + '.sha256').write_bytes(
+        cut['PACK']['manifest']({path.name: sha256(data).hexdigest()}))
+for name in image_names:
+    with_sidecar(archive.parent / 'f6/release' / name, b'unsigned image')
+if sys.argv[9].startswith('gate PASS'):
+    for name in (zip_name, *image_names):
+        with_sidecar(out / 'downloads' / name, b'final download')
 (out / 'CUT-REPORT.txt').write_text(
     'shipped-build PASS 12.3s build.log\\n' + sys.argv[9] + ' fixture.log\\n', encoding='ascii')
 if sys.argv[9].startswith('final-version FAIL'):
@@ -378,7 +650,7 @@ if sys.argv[9].startswith('final-version FAIL'):
                 def ps(script, *flags):
                     if script.name == "release-cut.ps1":
                         return [sys.executable, fixture, SCRIPTS / "release-cut.py", out / "cut",
-                                *flags[:5], candidate, row, *repos]
+                                *flags[:5], candidate, row, *repos, *flags[5:]]
                     return PS(script, *flags)
 
                 cwd = Path.cwd()
@@ -395,6 +667,13 @@ if sys.argv[9].startswith('final-version FAIL'):
                 self.assertRegex(report, rf"release-cut \| [\d.]+ \| {child_exit} \|")
                 self.assertRegex(report, r"cut-cleanup \| [\d.]+ \| 0 \|")
                 self.assertIn(f"Result | exit {expected_failure}", report)
+                version = CUT["version_at"](windows)
+                details = (out / "logs/zip-sha256.log").read_text(encoding="ascii")
+                for name in CUT["PACK"]["download_files"](version)[2:]:
+                    self.assertIn(str(out / "cut/src/windows/out/dl/f6/release" / name), details)
+                if not expected_failure:
+                    for name in CUT["PACK"]["download_files"](version):
+                        self.assertIn(str(out / "cut/downloads" / name), details)
                 if keep_candidate:
                     self.assertIn("cut/final-version | 1.0 | 1 |", report)
                     self.assertLess(report.index("keep-candidate |"), report.index("cut-cleanup |"))
@@ -407,11 +686,19 @@ if sys.argv[9].startswith('final-version FAIL'):
                         self.assertEqual(payload.read("SHA256.TXT"), (saved / "SHA256.TXT").read_bytes())
                     self.assertEqual((saved / "rdcu-release.zip.sha256").read_bytes(),
                                      f"{digest}  rdcu-release.zip\r\n".encode("ascii"))
+                    image_rows = []
+                    for name in CUT["PACK"]["downloads"](version)[1:]:
+                        self.assertEqual((saved / name).read_bytes(), b"unsigned image")
+                        image_digest = sha256(b"unsigned image").hexdigest()
+                        self.assertEqual((saved / (name + ".sha256")).read_bytes(),
+                                         CUT["PACK"]["manifest"]({name: image_digest}))
+                        image_rows.append(f"{image_digest}  14 bytes  {name}")
                     self.assertEqual((saved / "CANDIDATE.txt").read_text(encoding="ascii").splitlines(), [
                         f"Windows commit: {candidate}", f"Core head: {core_pin}", f"FD head: {class_pin}",
                         f"class.commit: {class_pin}", f"core.commit: {core_pin}",
                         f"ZIP SHA-256: {digest}", f"ZIP size bytes: {archive.stat().st_size}",
                         "Build seconds: 12.3", "Build timing source: shipped-build",
+                        *image_rows,
                     ])
                 else:
                     self.assertIn("cut/report-line-2" if i == 3 else "cut/gate", report)
@@ -508,7 +795,7 @@ exit 1
         for name in names:
             self.put(staged, name, b"fixture")
         meta = {key: str(self.work / key) for key in ("root", "tooling", "core", "ehci", "function", "readme")}
-        meta.update(dry_run=True, scope="98-up")
+        meta.update(dry_run=True, scope="98-up", version="0.1.8.0")
         (self.work / "logs").mkdir()
         checks = CUT["check_outputs"]
         launched = []
@@ -519,6 +806,9 @@ exit 1
                 self.put(staged, "extra.sys", b"changed staged inventory")
 
         with patch.dict(checks.__globals__, command=command, check_version=Mock()):
+            missing_version = {key: value for key, value in meta.items() if key != "version"}
+            with self.assertRaisesRegex(ValueError, "cut.json must contain a release version"):
+                checks(self.work, missing_version, {}, staged, baseline)
             checks(self.work, meta, {}, staged, baseline)
         self.assertIn("check-driverver", launched)
         for name in ("check-98me", "verify-unsigned-downloads"):

@@ -4,7 +4,7 @@ Integrate the USB 3 controller driver, `rdcuxhci.sys`, by adding the driver to t
 
 The maintainers approved the wording inventoried at the revision named in roadmap question 30.
 
-The download carries a plain-text form of this guide, `INTEGRATE.TXT`, at its root (source: `docs/using/integrate.txt`). Keep the two in step. From 0.1.5.0 the download is cut with the scope `noboot`: it carries no `TXTSETUP.OEM`, no driver disk for text-mode Setup and no `BOOT` folder, so the sections below on the F6 floppy, on `BOOT\SETUP-NT` and on text-mode integration describe builds that carry them and are not for that download. In it, integrate the INFs as Plug and Play drivers.
+The download carries a plain-text form of this guide, `INTEGRATE.TXT`, at its root (source: `docs/using/integrate.txt`). Keep the two in step. The download is cut with the scope `noboot`: it carries no driver disk for Windows NT 3.1 to 4.0 and no `BOOT` folder, so the parts below on `BOOT\SETUP-NT`, `BOOT\IMAGES` and text-mode integration from them describe builds that carry them and are not for that download. From 0.1.9.0 its `nt-x86` and `nt-x64` folders each hold `txtsetup.oem` for [the F6 floppy](#the-f6-floppy). Integrate the INFs as Plug and Play drivers.
 
 ## Which folder
 
@@ -15,8 +15,8 @@ Choose the family that matches the target Windows. The controller and basic driv
 | `95` | 95 | The drivers rdc-winwdm loads (`rdcuxhcw.inf`, `rdcuxhci.sys`, `rdcuehcw.inf`, `rdcuehci.sys`, `rdcuusbd.sys`, and the connection manager); no integration route |
 | `nt3-4` | NT 3.1 to 4.0 | The same set for rdc-winwdm; no integration route |
 | `98-me` | 98 SE, ME (`98-me\fe`: 98 first edition) | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuehci.inf`, `rdcuehci.sys`; the storage driver `rdcumsc.inf`/`rdcumsc.sys` and bridge `rdcumsio.inf`/`rdcumsio.pdr`; the UAS driver `rdcuas.inf`/`rdcuas.sys` and bridge `rdcuasio.inf`/`rdcuasio.pdr` |
-| `nt-x86` | 32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuhlpr.sys`, `rdcuehci.inf`, `rdcuehci.sys`, the UAS driver `rdcuas.inf`/`rdcuas.sys` and the Basic floppy INF `rdcuflpn.inf` |
-| `nt-x64` | XP x64, Server 2003 x64, 64-bit Vista to 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, the UAS driver `rdcuas.inf`/`rdcuas.sys` with its catalog `rdcuas.cat`, and the Basic floppy INF `rdcuflpn.inf`; when test-signed, `rdcuxhci.cat` and `rdcutest.cer` |
+| `nt-x86` | 32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, `rdcuhlpr.sys`, `txtsetup.oem` (F6), `rdcuehci.inf`, `rdcuehci.sys`, the UAS driver `rdcuas.inf`/`rdcuas.sys` and the Basic floppy INF `rdcuflpn.inf` |
+| `nt-x64` | XP x64, Server 2003 x64, 64-bit Vista to 10 | `rdcuxhci.inf`, `rdcuxhci.sys`, `txtsetup.oem` (F6), the UAS driver `rdcuas.inf`/`rdcuas.sys` with its catalog `rdcuas.cat`, and the Basic floppy INF `rdcuflpn.inf`; when test-signed, `rdcuxhci.cat` and `rdcutest.cer` |
 
 When the installer build carries UAS (`INST_CARRIES_UAS`, task 11.30),
 select `rdcuas.inf` in the family folder, `nt-x86\` for a 32-bit NT image or
@@ -27,7 +27,7 @@ certificate, beside `rdcuxhci.inf` and its own catalog. The Windows 98 SE and ME
 
 When included, `rdcuvdu.inf`, `rdcuvdu.sys` and the standalone viewer `RDCUCAM.EXE` are in `USBDRV\video\98-me\` and `USBDRV\video\nt-x86\`. Run the viewer directly from the matching folder without installation to preview the camera or take snapshots.
 
-Windows Setup driver media are planned for release 2. The text-mode Setup files for builds that carry BOOT are in the base download under `BOOT\SETUP-NT`. Use `X86` for 32-bit Windows 2000, XP and Server 2003, and `X64` for XP x64 and Server 2003 x64. Each folder holds `TXTSETUP.OEM` beside its controller INF, driver and catalog. Ready floppy images are under `BOOT\IMAGES`. For NT 3.1 to 4.0 use the [NT provider disk](install-winwdm.md#installing-windows-nt-from-the-driver-disk). The ordinary installer staging folders contain no `TXTSETUP.OEM`.
+For text-mode Setup of Windows 2000, XP and Server 2003, `nt-x86` and `nt-x64` each hold `txtsetup.oem` beside the controller driver files it names: see [the F6 floppy](#the-f6-floppy). Other Windows Setup driver media are planned for release 2 ([Setup media in builds that carry BOOT](#setup-media-in-builds-that-carry-boot)).
 
 `rdcuehci.inf` and `rdcuehci.sys` are the USB 2.0 (EHCI) controller driver. To put the EHCI driver on install media for a supported system, add `rdcuehci.inf` with the integration tool. To install it after Windows Setup finishes, run the RDC package's `INSTALL.BAT` or `SETUP.EXE` from within Windows. The package's installer offers and installs its EHCI driver by default where the [EHCI offer rules](ehci.md) allow it.
 
@@ -35,7 +35,7 @@ Windows 98 SE and ME have no text-mode Setup or integration tool. Use the RDC pa
 
 The `95` folder (Windows 95) and the `nt3-4` folder (Windows NT 3.1 to 4.0) are for the systems whose drivers rdc-winwdm loads; nothing of them goes into Setup or install media. Their INFs are not for any other Windows.
 
-On NT 3.51 and NT 4.0 SP1, with rdc-winwdm installed, `tools\rdcuinst\RDCUINST.EXE`, run from a command prompt in the package, installs the drivers from `nt3-4` (`/uninstall` removes them, `/list` shows the plan and changes nothing); the installer's window there shows the same plan and names this command. It stops, changing nothing, where WINUSB's NT driver is installed: uninstall that first.
+On NT 3.51 and NT 4.0 SP1, with rdc-winwdm 1.5 or later installed, `tools\rdcuinst\RDCUINST.EXE`, run from a command prompt in the package, installs the drivers from `nt3-4` (`/uninstall` removes them, `/list` shows the plan and changes nothing); the installer's window there shows the same plan and names this command. It stops, changing nothing, where WINUSB's NT driver is installed: uninstall that first.
 
 The `95` and `nt3-4` folders also hold the storage driver, `rdcumscw.inf` and `rdcumsc.sys` (in `95` with its port driver pair `rdcumsiw.inf` and `rdcumsio.pdr`), which is also the UAS driver on these systems. The `USBDRV\hid\95` and `USBDRV\hid\nt3-4` folders also hold `hidclass.sys`, the HID class stand-in that the installer places; no INF names it.
 
@@ -70,27 +70,45 @@ The connection manager and Thunderbolt networking are in the family folder's `cm
 
 ## The F6 floppy
 
-The F6 floppy is planned for release 2. The controller floppy carries `rdcuxhci.sys` and the Setup files for the selected option. EHCI, class drivers and UAS are separate F6 work for release 2. In release 1 (0.1.1.0), slipstream from the controller family folder and the applicable offered-driver folders under `USBDRV\`.
+The download's `nt-x86` and `nt-x64` folders each hold `txtsetup.oem`, the file text-mode Setup reads after F6, beside the USB 3 controller driver files it names. Each release also offers two ready 1.44 MB floppy images as separate files on its release page, beside the zip: `rdc-usb-f6-2kxp-x86-<version>.img` for Windows 2000 and 32-bit XP and Server 2003, made from `nt-x86`, and `rdc-usb-f6-2kxp-x64-<version>.img` for XP x64 and Server 2003 x64, made from `nt-x64`. Each image holds the same `txtsetup.oem` and driver files as its folder. The floppy carries the USB 3 controller driver, `rdcuxhci.sys`, and on the 32-bit floppy its helper `rdcuhlpr.sys`, and no other RDC driver: with them, text-mode Setup serves the USB 3 controller and a USB keyboard, mouse or stick behind it. The EHCI, UAS and class drivers are not offered at F6; add them after Setup with `SETUP.EXE`, or integrate them as Plug and Play drivers (below).
 
-1. For XP x64 and Server 2003 x64, use `BOOT\IMAGES\RDCUX64.IMG`. For 32-bit Windows 2000, XP and Server 2003, the ready controller-only images are `RDCU2K.IMG`, `RDCUXP.IMG` and `RDCU2003.IMG`. For a USB system install on 32-bit Windows, assemble full local media with the matching Windows CD's `I386` folder. To assemble the image with the repository script, run `scripts\make-f6-floppy.ps1 -BootFamily X86 -Package <BOOT\SETUP-NT\X86> -CdI386 <the target CD's I386 folder> -BootTarget <w2k|xp|w2003> -Out <image>`. Write the selected image to a 1.44 MB floppy or give it to the virtual machine as drive A:.
-2. Start Setup from the Windows CD. When the bottom line reads "Press F6 if you need to install a third party SCSI or RAID driver", press F6.
-3. At "Setup could not determine the type of one or more mass storage devices", press S, put the floppy in drive A:, and press Enter.
-4. Choose the driver from the list and press Enter; then Enter again to go on with Setup.
+For the initial F6 and floppy-selection prompts on either architecture, use a keyboard that works before the RDC driver loads, such as a USB keyboard with firmware support, a PS/2 keyboard, or equivalent virtual machine input.
 
-The locally assembled 32-bit floppy offers these two choices. Choose **RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD)** for the full option. The ready x86 images offer only **RDC USB 3 Controller (32-bit Windows 2000/XP)**.
+Before starting Setup on XP x64 or Server 2003 x64, have a PS/2 keyboard or equivalent virtual machine input available for graphical Setup, including product-key entry and unsigned-driver questions.
+
+1. Download the image for the Windows being installed from the release page: `rdc-usb-f6-2kxp-x86-<version>.img` or `rdc-usb-f6-2kxp-x64-<version>.img`. Its SHA-256 is in the `.sha256` file beside it.
+2. Write the image to a 1.44 MB floppy with a disk image writer, or give the image to the virtual machine as its floppy drive A:.
+3. For 32-bit Windows 2000, XP and Server 2003 only: copy `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` and `USBSTOR.SY_` from the `I386` folder of the Windows CD you are installing to the root of the floppy, with no folder. For a virtual machine's image, add them to the image's root with a floppy image tool. The download does not carry these four files, which are Windows' own; the image leaves room for them. The default choice in step 6 needs them.
+4. Start Setup from the Windows CD with the floppy in drive A:. When the bottom line reads "Press F6 if you need to install a third party SCSI or RAID driver", press F6.
+5. At "Setup could not determine the type of one or more mass storage devices", press S, keep the floppy in drive A:, and press Enter.
+6. Choose the driver from the list and press Enter: on the 32-bit floppy the first choice in the table below is highlighted. Press Enter again to go on with Setup.
+7. Select a disk on the computer's own disk controller. Setup may list the USB stick as an install target, but Windows installed there may fail to boot. When text-mode Setup finishes copying files, eject the floppy, leave the Windows CD available for graphical Setup, and boot from the target disk.
+8. When Windows has started, run `SETUP.EXE` from the download to add the USB Tree, the EHCI, UAS and class drivers that apply, and the entry in Add/Remove Programs.
+
+The 32-bit floppy offers two choices:
 
 | Choice | Use it for |
 |---|---|
-| RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD) | The default. The controller and its USB devices in text-mode Setup, a USB keyboard, mouse or stick that keeps working into graphical Setup, and the USB storage driver loaded at Windows' start, which a Windows put on a USB disk needs to start from that disk. It needs four files of the Windows CD being installed on the floppy: `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` and `USBSTOR.SY_` from the CD's `I386` folder, at the floppy's root (`scripts\make-f6-floppy.ps1 -CdI386` copies them when it makes the image). Setup asks for them in drive A:; it cannot read them from the CD |
+| RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD) | The default. The controller and its USB devices in text-mode Setup, and a USB keyboard, mouse or stick that keeps working into graphical Setup. It needs the four files of the Windows CD being installed on the floppy, at its root. Setup asks for them in drive A:; it cannot read them from the CD |
 | RDC USB 3 Controller (32-bit Windows 2000/XP) | The controller and its USB devices in text-mode Setup alone, for a floppy without the four files |
 
-The full 32-bit media take the four Microsoft files from the target Windows CD named by `-CdI386`. The script writes them only to the requested local folder or image.
-
-On XP, graphical Setup's Installing Devices can set the USB storage driver back to demand start. A USB system disk needs USBSTOR at boot start through graphical Setup and subsequent device reconfiguration. The xHCI driver retains that setting when it can identify the system disk behind its own USBSTOR path. See [boot registry settings](settings-ntboot.md#native-2000-xp-and-server-2003).
-
-Without the four files, Windows 2000 stops at its first graphical start with STOP `c000026c` when a USB keyboard, mouse or stick was used in text mode, and Windows XP leaves a USB keyboard without a driver until "Installing Devices" ends, and a Windows put on a USB disk stops at its first start from that disk with STOP `0x7B`. The 64-bit floppy has the one choice, `RDC USB 3 Controller (Windows XP x64)`: XP x64 and Server 2003 x64 do not need the files.
+The 64-bit floppy has the one choice, `RDC USB 3 Controller (Windows XP x64)`: XP x64 and Server 2003 x64 do not need the four files.
 
 The Recovery Console, started from the CD, takes the floppy the same way (F6, then S).
+
+To make the floppy without the image, copy to the root of an empty 1.44 MB floppy `txtsetup.oem`, `rdcuxhci.sys`, `rdcuhlpr.sys` and `rdcuxhci.inf` from `nt-x86` (and the four files of step 3), or `txtsetup.oem`, `rdcuxhci.sys`, `rdcuxhci.inf` and `rdcuxhci.cat` from `nt-x64`. A whole folder does not fit on a floppy. From the source repository, `scripts\make-f6-floppy.ps1 -Package <the nt-x86 folder> -CdI386 <the CD's I386 folder> -Out <image>` writes the 32-bit image with the four files already on it. The command uses the ordinary `nt-x86` folder from a `noboot`, `98-up` or `full` build.
+
+### Known issues
+
+- **Without the four files of the CD** (the choice "RDC USB 3 Controller (32-bit Windows 2000/XP)"), Windows 2000 stops at its first graphical start with STOP `c000026c` when a USB keyboard, mouse or stick was used in text mode ([issue 0044](../issues/0044-xhci98-16-w2k-f6-first-gui-boot-usbd.md)), and Windows XP leaves a USB keyboard without a driver until graphical Setup's "Installing Devices" ends, so the unsigned-driver questions shown there cannot be answered from it ([issue 0038](../issues/0038-xhci98-10-xp-f6-gui-mode-usb-input.md)). Windows Setup copies `usbd.sys`, `hidclass.sys` and `hidparse.sys` only for Windows' own USB controllers. The default choice copies them from the floppy and avoids both.
+- **XP x64 and Server 2003 x64** have no such choice: a USB keyboard does not answer the unsigned-driver questions of "Installing Devices" ([issue 0038](../issues/0038-xhci98-10-xp-f6-gui-mode-usb-input.md)). Answer them with a PS/2 keyboard, or integrate the driver as a Plug and Play driver instead.
+- **Installing Windows onto a USB disk** is not supported in this release: graphical Setup sets the USB storage driver back to demand start (`Start` 3), so the installed Windows does not start from the USB disk (question 1197, task 8.3-R). It is planned for release 2; in this release, install onto a disk on the computer's own disk controller.
+
+### Setup media in builds that carry BOOT
+
+Windows Setup driver media beyond the F6 file are planned for release 2. The text-mode Setup files for builds that carry BOOT are under `BOOT\SETUP-NT`: `X86` for 32-bit Windows 2000, XP and Server 2003, and `X64` for XP x64 and Server 2003 x64. Each folder holds `TXTSETUP.OEM` beside its controller INF, driver and catalog. Ready floppy images are under `BOOT\IMAGES`: `RDCUX64.IMG` for XP x64 and Server 2003 x64, and the controller-only images `RDCU2K.IMG`, `RDCUXP.IMG` and `RDCU2003.IMG`, which offer only **RDC USB 3 Controller (32-bit Windows 2000/XP)**. For a USB system install on 32-bit Windows, assemble full local media with the matching Windows CD's `I386` folder: `scripts\make-f6-floppy.ps1 -BootFamily X86 -Package <BOOT\SETUP-NT\X86> -CdI386 <the target CD's I386 folder> -BootTarget <w2k|xp|w2003> -Out <image>`. The full 32-bit media take the four Microsoft files from the target Windows CD named by `-CdI386`. The script writes them only to the requested local folder or image. For NT 3.1 to 4.0 use the [NT provider disk](install-winwdm.md#installing-windows-nt-from-the-driver-disk).
+
+Release 2: the default 32-bit choice also loads the USB storage driver at Windows' start, which a Windows put on a USB disk needs to start from that disk; without it such a Windows stops at its first start from the disk with STOP `0x7B`. On XP, graphical Setup's Installing Devices can set the USB storage driver back to demand start. A USB system disk needs USBSTOR at boot start through graphical Setup and subsequent device reconfiguration. The xHCI driver retains that setting when it can identify the system disk behind its own USBSTOR path. See [boot registry settings](settings-ntboot.md#native-2000-xp-and-server-2003).
 
 ## nLite: Windows 2000, XP and Server 2003
 

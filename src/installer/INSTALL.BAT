@@ -1,6 +1,6 @@
 @echo off
-rem INSTALL.BAT - install, update or uninstall this package's drivers
-rem (design records 23 and 26). To install or update, double-click SETUP.EXE
+rem INSTALL.BAT - install, update or uninstall this package's drivers.
+rem To install or update, double-click SETUP.EXE
 rem beside this file: it opens the installer's window with no console
 rem behind it (to uninstall: Add/Remove Programs, or SETUP /uninstall).
 rem INSTALL.BAT is for the command line and scripts

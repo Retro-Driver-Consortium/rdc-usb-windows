@@ -30,6 +30,13 @@ def coff_timestamp(data):
     return None
 
 
+def check_inf_stamp(name, data, day, version, *, required=False):
+    stamp = re.findall(r"^[ \t]*DriverVer[ \t]*=[ \t]*([^;\r\n]+)", data.decode("ascii"), re.I | re.M)
+    expected = day.strftime("%m/%d/%Y") + "," + version
+    require((not stamp and not required) or (len(stamp) == 1 and stamp[0].strip() == expected),
+            f"{name}: DriverVer must match the cut date and version")
+
+
 def inspect_payload(base, source, core, fd, day, version, zip_path=None, check_producers=False):
     catalog = base / "BOOT"
     require(not catalog.exists() or catalog.is_dir(), "Invalid BOOT path")
@@ -69,11 +76,7 @@ def inspect_payload(base, source, core, fd, day, version, zip_path=None, check_p
             continue
         suffix = file.suffix.lower()
         if suffix in {".inf", ".inx"}:
-            text = file.read_text(encoding="ascii")
-            stamp = re.findall(r"^[ \t]*DriverVer[ \t]*=[ \t]*([^;\n]+)", text, re.I | re.M)
-            expected = day.strftime("%m/%d/%Y") + "," + version
-            require(not stamp or (len(stamp) == 1 and stamp[0].strip() == expected),
-                    f"{name}: DriverVer must match the cut date and version")
+            check_inf_stamp(name, file.read_bytes(), day, version)
         if check_producers and suffix in {".exe", ".sys", ".dll", ".drv", ".pdr", ".cpl", ".mpd"}:
             timestamp = coff_timestamp(file.read_bytes())
             if timestamp is not None:
@@ -160,6 +163,12 @@ def pinned_x64():
     return rows
 
 
+def check_catalog_members(path, members):
+    expected = sorted(BOOT["sip_hash"](path.parent / name) for name in members)
+    require(catalog_digests(path) == expected, f"{path}: catalog membership differs")
+    return len(expected)
+
+
 def verify_catalogs(base, receipt, day):
     plan = json.loads(receipt.read_text(encoding="ascii"))
     actual = {path.relative_to(base).as_posix().lower() for path in (base / "nt-x64").rglob("*")
@@ -181,9 +190,8 @@ def verify_catalogs(base, receipt, day):
         path = base / row["Path"]
         require(catalog_stamp(path) == [day.strftime("%y%m%d000000Z").encode("ascii")],
                 f"{path}: CTL ThisUpdate differs from the release date")
-        expected = sorted(BOOT["sip_hash"](path.parent / name) for name in row["Members"])
-        require(catalog_digests(path) == expected, f"{path}: catalog membership differs")
-        print(f"{path}: release date and {len(expected)} catalog members verified")
+        count = check_catalog_members(path, row["Members"])
+        print(f"{path}: release date and {count} catalog members verified")
 
 
 def main():

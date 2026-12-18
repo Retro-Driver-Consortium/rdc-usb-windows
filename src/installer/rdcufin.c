@@ -31,6 +31,7 @@ typedef DWORD (WINAPI *FIN_REGSVCPROC)(DWORD, DWORD);
 static SERVICE_STATUS_HANDLE finStatusHandle;
 static SERVICE_STATUS finStatus;
 static int finExit = 5;
+static int finNodeWaited;
 
 /* The run's lines appended to the installer's log, at the root of the
  * drive Windows is on (Q26 (a)), each marked as the finishing step's. */
@@ -92,8 +93,14 @@ static void fin_wait(unsigned long ms)
     Sleep(ms);
 }
 
+static void fin_remove_node(void)
+{
+    finNodeWaited = 1;
+    inst_unj_wait_remove_fin_node();
+}
+
 /* One run: the lock, the journal taken up, the exit code. */
-static int fin_run(void)
+static int fin_run(int service)
 {
     static JRNW w;
     static JRN j;
@@ -119,6 +126,7 @@ static int fin_run(void)
         fin_log("another run holds the lock; left to it");
         return 0;
     }
+    inst_unj_set_service_context(service);
     if (!inst_upg_ops(&ops, &dev, dir, sizeof(dir), fin_log)) {
         fin_log("not started: the engine or the paths not read");
         inst_upg_unlock();
@@ -131,6 +139,7 @@ static int fin_run(void)
             inst_upg_unlock();
             return 5;
         }
+        inst_unjw_fin_node_mode(&unW, service, fin_remove_node);
         inst_unj_load(&un, &unW.Io);
         if (inst_unj_owns(&un, upgrade)) {
             code = inst_unj_fin(&unW, &un);
@@ -188,7 +197,7 @@ static void WINAPI fin_service(DWORD argc, LPSTR *argv)
     finStatus.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     finStatus.dwCurrentState = SERVICE_RUNNING;
     SetServiceStatus(finStatusHandle, &finStatus);
-    finExit = fin_run();
+    finExit = fin_run(1);
     finStatus.dwCurrentState = SERVICE_STOPPED;
     if (finExit != 0) {
         finStatus.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
@@ -225,13 +234,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         table[1].lpServiceName = NULL;
         table[1].lpServiceProc = NULL;
         if (StartServiceCtrlDispatcherA(table)) {
+            inst_unjw_fin_dispatch_done(finNodeWaited, finExit);
             return finExit;
         }
         if (GetLastError() != ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) {
             return 5;
         }
         /* Started by hand, not by the service controller. */
-        return fin_run();
+        return fin_run(0);
     }
     /* 98 SE and ME: a service process, so that a logoff does not end it
      * part-way. */
@@ -240,5 +250,5 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (reg != NULL) {
         reg(GetCurrentProcessId(), 1);
     }
-    return fin_run();
+    return fin_run(0);
 }

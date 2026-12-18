@@ -115,7 +115,7 @@ if (-not (Test-Path -LiteralPath $probeDir)) {
 $buildFiles = @("build-all.cmd", "build.ps1", "stepsched.ps1", "common.psm1", "check-text.ps1", "check-lists.ps1", "check-suites.py", "check-f6-oem.py", "check-imports.ps1",
                 "check-settings.ps1", "check-names.ps1", "check-no-winwdm-ndis.ps1", "pe-imports.ps1", "names\kept.allow", "check-platform.ps1", "check-paths.ps1", "pe-paths.py", "paths\kept.allow", "check-keys.ps1",
                 "check-arrival-sha.ps1", "refresh-arrival-sha.ps1", "arrival-sha.psm1", "check-wwinf.ps1", "check-driverver.ps1", "driverver.ps1", "check-version.ps1",
-                "check-ehci-inf.ps1", "check-video-inf.ps1", "release-command.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
+                "check-ehci-inf.ps1", "check-video-inf.ps1", "check-vmm-dynalinks.ps1", "release-command.ps1", "imports\README.md", "settings\README.md", "settings\exemptions.allow")
 
 $script:failed = 0
 $script:ran = 0
@@ -144,6 +144,21 @@ function Invoke-FixtureGit {
     return (@($out) -join "`n")
 }
 
+function Copy-MmioInputs([string]$Fixture) {
+    $scripts = Join-Path $Fixture "scripts"
+    New-Item -ItemType Directory -Path $scripts -Force | Out-Null
+    foreach ($file in @("check-mmio-width.ps1", "common.psm1", "build-ehci.ps1")) {
+        Copy-Item -LiteralPath (Join-Path $repo "scripts/$file") -Destination $scripts
+    }
+    Import-Module (Join-Path $repo "scripts/common.psm1") -Force -Scope Local
+    foreach ($file in (Get-EhciOwnStageFiles $repo)) {
+        $relative = $file.FullName.Substring($repo.Length + 1)
+        $target = Join-Path $Fixture $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
+}
+
 function New-Fixture {
     param([string]$Name)
     $script:caseNo++
@@ -161,6 +176,17 @@ function New-Fixture {
         if (-not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Path $destDir | Out-Null }
         Copy-Item -LiteralPath (Join-Path $repo "scripts\$f") -Destination $dest
     }
+    # The MMIO check needs staged WDM files. Keep them beside the build fixtures
+    # so a fixture with an empty WDM tree still skips the WDM build steps.
+    $mmioInputs = Join-Path $runDir "mmio-build-inputs"
+    if (-not (Test-Path -LiteralPath $mmioInputs)) { Copy-MmioInputs $mmioInputs }
+    Write-Text (Join-Path $fx "scripts/check-mmio-width.ps1") @(
+        'param([string]$Root)',
+        '& (Join-Path $Root "..\mmio-build-inputs\scripts\check-mmio-width.ps1")',
+        'exit $LASTEXITCODE')
+    # Fixtures for other checks may plant partial settings documentation.
+    # The clean build supplies a complete generated reference below.
+    Write-Text (Join-Path $fx "scripts/md2txt.py") @("print('fixture: no generated settings reference')")
     # First-arrival object validation has its own repository input.
     Write-Text (Join-Path $fx "scripts/check-arrival-evidence.py") @("print('fixture: no first-arrival catalog')")
     Write-Text (Join-Path $fx "scripts/arrival-installer/check-guard.py") @("print('fixture: no installer guard table')")
@@ -246,9 +272,9 @@ function Invoke-ScriptInProcess {
 }
 
 function Invoke-Script {
-    # Returns @{ Code; Output }. stderr is not merged: under Windows
-    # PowerShell 5.1 that turns each line into an error record.
-    param([string]$Fixture, [string]$Script, [string[]]$Arguments = @())
+    # Returns @{ Code; Output }. Capture stderr only when requested:
+    # Windows PowerShell 5.1 turns native stderr into error records.
+    param([string]$Fixture, [string]$Script, [string[]]$Arguments = @(), [switch]$CaptureStderr)
     $path = Join-Path $Fixture "scripts\$Script"
     if ($Script -eq "make-packages.ps1" -and "-ClassDir" -notin $Arguments -and
         (Test-Path -LiteralPath "$Fixture-class" -PathType Container)) {
@@ -265,6 +291,11 @@ function Invoke-Script {
         # they keep a process of their own. A build runs its steps one after
         # another here, as these cases were written for, unless a case names -Jobs.
         if ($Script -eq "build.ps1" -and "-Jobs" -notin $Arguments) { $Arguments = @("-Jobs", "1") + $Arguments }
+        if ($CaptureStderr) {
+            $ErrorActionPreference = "Continue"
+            $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Fixture @Arguments 2>&1
+            return @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
+        }
         if ($env:RDCU_CHECKS_CHILD -eq "1" -or $Script -match '^(build|rc-fixture)') {
             $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Fixture @Arguments
             return @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") }
@@ -277,8 +308,8 @@ function Invoke-Script {
 }
 
 function Invoke-Build {
-    param([string]$Fixture)
-    return Invoke-Script $Fixture "build.ps1" @("-SkipSelfTests")
+    param([string]$Fixture, [switch]$CaptureStderr)
+    return Invoke-Script $Fixture "build.ps1" @("-SkipSelfTests") -CaptureStderr:$CaptureStderr
 }
 
 function Invoke-Imports {
@@ -294,7 +325,8 @@ function Invoke-Settings {
 function Test-Case {
     # $Expect: "pass" (exit 0), or "fail" (exit not 0); every string in $Has
     # must appear in the output and none in $HasNot.
-    param([string]$Name, $Result, [string]$Expect, [string[]]$Has = @(), [string[]]$HasNot = @(), [int]$CallLine = $MyInvocation.ScriptLineNumber)
+    param([string]$Name, $Result, [string]$Expect, [string[]]$Has = @(), [string[]]$HasNot = @(),
+          [int]$CallLine = $MyInvocation.ScriptLineNumber, [string[]]$HasMatch = @())
     $script:ran++
     if ($Shard -ne "") {
         $key = "$script:currentGroup.$CallLine"
@@ -307,6 +339,7 @@ function Test-Case {
     if ($Expect -eq "fail" -and $Result.Code -eq 0) { $why += "expected a non-zero exit, got 0" }
     foreach ($h in $Has) { if (-not $Result.Output.Contains($h)) { $why += "output lacks '$h'" } }
     foreach ($h in $HasNot) { if ($Result.Output.Contains($h)) { $why += "output has '$h'" } }
+    foreach ($pattern in $HasMatch) { if ($Result.Output -cnotmatch $pattern) { $why += "output does not match '$pattern'" } }
     if ($why.Count -eq 0) {
         Write-Host ("PASS  {0} (exit {1})" -f $Name, $Result.Code)
     } else {
@@ -320,6 +353,50 @@ function Test-Fact {
     # A precondition a case rests on, counted as a case of its own.
     param([string]$Name, [bool]$Condition)
     Test-Case $Name @{ Code = $(if ($Condition) { 0 } else { 1 }); Output = "" } "pass" -CallLine $MyInvocation.ScriptLineNumber
+}
+
+function Write-VerifierZip([string]$Tree, [string]$Zip, [switch]$KeepSums) {
+    if (-not $KeepSums) { Write-TreeSums $Tree }
+    $archive = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $Tree -Recurse -File) {
+            $rel = $file.FullName.Substring($Tree.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $rel)
+        }
+    } finally { $archive.Dispose() }
+}
+
+function Invoke-DownloadVerifier([string]$InputDir, [string]$Destination, [string]$Version, [string]$Scope,
+                                 [string]$SourceRoot = $repo, [switch]$Candidate) {
+    $ErrorActionPreference = "Continue"
+    $verifyArgs = @()
+    if ($Candidate) { $verifyArgs += "--candidate" }
+    $lines = & python -I -B (Join-Path $repo "scripts/verify-downloads.py") $InputDir $Destination --version $Version --release-scope $Scope --root $SourceRoot @verifyArgs 2>&1
+    return @{ Code = $LASTEXITCODE; Output = ($lines -join "`n") }
+}
+
+if (Select-CheckGroup 44) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Write-Text (Join-Path $runDir "docs/using/integrate.txt") @("Candidate integration guide.")
+    foreach ($version in @("0.1.5.0", "0.1.8.0")) {
+        $snapshot = Join-Path $repo "releases/$version"
+        $inputDir = Join-Path $runDir "published-$version"
+        [void](New-Item -ItemType Directory -Path $inputDir)
+        $zip = Join-Path $inputDir "rdc-usb-windows-$version.zip"
+        Write-VerifierZip $snapshot $zip -KeepSums
+        # Case count: 2
+        Test-Case "download verifier accepts the original $version integration guide" `
+            (Invoke-DownloadVerifier $inputDir (Join-Path $runDir "checked-$version") $version "noboot") "pass"
+        # Case count: 2
+        Test-Case "download verifier requires the $version integration guide snapshot" `
+            (Invoke-DownloadVerifier $inputDir (Join-Path $runDir "missing-guide-$version") $version "noboot" $runDir) "fail" `
+            @("Missing historical INTEGRATE.TXT snapshot", $version)
+        # Case count: 2
+        Test-Case "candidate verifier checks the source guide against the original $version integration guide" `
+            (Invoke-DownloadVerifier $inputDir (Join-Path $runDir "candidate-$version") $version "noboot" $runDir -Candidate) "fail" `
+            @("INTEGRATE.TXT differs from", "docs", "using", "integrate.txt")
+    }
 }
 
 if (Select-CheckGroup 39) {
@@ -417,6 +494,66 @@ if (Select-CheckGroup 40) {
             (Invoke-Script $fx "check-imports.ps1" @("-Path", $wrongImage)) "fail" `
             @($wrongImage, "rdcunet.sys-x86.allow rejects imports exclusive to rdcunet.sys-nt3-x86.allow", "ndis.sys!EthFilterDprIndicateReceive")
     }
+}
+
+if (Select-CheckGroup 43) {
+    $fx = Join-Path $runDir "mmio-width"
+    Copy-MmioInputs $fx
+    $source = Join-Path $fx "src/wdm/ehci/access.c"
+    Write-Text $source @('#include "rdcuhost.h"')
+    Test-Case "out-of-line MMIO accessors pass" (Invoke-Script $fx "check-mmio-width.ps1") "pass"
+
+    Write-Text $source @('# define RDCU_REG_INLINE 1', '#include "rdcuhost.h"')
+    Test-Case "EHCI source cannot define inline MMIO accessors" `
+        (Invoke-Script $fx "check-mmio-width.ps1") "fail" @("access.c:1:", "RDCU_REG_INLINE")
+
+    Write-Text $source @('#include "access.h"', '#include "rdcuhost.h"')
+    Write-Text (Join-Path $fx "src/wdm/ehci/access.h") @('#define RDCU_REG_INLINE')
+    Test-Case "EHCI header included before rdcuhost.h cannot define inline MMIO accessors" `
+        (Invoke-Script $fx "check-mmio-width.ps1") "fail" @("access.h:1:", "RDCU_REG_INLINE")
+
+    Write-Text $source @('#include "rdcuplat.h"', '#include "rdcuhost.h"')
+    Write-Text (Join-Path $fx "src/wdm/ehci/access.h") @("/* fixture */")
+    Write-Text (Join-Path $fx "src/wdm/rdcuplat.h") @('#define RDCU_REG_INLINE')
+    Test-Case "shared header staged for EHCI cannot define inline MMIO accessors" `
+        (Invoke-Script $fx "check-mmio-width.ps1") "fail" @("rdcuplat.h:1:", "RDCU_REG_INLINE")
+}
+
+if (Select-CheckGroup 45) {
+    $fx = Join-Path $runDir "vmm-dynalinks"
+    $script = "check-vmm-dynalinks.ps1"
+    $header = Join-Path $fx "src/dynalink.h"
+    Write-Text (Join-Path $fx "src/comments.c") @('/* __asm { int 20h } */',
+        '// _asm int 20h', '// Continued C comment \', '_asm int 20h',
+        'char *example = "__asm int 20h";', '_asm { ; int 20h }', '}')
+    Write-Text $header @('__asm {', '  pushad', '  int 20h', '  int 20h', '  popad', '}')
+    New-Item -ItemType Directory -Path (Join-Path $fx "scripts") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo "scripts/$script") -Destination (Join-Path $fx "scripts")
+    Test-Case "saved registers and commented-out dynalinks pass" (Invoke-Script $fx $script) "pass"
+
+    Write-Text $header @('__asm {', '  pushad', '  int 20h', '  ; popad', '  /* popad */', '}')
+    Test-Case "a dynalink in a header requires a real popad" (Invoke-Script $fx $script) "fail" @("src/dynalink.h:1:", "needs pushad and popad")
+
+    Write-Text $header @('_asm int 20h')
+    Test-Case "a single-line dynalink also needs register saves" (Invoke-Script $fx $script) "fail" @("src/dynalink.h:1:", "needs pushad and popad")
+
+    Write-Text $header @('_asm int 0x20')
+    Test-Case "the other spelling of the interrupt number also needs register saves" (Invoke-Script $fx $script) "fail" @("src/dynalink.h:1:", "needs pushad and popad")
+
+    Write-Text $header @('__asm {', '  pushad', '  popad', '  int 20h', '}')
+    Test-Case "a dynalink after popad fails" (Invoke-Script $fx $script) "fail" @("src/dynalink.h:1:", "needs pushad and popad")
+
+    Write-Text $header @('__asm {', '  pushad', '  int 20h', '  popad', '  int 20h', '}')
+    Test-Case "a second dynalink after popad fails" (Invoke-Script $fx $script) "fail" @("src/dynalink.h:1:", "needs pushad and popad")
+
+    Write-Text $header @('/* No dynalink. */')
+    $reviewed = Join-Path $fx "src/vxd/msbv/rdcumsbo.c"
+    $calls = @('_asm { int 20h }') * 4
+    Write-Text $reviewed $calls
+    Test-Case "the reviewed dynalink count passes" (Invoke-Script $fx $script) "pass"
+
+    Write-Text $reviewed ($calls + '_asm { int 20h }')
+    Test-Case "an added dynalink in a reviewed file fails" (Invoke-Script $fx $script) "fail" @("src/vxd/msbv/rdcumsbo.c:", "expected 4 reviewed int 20h calls, found 5")
 }
 
 if (Select-CheckGroup 42) {
@@ -1161,13 +1298,45 @@ if (Select-CheckGroup 3) {
 # ---- the clean tree -------------------------------------------------------------
 
 $fx = New-Fixture "clean"
+Copy-Item -LiteralPath (Join-Path $repo "scripts/md2txt.py") -Destination (Join-Path $fx "scripts/md2txt.py")
+Write-Text (Join-Path $fx "docs/using/settings.md") @("# Settings", "", "<!-- RdcUsbFixture -->")
+Write-Text (Join-Path $fx "docs/using/settings-ehci.md") @("# EHCI settings")
+$settings = Join-Path $fx "docs/using/settings.txt"
+$download = Join-Path $fx "docs/using/settings-download.txt"
+Write-Text $download @("RdcUsbFixture")
+$generatedSettings = @(
+    "RDC USB settings reference", ("=" * 26), "",
+    "Every registry setting the RDC USB drivers read, where it is, its range and",
+    "default, and what it does.", "",
+    "Settings", ("=" * 8), "",
+    ("=" * 76), "",
+    "EHCI settings", ("=" * 13))
+Write-Text $settings $generatedSettings
 $r = Invoke-Build $fx
 Test-Case "a clean tree builds, every check run" $r "pass" `
-    @("OK: text check", "OK: arrival manifest check: no arrival manifest in the tree", "no setting is read", "src/wdm holds no source yet", "no binaries built",
+    @("OK: build flags and EHCI sources keep the MMIO accessors out of line",
+      "OK: settings.txt is current", "OK: settings-download.txt names every setting", "OK: text check", "OK: arrival manifest check: no arrival manifest in the tree", "no setting is read", "src/wdm holds no source yet", "no binaries built",
       "settings: 0 names of parts not arrived (scripts\settings\not-arrived.allow), 0 sites whose value names are data (scripts\settings\data-names.allow)", "BUILD PASSED")
 Test-Case "a build that skips the self-tests warns, and its last line says they were skipped" `
     @{ Code = $r.Code; Output = $r.Output; Last = "" } "pass" @("WARNING: -SkipSelfTests")
 Test-Fact "the last line of that build is not a bare BUILD PASSED" ((@($r.Output -split "`n" | Where-Object { $_.Trim() -ne "" })[-1]) -match '^BUILD PASSED, SELF-TESTS SKIPPED')
+Write-Text $settings @("Stale settings reference")
+Test-Case "a stale settings reference stops the build at the md2txt check" `
+    (Invoke-Build $fx) "fail" @("md2txt check failed") @("lists check", "BUILD PASSED")
+Write-Text $settings $generatedSettings
+Write-Text $download @("Settings")
+Test-Case "a missing download setting stops the build at the md2txt check" `
+    (Invoke-Build $fx -CaptureStderr) "fail" `
+    @("md2txt check failed", "settings-download.txt: missing names: RdcUsbFixture") @("lists check", "BUILD PASSED")
+Write-Text $download @("RdcUsbFixture", ("x" * 300))
+Test-Case "a long download line passes the md2txt check" `
+    (Invoke-Build $fx) "pass" @("OK: settings-download.txt names every setting", "BUILD PASSED")
+# Stub the general text check so the bare-LF case exercises md2txt.
+Write-Text (Join-Path $fx "scripts/check-text.ps1") @('param([string]$Root)', 'exit 0')
+[System.IO.File]::WriteAllBytes($download, [System.Text.Encoding]::ASCII.GetBytes("RdcUsbFixture`n"))
+Test-Case "a bare LF in the download file stops the build at the md2txt check" `
+    (Invoke-Build $fx -CaptureStderr) "fail" `
+    @("md2txt check failed", "settings-download.txt: every line must end with CRLF") @("lists check", "BUILD PASSED")
 
 }
 if (Select-CheckGroup 4) {
@@ -2916,9 +3085,13 @@ Test-Case "with the driver's self-written row, the program reading the record pa
 function New-PkgFixture {
     param([string]$Name, [string[]]$X64Inf)
     $fx = New-Fixture $Name
-    foreach ($f in @("make-packages.ps1", "make-f6-floppy.ps1", "driverver.ps1", "release-scope-deny.txt", "release-scope-deny-noboot.txt", "check-98me.ps1")) {
+    foreach ($f in @("make-packages.ps1", "make-f6-floppy.ps1", "driverver.ps1", "release-scope-deny.txt", "release-scope-deny-noboot.txt", "check-98me.ps1",
+                     "repack-release.py", "verify-downloads.py")) {
         Copy-Item -LiteralPath (Join-Path $repo "scripts\$f") -Destination (Join-Path $fx "scripts\$f")
     }
+    Write-Text (Join-Path $fx "src/include/rdcu_version.h") @(
+        "#define RDCU_VERSION_MAJOR 0", "#define RDCU_VERSION_MINOR 1",
+        "#define RDCU_VERSION_PATCH 0", "#define RDCU_VERSION_BUILD 0")
     Write-Text (Join-Path $fx "src\installer\rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 0")
     # The driver disk piece's build (scripts\build-ntboot.ps1) is a stand-in that writes the three files it makes.
     Write-Text (Join-Path $fx "scripts\build-ntboot.ps1") @("param([string]`$Winwdm, [string]`$Out, [string]`$Root, [string]`$Msvc, [string]`$Ddk)",
@@ -2966,8 +3139,9 @@ function New-PkgFixture {
     Write-Text (Join-Path (Join-Path $uas "amd64") "rdcuas.sys") @("amd64 uas image")
     Write-Text (Join-Path $x64 "rdcuxhci.inf") $X64Inf
     Write-Text (Join-Path $x64 "rdcuxhci.sys") @("amd64 image")
-    Write-Text (Join-Path $fx "src\wdm\txtsetup.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "[Files.scsi.RDCUXHCI] ; the files", "driver = d1, rdcuxhci.sys, rdcuxhci", "dll    = d1, rdcuhlpr.sys", "inf    = d1, rdcuxhci.inf ; the INF")
-    Write-Text (Join-Path $fx "src\wdm\txtsetup-amd64.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "[Files.scsi.RDCUXHCI]", "driver = d1, rdcuxhci.sys, rdcuxhci", "inf    = d1, rdcuxhci.inf")
+    foreach ($name in @("txtsetup.oem", "txtsetup-amd64.oem")) {
+        Copy-Item -LiteralPath (Join-Path $repo "src/wdm/$name") -Destination (Join-Path $fx "src/wdm/$name")
+    }
     $cls = "$fx-class"
     foreach ($n in @("rdcuflp9", "rdcuflpm", "rdcuprnm", "rdcuptpm", "rdcuflpn", "rdcucdc", "rdcurnds")) {
         $signature = if ($n -in @("rdcuflp9", "rdcuflpm", "rdcuprnm", "rdcuptpm")) { 'Signature="$Chicago$"' } else { 'Signature="$Windows NT$"' }
@@ -3221,7 +3395,42 @@ Test-Case "98-up builds native staging and omits hosted output from a full build
     (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "pass" `
     @("98-me, nt-x86, nt-x64", "SHA256.TXT and zip checked", "tools\rdcutree\RDCUTR32.EXE",
       "tools\rdcutree\RDCUTR64.EXE", "tools\rdcutree\README.TXT") @("95, nt3-4, with")
+function Test-F6Kit($Fixture, $Tree) {
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $downloads = Join-Path $Fixture "out/dl"
+        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $downloads "rdcu-release.zip"))
+        try {
+            if ($zip.Entries.FullName -match '\.img$') { throw "the zip carries an image" }
+        } finally { $zip.Dispose() }
+        if (Get-ChildItem -LiteralPath $Tree -File -Recurse -Filter "*.img") { throw "the tree carries an image" }
+        if (Get-Content -LiteralPath (Join-Path $Tree "SHA256.TXT") | Where-Object { $_ -match '\.img$' }) {
+            throw "SHA256.TXT lists an image"
+        }
+        . (Join-Path $Fixture "scripts/driverver.ps1")
+        $version = Get-WindowsVersion $Fixture
+        foreach ($arch in @("x86", "x64")) {
+            $name = "rdc-usb-f6-2kxp-$arch-$version.img"
+            $file = Join-Path $downloads "f6/release/$name"
+            $hash = (Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ([IO.File]::ReadAllText("$file.sha256") -cne "$hash  $name`r`n") { throw "wrong $name.sha256" }
+        }
+        return @{ Code = 0; Output = "" }
+    } catch { return @{ Code = 1; Output = "$_" } }
+}
+
 $scopeDownload = Join-Path $scopeFixture "out/dl/base/release"
+Test-Case "98-up writes both F6 images beside the zip" `
+    (Test-F6Kit $scopeFixture $scopeDownload) "pass"
+foreach ($family in @("nt-x86", "nt-x64")) {
+    $template = if ($family -eq "nt-x86") { "txtsetup.oem" } else { "txtsetup-amd64.oem" }
+    $oem = Join-Path $scopeDownload "$family/txtsetup.oem"
+    # Case count: 2
+    Test-Fact "98-up carries the $family F6 description byte for byte" (
+        (Test-Path -LiteralPath $oem -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $oem).Hash -eq
+            (Get-FileHash -LiteralPath (Join-Path $scopeFixture "src/wdm/$template")).Hash)
+}
 Test-Fact "98-up omits the early wizard" (-not (Test-Path -LiteralPath (Join-Path $scopeDownload "tools/rdcuinst/RDCUWZ31.EXE")))
 $sharedInf = [IO.File]::ReadAllText((Join-Path $scopeDownload '98-me/rdcuxhci.inf'))
 $feDownload = [IO.File]::ReadAllText((Join-Path $scopeDownload '98-me/fe/rdcuxhci.inf'))
@@ -3240,6 +3449,14 @@ $expectedFe = $expectedFe -creplace '(?m)^; This section keeps usbui\.dll[^\r\n]
     "; The NT 5.x path is the undecorated models section, which the driver`r`n; store leaves out when"
 Test-Fact "the first edition INF differs only at the usbui.dll edits" `
     ([string]::Equals($feDownload, $expectedFe, [StringComparison]::Ordinal))
+$oemStage = Join-Path $scopeFixture "out/pkg/release/nt-x86/txtsetup.oem"
+$oemBytes = [IO.File]::ReadAllBytes($oemStage)
+try {
+    [IO.File]::AppendAllText($oemStage, "# changed" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    Test-Case "98-up rejects a staged F6 description that differs from its template" `
+        (Invoke-Script $scopeFixture "make-packages.ps1" ($scopeArgs + @("-CheckDownloads"))) "fail" `
+        @("nt-x86\txtsetup.oem differs from the package's")
+} finally { [IO.File]::WriteAllBytes($oemStage, $oemBytes) }
 $feStage = Join-Path $scopeFixture 'out/pkg/release/98-me/fe/rdcuxhci.inf'
 $feBytes = [IO.File]::ReadAllBytes($feStage)
 try {
@@ -3248,35 +3465,23 @@ try {
         (Invoke-Script $scopeFixture "make-packages.ps1" ($scopeArgs + @("-CheckDownloads"))) "fail" `
         @("98-me/fe/rdcuxhci.inf: differs from the expected first edition INF")
 } finally { [IO.File]::WriteAllBytes($feStage, $feBytes) }
-function Write-VerifierZip([string]$Tree, [string]$Zip) {
-    Write-TreeSums $Tree
-    $archive = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($file in Get-ChildItem -LiteralPath $Tree -Recurse -File) {
-            $rel = $file.FullName.Substring($Tree.Length + 1).Replace('\', '/')
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $rel)
-        }
-    } finally { $archive.Dispose() }
-}
-
-function Invoke-DownloadVerifier([string]$InputDir, [string]$Destination, [string]$Version, [string]$Scope) {
-    $ErrorActionPreference = "Continue"
-    $lines = & python -I -B (Join-Path $repo "scripts/verify-downloads.py") $InputDir $Destination --version $Version --release-scope $Scope 2>&1
-    return @{ Code = $LASTEXITCODE; Output = ($lines -join "`n") }
-}
-
 # Rebuild SHA256.TXT after removing the variant so the ZIP and manifest
 # agree. Exercise the standalone verifier with each release scope.
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$historicalGuide = "releases/0.1.5.0/INTEGRATE.TXT"
+$guideBytes = [IO.File]::ReadAllBytes((Join-Path $repo $historicalGuide))
+Write-Binary (Join-Path $scopeFixture $historicalGuide) $guideBytes
 foreach ($scope in @("98-up", "full")) {
     $verifyInput = Join-Path $runDir "verify-fe-$scope"
     $verifyTree = Join-Path $verifyInput "payload"
     [void](New-Item -ItemType Directory -Path $verifyInput)
     Copy-Item -LiteralPath $scopeDownload -Destination $verifyTree -Recurse -Force
-    foreach ($name in @("readme.txt", "license", "license-docs.md", "integrate.txt")) {
+    Remove-Item -LiteralPath (Join-Path $verifyTree "nt-x86/txtsetup.oem"), (Join-Path $verifyTree "nt-x64/txtsetup.oem")
+    foreach ($name in @("readme.txt", "license", "license-docs.md")) {
         Write-Text (Join-Path $verifyTree $name) @("fixture")
     }
+    Write-Binary (Join-Path $verifyTree "integrate.txt") $guideBytes
     if ($scope -eq "full") {
         Write-Text (Join-Path $verifyTree "boot/readme.txt") @("fixture")
         # A full download carries Windows 95 and NT 3.1 to 4.0 (the
@@ -3294,15 +3499,15 @@ foreach ($scope in @("98-up", "full")) {
     $verifyZip = Join-Path $verifyInput "rdc-usb-windows-0.1.5.0.zip"
     Write-VerifierZip $verifyTree $verifyZip
     # Case count: 2
-    Test-Case "$scope verifier accepts the ZIP with the first edition INF" `
-        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "complete") "0.1.5.0" $scope) "pass"
+    Test-Case "$scope verifier accepts the ZIP with the first edition INF and historical integration guide" `
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "complete") "0.1.5.0" $scope $scopeFixture) "pass"
 
     Remove-Item -LiteralPath (Join-Path $verifyTree "98-me/fe/rdcuxhci.inf")
     Remove-Item -LiteralPath $verifyZip
     Write-VerifierZip $verifyTree $verifyZip
     # Case count: 2
     Test-Case "$scope verifier rejects a ZIP and manifest missing the first edition INF" `
-        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "incomplete") "0.1.5.0" $scope) "fail" `
+        (Invoke-DownloadVerifier $verifyInput (Join-Path $verifyInput "incomplete") "0.1.5.0" $scope $scopeFixture) "fail" `
         @("Incomplete release base", "98-me/fe/rdcuxhci.inf")
     # The earlier downloads keep the UAS set under usbdrv/uas/ (verifier,
     # UAS_EARLIER); fixture trees of that layout are rebuilt from this one.
@@ -3541,6 +3746,15 @@ Test-Case "noboot packages the older systems and the early wizard, with the comp
     (Invoke-Script $scopeFixture "make-packages.ps1" $nobootArgs) "pass" `
     @("98-me, nt-x86, nt-x64, 95, nt3-4, with", "SHA256.TXT and zip checked", "tools\rdcutree\RDCUTR31.EXE")
 $nobootDownload = Join-Path $scopeFixture "out/dl/base/release"
+foreach ($family in @("nt-x86", "nt-x64")) {
+    $template = if ($family -eq "nt-x86") { "txtsetup.oem" } else { "txtsetup-amd64.oem" }
+    $oem = Join-Path $nobootDownload "$family/txtsetup.oem"
+    # Case count: 2
+    Test-Fact "noboot carries the $family F6 description byte for byte" (
+        (Test-Path -LiteralPath $oem -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $oem).Hash -eq
+            (Get-FileHash -LiteralPath (Join-Path $scopeFixture "src/wdm/$template")).Hash)
+}
 Test-Fact "noboot keeps 95 and nt3-4 and the early wizard and has no BOOT folder" (
     (Test-Path -LiteralPath (Join-Path $nobootDownload "95") -PathType Container) -and
     (Test-Path -LiteralPath (Join-Path $nobootDownload "nt3-4") -PathType Container) -and
@@ -3548,6 +3762,8 @@ Test-Fact "noboot keeps 95 and nt3-4 and the early wizard and has no BOOT folder
     (Test-Path -LiteralPath (Join-Path $nobootDownload "tools/rdcuinst/RDCUWZ31.EXE") -PathType Leaf) -and
     -not (Test-Path -LiteralPath (Join-Path $nobootDownload "BOOT")) -and
     (Test-Path -LiteralPath (Join-Path $scopeFixture "out/dl/rdcu-release.zip") -PathType Leaf))
+Test-Case "noboot writes both F6 images beside the zip" `
+    (Test-F6Kit $scopeFixture $nobootDownload) "pass"
 $nobootReadme = [IO.File]::ReadAllText((Join-Path $scopeFixture "out/pkg/release/tools/rdcuinst/README.TXT"))
 $nobootBat = [IO.File]::ReadAllText((Join-Path $scopeFixture "out/pkg/release/INSTALL.BAT"))
 Test-Fact "noboot README keeps the Windows 95 instructions" `
@@ -3564,11 +3780,38 @@ Remove-Item -LiteralPath (Join-Path $nobootDownload "BOOT") -Recurse -Force
 Write-TreeSums $nobootDownload
 Test-Case "noboot accepts the carried older systems in its downloads check" `
     (Invoke-Script $scopeFixture "make-packages.ps1" ($nobootArgs + @("-CheckDownloads"))) "pass"
+$imageDir = Join-Path $scopeFixture "out/dl/f6/release"
+foreach ($name in @("OTHER.IMG", "OTHER.IMG.SHA256", "extra/stray.img")) {
+    $stray = Join-Path $imageDir $name
+    Write-Text $stray @("unexpected download")
+    # Case count: 3
+    Test-Case "noboot detects $name beside the F6 downloads" `
+        (Invoke-Script $scopeFixture "make-packages.ps1" ($nobootArgs + @("-CheckDownloads"))) "fail" `
+        @("Unexpected floppy image", $name)
+    Remove-Item -LiteralPath $stray
+}
 $nobootDeny = [IO.File]::ReadAllText((Join-Path $repo "scripts/release-scope-deny-noboot.txt"))
 Test-Fact "noboot permits the 95 payload" ("95/rdcuxhci.inf" -notmatch $nobootDeny)
 Test-Fact "noboot permits the nt3-4 payload" ("nt3-4/rdcuxhci.inf" -notmatch $nobootDeny)
 Test-Fact "noboot permits a class file for Windows 95 and NT 3.1 to 4.0" (("USBDRV/printer/95/rdcuprn.sys" -notmatch $nobootDeny) -and ("USBDRV/serial/nt3-4/rdcuser.sys" -notmatch $nobootDeny))
 Test-Fact "noboot permits the storage set in 95 and nt3-4 (record 0072, section 2.5)" (("95/rdcumsc.sys" -notmatch $nobootDeny) -and ("95/rdcumsio.pdr" -notmatch $nobootDeny) -and ("nt3-4/rdcumscw.inf" -notmatch $nobootDeny))
+foreach ($scope in @("98-up", "noboot")) {
+    $denyFile = if ($scope -eq "98-up") { "release-scope-deny.txt" } else { "release-scope-deny-noboot.txt" }
+    $deny = [IO.File]::ReadAllText((Join-Path $repo "scripts/$denyFile"))
+    # Case count: 2
+    Test-Fact "$scope permits the two family F6 descriptions" (
+        ("nt-x86/txtsetup.oem" -notmatch $deny) -and ("NT-X64/TXTSETUP.OEM" -notmatch $deny))
+    foreach ($image in @("rdcuf632.img", "RDCUF664.IMG", "rdc-usb-f6-2kxp-x86-0.1.9.0.img", "rdc-usb-f6-2kxp-x64-0.1.9.0.img",
+                         "BOOT/IMAGES/RDCUXP.IMG", "nt-x86/rdcuf632.img", "USBDRV/hid/any.img", "rdcu-f6-x86.img")) {
+        # Case count: 16
+        Test-Fact "$scope rejects $image" ($image -match $deny)
+    }
+    foreach ($stray in @("txtsetup.oem", "98-me/txtsetup.oem", "95/txtsetup.oem", "nt3-4/txtsetup.oem",
+                         "cm/txtsetup.oem", "USBDRV/hid/nt-x86/txtsetup.oem", "BOOT/SETUP-NT/X86/TXTSETUP.OEM")) {
+        # Case count: 14
+        Test-Fact "$scope rejects $stray" ($stray -match $deny)
+    }
+}
 Test-Fact "noboot rejects BOOT payload" ("BOOT/SETUP-NT/NT4X/TXTSETUP.OEM" -match $nobootDeny)
 # The six NT floppy images and RDCUDISK.SYS are boot media wherever they are.
 foreach ($bootName in @("RDCUNT4.IMG", "RDCUNT35.IMG", "RDCUNT31.IMG", "RDCUNT4X.IMG", "RDCUN35X.IMG", "RDCUN31X.IMG", "RDCUDISK.SYS")) {
@@ -3584,6 +3827,14 @@ Test-Case "noboot detects an NT floppy image outside BOOT in its downloads check
     @("legacy payload under noboot: tools/rdcuinst/RDCUNT4X.IMG")
 Remove-Item -LiteralPath $nobootImage
 Write-TreeSums $nobootDownload
+
+$strayF6 = Join-Path $imageDir "stray.img"
+try {
+    Write-Text $strayF6 @("stray image")
+    Test-Case "a kit build refuses a stray image already in its destination" `
+        (Invoke-Script $scopeFixture "make-packages.ps1" $nobootArgs) "fail" `
+        @("Unexpected floppy image in", "stray.img", "F6 images failed")
+} finally { Remove-Item -LiteralPath $strayF6 }
 
 
 }
@@ -4764,6 +5015,11 @@ Test-Case "the UAS import check ignores a stale list in the class folder" (Invok
 $fx = New-PkgFixture "pkg-header-comment" ($infHead + @("[SourceDisksFiles.amd64] ; the amd64 files", "rdcuxhci.sys = 1", "rdcumiss.sys = 1"))
 Test-Case "a file named under a section header with a comment, missing from its folder, stops the packaging" (Invoke-Packages $fx) "fail" `
     @("nt-x64: its INF or txtsetup.oem names rdcumiss.sys, which is not in the folder")
+$fx = New-PkgFixture "pkg-missing-f6-tag" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
+$oem = Join-Path $fx "src/wdm/txtsetup-amd64.oem"
+$badTag = [IO.File]::ReadAllText($oem).Replace('\rdcuxhci.sys,', '\missing.sys,')
+[IO.File]::WriteAllText($oem, $badTag, [Text.Encoding]::ASCII)
+Test-Case "packaging checks the F6 disk tag independently of its file list" (Invoke-Packages $fx) "fail" @("nt-x64/txtsetup.oem names missing d1 tag file missing.sys")
 $fx = New-PkgFixture "pkg-next-header-comment" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1 ; the image", "[Strings] ; the strings", "Disk = `"RDC; USB Driver Disk`""))
 Test-Case "a following section header with a comment ends the section: its entries are not taken for files" (Invoke-Packages $fx) "pass" `
     @("nt-x64\rdcuxhci.sys") @("names Disk")
@@ -4910,19 +5166,26 @@ $avImages = @("rdcuaud.sys", "rdcumidi.sys")
 $avNtInfs = @("rdcuauwn.inf", "rdcumdwn.inf")
 $av95Infs = @("rdcuau95.inf", "rdcumd95.inf")
 $avError = "95 and nt3-4: incomplete audio and MIDI set or wrong class commit"
+
+# Stamp the audio INFs and make kit sidecars with the same version on every run.
+. (Join-Path $repo "scripts\driverver.ps1")
+$avHeader = "src\include\rdcu_version.h"
+Write-Text (Join-Path $fx $avHeader) (Get-Content -LiteralPath (Join-Path $repo $avHeader))
+$avVersion = [regex]::Escape((Get-WindowsVersion $fx))
+
 # Without the installer's source in the tree each file goes flat in the folders
 # of the systems that read it: the images in both, the NT INFs in nt3-4\, the
 # Windows 95 INFs in 95\.
 $avPaths = @(($avImages) | ForEach-Object { "95\$_"; "nt3-4\$_" })
 $avPaths += @($avNtInfs | ForEach-Object { "nt3-4\$_" })
 $avPaths += @($av95Infs | ForEach-Object { "95\$_" })
-Test-Case "absent audio set is omitted from both routes" (Invoke-Packages $fx) "pass" @() $avPaths
+Test-Case "packaging succeeds without audio" (Invoke-Packages $fx) "pass"
+foreach ($path in $avPaths) {
+    # Case count: 8
+    Test-Fact "absent audio set leaves no $path" (-not (Test-Path -LiteralPath (Join-Path $avPkg $path)))
+}
 Test-Fact "absent audio set creates no Windows 95 audio folder" (-not (Test-Path -LiteralPath (Join-Path $avPkg "95\audio95")) -and -not (Test-Path -LiteralPath (Join-Path $avPkg "winwdm")))
 
-. (Join-Path $repo "scripts\driverver.ps1")
-$avHeader = "src\include\rdcu_version.h"
-Write-Text (Join-Path $fx $avHeader) (Get-Content -LiteralPath (Join-Path $repo $avHeader))
-$avVersion = [regex]::Escape((Get-WindowsVersion $fx))
 foreach ($name in $av95Infs) {
     $dest = Join-Path $fx "src\wdm\class\$name"
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest))
@@ -5474,38 +5737,63 @@ Test-Case "an RDCUQUAL program of no bytes stops the packaging" $r "fail" @("too
 }
 if (Select-CheckGroup 27) {
 # The floppy takes the catalog an INF names by a quoted value with a comment.
-$fx = New-PkgFixture "floppy-quoted-catalog" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
+$f6Builder = Join-Path $repo "scripts/make-f6-floppy.ps1"
+$fx = Join-Path $runDir "floppy-quoted-catalog"
 $pk = Join-Path $fx "nt-x64"
 Write-Text (Join-Path $pk "txtsetup.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "[Files.scsi.RDCUXHCI]", "driver = d1, rdcuxhci.sys, rdcuxhci", "inf    = d1, rdcuxhci.inf")
 Write-Text (Join-Path $pk "rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"", "CatalogFile.NTamd64 = `"rdcuxhci.cat`" ; the catalog")
 Write-Text (Join-Path $pk "rdcuxhci.sys") @("amd64 image")
 Write-Text (Join-Path $pk "rdcuxhci.cat") @("catalog")
 Write-Text (Join-Path $pk "rdcuflpn.inf") @("[Version]")
-$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\make-f6-floppy.ps1") -Package $pk -Out (Join-Path $fx "f6.img")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder -Package $pk -Out (Join-Path $fx "f6.img")
 Test-Case "the F6 floppy holds the catalog its INF names by a quoted value with a comment, and no class INF" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "pass" `
     @("f6.img, 4 files")
 
 # The 32-bit floppy's disk d2: the four files of the user's own CD, named
 # by -CdI386 and required with it; never in a package (stand-ins here).
-$fx = New-PkgFixture "floppy-d2" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys = 1"))
+$fx = Join-Path $runDir "floppy-d2"
 $pk = Join-Path $fx "nt-x86"
-Write-Text (Join-Path $pk "txtsetup.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "d2 = `"CD files`", \usbd.sy_, \", "[Files.scsi.RDCUXW2K]", "driver = d1, rdcuxhci.sys, rdcuxhci", "inf    = d1, rdcuxhci.inf", "driver = d2, usbstor.sys, usbstor")
+Write-Text (Join-Path $pk "txtsetup.oem") @("[Disks]", "d1 = `"disk`", \rdcuxhci.sys, \", "d2 = `"CD files`", \usbd.sy_, \", "[Files.scsi.RDCUXW2K]", "driver = d1, rdcuxhci.sys, rdcuxhci", "dll = d1, rdcuhlpr.sys", "inf    = d1, rdcuxhci.inf", "driver = d2, usbstor.sys, usbstor")
 Write-Text (Join-Path $pk "rdcuxhci.inf") @("[Version]", "Signature=`"`$Windows NT`$`"")
 Write-Text (Join-Path $pk "rdcuxhci.sys") @("x86 image")
+Write-Text (Join-Path $pk "rdcuhlpr.sys") @("x86 helper")
 $cd = Join-Path $fx "cd\I386"
 foreach ($n in @("USBD.SY_", "HIDCLASS.SY_", "HIDPARSE.SY_")) { Write-Text (Join-Path $cd $n) @("stand-in $n") }
-$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\make-f6-floppy.ps1") -Package $pk -Out (Join-Path $fx "f6.img")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder -Package $pk -Out (Join-Path $fx "f6.img")
 Test-Case "a floppy with a disk d2 is not made without -CdI386" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" `
     @("the four files of the Windows CD its default choice RDCUXW2K takes")
-$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\make-f6-floppy.ps1") -Package $pk -Out (Join-Path $fx "f6.img") -CdI386 $cd
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder -Package $pk -Out (Join-Path $fx "f6.img") -CdI386 $cd
 Test-Case "a CD folder without USBSTOR.SY_ stops the 32-bit floppy" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" `
     @("no USBSTOR.SY_ in")
 Write-Text (Join-Path $cd "USBSTOR.SY_") @("stand-in USBSTOR.SY_")
-$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\make-f6-floppy.ps1") -Package $pk -Out (Join-Path $fx "f6.img") -CdI386 $cd
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder -Package $pk -Out (Join-Path $fx "f6.img") -CdI386 $cd
 Test-Case "the 32-bit floppy holds the four files of the CD folder" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "pass" `
-    @("f6.img, 7 files")
+    @("f6.img, 8 files")
 Test-Fact "the four files of the CD are not put in the package folder" `
     (@(Get-ChildItem -LiteralPath $pk -File | Where-Object { $_.Name -like "*.SY_" }).Count -eq 0)
+
+$f6Args = @("-Package", $pk, "-Out", (Join-Path $fx "release.img"), "-NoCdFiles")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args
+Test-Case "release x86 floppy leaves space for the CD files" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "pass" @("release.img, 4 files", "bytes free")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args -CdI386 $cd
+Test-Case "release x86 floppy refuses -CdI386" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" @("mutually exclusive")
+$inf = Join-Path $pk "rdcuxhci.inf"
+Write-Text $inf @("[Version]", "CatalogFile.NTamd64=rdcuxhci.cat")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args
+Test-Case "the x86 F6 floppy ignores an AMD64-only catalog" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "pass" @("release.img, 4 files")
+Write-Text $inf @("[Version]", "CatalogFile.NTx86=rdcuxhci.cat")
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args
+Test-Case "the x86 F6 floppy rejects an effective x86 catalog" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" @("unexpected catalog")
+Write-Text $inf @("[Version]")
+$oemPath = Join-Path $pk "txtsetup.oem"
+$oemWithD2 = [IO.File]::ReadAllBytes($oemPath)
+Write-Text $oemPath @([IO.File]::ReadAllLines($oemPath) | Where-Object { $_ -notmatch "^d2\s*=" })
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args
+Test-Case "release floppy requires disk d2" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" @("requires a disk d2")
+[IO.File]::WriteAllBytes($oemPath, $oemWithD2)
+Write-Binary (Join-Path $pk "rdcuxhci.sys") (New-Object byte[] (1350 * 1024))
+$out = & $powershell -NoProfile -ExecutionPolicy Bypass -File $f6Builder @f6Args
+Test-Case "release x86 floppy refuses insufficient space" @{ Code = $LASTEXITCODE; Output = (@($out) -join "`n") } "fail" @("131072 free bytes")
 
 # The tree's own 32-bit floppy (design record 0058, question 1256): RDCUXW2K
 # carries the x86 helper on a driver line with a service name and no
@@ -6024,9 +6312,19 @@ if (Select-CheckGroup 33) {
 
 # The check's own altered-copy cases, run against the repository's two files.
 $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+function Test-F6MutationSummary([string]$Output) {
+    return $Output -match '(?m)^check-f6-oem self-test: [1-9][0-9]* altered copies, 0 not caught; the tree''s own inputs pass$' -and
+           $Output -match '(?m)^check-f6-oem package self-test: [1-9][0-9]* mutations, 0 not caught$'
+}
+$sourceSummary = "check-f6-oem self-test: 1 altered copies, 0 not caught; the tree's own inputs pass"
+$packageSummary = "check-f6-oem package self-test: 1 mutations, 0 not caught"
+Test-Fact "the F6 summary requires source mutations" (
+    -not (Test-F6MutationSummary ($sourceSummary.Replace("1 altered", "0 altered") + "`n" + $packageSummary)))
+Test-Fact "the F6 summary requires package mutations" (
+    -not (Test-F6MutationSummary ($sourceSummary + "`n" + $packageSummary.Replace("1 mutations", "0 mutations"))))
 $out = @(& $python "-I" (Join-Path $repo "scripts\check-f6-oem.py") "--self-test" | ForEach-Object { "$_" })
-Test-Case "the F6 check's self-test catches its fifteen altered copies" @{ Code = $LASTEXITCODE; Output = ($out -join "`n") } "pass" `
-    @("check-f6-oem self-test: 15 altered copies, 0 not caught", "the tree's own inputs pass")
+Test-Fact "the F6 self-test catches every source and package mutation" (
+    $LASTEXITCODE -eq 0 -and (Test-F6MutationSummary ($out -join "`n")))
 
 $out = @(& $python "-I" "-B" (Join-Path $repo "scripts\check-ntboot.py") "--self-test" | ForEach-Object { "$_" })
 Test-Case "the NT boot check's self-test passes" @{ Code = $LASTEXITCODE; Output = ($out -join "`n") } "pass" `
@@ -6038,39 +6336,9 @@ Test-Case "the NT boot check's self-test passes" @{ Code = $LASTEXITCODE; Output
 # which reads src\wdm's two files from the fixture's own root.
 function Write-F6Oem {
     param([string]$Fixture)
-    Write-Text (Join-Path $Fixture "src\wdm\txtsetup.oem") @(
-        "[Disks]",
-        'd1 = "RDC USB 3 Driver Disk (32-bit)", \rdcuxhci.sys, \',
-        'd2 = "imports from the CD", \usbd.sy_, \',
-        "[Defaults]",
-        "scsi = RDCUXW2K",
-        "[scsi]",
-        'RDCUXHCI = "RDC USB 3 Controller (32-bit Windows 2000/XP)"',
-        'RDCUXW2K = "RDC USB 3 Controller (2000/XP, files from CD)"',
-        "[Files.scsi.RDCUXHCI]",
-        "driver = d1, rdcuxhci.sys, rdcuxhci",
-        "[Files.scsi.RDCUXW2K]",
-        "driver = d1, rdcuxhci.sys, rdcuxhci",
-        "driver = d2, usbd.sys, usbd",
-        "driver = d2, hidclass.sys, hidclass",
-        "driver = d2, hidparse.sys, hidparse",
-        "driver = d2, usbstor.sys, usbstor",
-        "[Config.usbd]",
-        'value = "", Start, REG_DWORD, 3',
-        "[Config.hidclass]",
-        'value = "", Start, REG_DWORD, 3',
-        "[Config.hidparse]",
-        'value = "", Start, REG_DWORD, 3')
-    Write-Text (Join-Path $Fixture "src\wdm\txtsetup-amd64.oem") @(
-        "[Disks]",
-        'd1 = "RDC USB 3 Driver Disk (x64)", \rdcuxhci.sys, \',
-        "[Defaults]",
-        "scsi = RDCUXHCI",
-        "[scsi]",
-        'RDCUXHCI = "RDC USB 3 Controller (Windows XP x64)"',
-        "[Files.scsi.RDCUXHCI]",
-        "driver = d1, rdcuxhci.sys, rdcuxhci",
-        "inf    = d1, rdcuxhci.inf")
+    foreach ($name in @("txtsetup.oem", "txtsetup-amd64.oem")) {
+        Copy-Item -LiteralPath (Join-Path $repo "src/wdm/$name") -Destination (Join-Path $Fixture "src/wdm/$name")
+    }
 }
 
 $fx = New-Fixture "f6-valid"
@@ -6084,7 +6352,7 @@ $oem32 = Join-Path $fx "src\wdm\txtsetup.oem"
 $oemText = [System.IO.File]::ReadAllText($oem32)
 [System.IO.File]::WriteAllBytes($oem32, [System.Text.Encoding]::ASCII.GetBytes($oemText.Replace("driver = d2, usbd.sys, usbd", "driver = d2, usbd.sys,")))
 Test-Case "an import copy whose service key is empty stops the build at the F6 check" (Invoke-Build $fx) "fail" `
-    @("== F6 check", "usbd.sys is ('d2', ''), not ('d2', 'usbd')") @($folderStep, "BUILD PASSED")
+    @("== F6 check", "[Files.scsi.RDCUXW2K] must contain these directives", "driver = d2, usbd.sys,") @($folderStep, "BUILD PASSED")
 
 }
 if (Select-CheckGroup 34) {

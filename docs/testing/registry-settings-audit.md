@@ -23,6 +23,7 @@ Every value a driver here reads that RDC USB Settings shows is not listed again;
 |---|---|---|---|---|---|---|
 | `RdcUsbXhciCommandTimeoutMs` | driver key; machine key wins | `DWORD` | `5000` | `1000` to `60000`; outside it, the default | 98 SE to 10 (95 and NT 3.1 to 4.0 by `rdcuxhcw.inf`) | Show (advanced, controller start). It has no row of Setup's table; it is read as the driver-key rows are, so it fits them as they are. |
 | `RdcUsbUasPerf` | driver key; machine key wins | `DWORD` | `0` (off) | `0` off, nonzero on | 98 SE to 10 by `rdcuxhci.inf` and `rdcuxhci-amd64.inf`; 95 and NT 3.1 to 4.0 under rdc-winwdm by `rdcuxhcw.inf` (a later release); the counters' reading in the class drivers on 98 SE and ME alone | Show (advanced, controller start), with a note that the controller INFs write `0` in each controller's driver key without replacing a value, while each install or update of the storage and UAS drivers writes the machine key's value as `0` (four zero bytes of `REG_BINARY`, no noclobber, on purpose): the storage INFs `rdcumsc.inf` and `rdcurtsm.inf` on 98 SE and ME, and `rdcuas.inf` on 98 SE and ME and on NT alike. Or registry-only as a speed-kit diagnostic (design record 0247). |
+| `RdcUsbXhciUasMapPump` | driver key; machine key wins | `DWORD` (four-byte binary on the legacy INF path) | `0` (off) | `0` off, nonzero on | xHCI controller start, same driver-key INF sections as `RdcUsbUasPerf` | Registry-only test setting (design record 0268). |
 
 ### The USB 2.0 controller driver, `rdcuehci.sys`
 

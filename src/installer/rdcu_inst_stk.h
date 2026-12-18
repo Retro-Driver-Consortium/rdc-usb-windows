@@ -67,6 +67,8 @@ typedef struct STK_FACTS {
     const char *Service;    /* 2000 to 10: its Service value; 98 SE and
                                ME: the driver key's NTMPDriver without
                                its extension; "" none                   */
+    const char *Provider;   /* the bound driver, NULL or "" if unknown */
+    const char *Inf;
     int FileState;          /* 98 SE and ME: the NTMPDriver file in
                                SYSTEM32\DRIVERS: 1 there, 0 not, -1 not
                                read. Not used on 2000 to 10             */
@@ -77,6 +79,7 @@ typedef struct STK_ENV {
     int Nt;                 /* 1: 2000 to 10; 0: 98 SE and ME           */
     int Win2000;            /* 1: Windows 2000                          */
     int OwnXhci;            /* 1: native USBXHCI or known Microsoft backport */
+    int XhciBackport;       /* OwnXhci came from a Windows 7 backport   */
     int Is98se;
     /* 98 SE: the classifier's reading (rdcu_inst_nusb.h), so that the two
      * never disagree: whose bytes UHCD.SYS, OPENHCI.SYS and USBEHCI.SYS
@@ -101,6 +104,9 @@ typedef struct STK_CTRL {
     unsigned long Problem;
     int FileGone;           /* 98 SE, ME: started with its file gone    */
     char Driver[STK_NAME_CHARS];    /* the service or file, for the texts */
+    char Provider[64];
+    char Inf[64];
+    int Backport;
 } STK_CTRL;
 
 void inst_stk_classify(const STK_FACTS *f, const STK_ENV *env, STK_CTRL *c);
@@ -239,11 +245,19 @@ typedef struct STK_BOX {
     unsigned long Problem;          /* of the first failed one          */
     char Driver[STK_NAME_CHARS];    /* the other driver's name, or the
                                        failed one's                     */
+    int Backport;
+    char Provider[64];
+    char Inf[64];
 } STK_BOX;
 
 /* The box of one type over n controllers (those of other types and those
  * not present are passed over). */
 void inst_stk_box(const STK_CTRL *c, int n, int type, STK_BOX *b);
+
+/* Whether a tick leaves the controllers on their current drivers. */
+int inst_stk_keeps(const STK_BOX *b);
+const char *inst_stk_found_none_text(int keeps);
+const char *inst_stk_found_none_plan(int keeps);
 
 /* Windows NT 3.1 to 4.0 (design record 0002, section 8.8; roadmap question
  * 71). Nothing of the system's lists a USB controller or says who holds
@@ -618,6 +632,7 @@ int inst_stk_cache_answer(const int *each, int n);
 /* The texts (design record 0002, section 11). */
 /* The box's label: within 70 characters. "" for STK_B_NONE. */
 void inst_stk_label(const STK_BOX *b, char *out, size_t cap);
+/* The full label, wrapped to INST_WARN_COLUMNS without a final newline. */
 void inst_stk_console_label(const STK_BOX *b, char *out, size_t cap);
 /* The log's line for one controller (id its instance id) and for a type. */
 void inst_stk_ctrl_line(const char *id, const STK_CTRL *c, char *out,

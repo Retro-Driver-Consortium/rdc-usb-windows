@@ -740,7 +740,7 @@ static PHCD_URB_XFER hcdUxAlloc(const HCD_IO_REQUEST *req, PVOID urb,
  */
 NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
                      PHCD_DEVICE_PDO pdo, PIRP irp, PVOID urb,
-                     const HCD_IO_REQUEST *req,
+                     const HCD_IO_REQUEST *req, ULONG pumpCandidate,
                      const XHCI_XSTAT_STAMP *dispatch)
 {
     PHCD_URB_XFER u;
@@ -868,6 +868,7 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         u->ParkParent = parent;
         u->MaxPacket = maxPacket;
         u->PipeType = pipeType;
+        u->PumpOk = pumpCandidate && pipeType == XHCI_PIPE_XFER_BULK;
         u->PipeIn = pipeIn;
         u->Limit = limit;
         u->X.Xfer.Context = u;

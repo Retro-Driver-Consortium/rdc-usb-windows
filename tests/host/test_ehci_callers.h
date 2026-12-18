@@ -55,7 +55,9 @@ typedef struct _CASE_EXT {
     BOOLEAN FirstCmdValid;
     BOOLEAN PciKnown, StartHeaderValid, ShutStopped, PowerFailed;
     ULONG IrqPreference, IntVector, IntIrql, IntMode, IntAffinity;
-    BOOLEAN IntGranted, IntMessage, IntShared, IntDxDropped;
+    NTSTATUS IntConnectFailure;
+    BOOLEAN IntLineRequired;
+    BOOLEAN IntGranted, IntMessage, IntShared, IntDxDropped, IntLineRefused;
     BOOLEAN IntSilent, IntPowerBusy, IntRestoreOwed;
     BOOLEAN IntSnapshotFailed, IntContainmentDeferred;
     RDCU_EHCI_IRQ_STALE IntStale;
@@ -267,21 +269,29 @@ static void CasePowerWork(PIRP irp)
     CaseWorkRan();
 }
 
-static BOOLEAN (*CaseReturnLine)(PRDCU_EHCI_EXT);
+static ULONG (*CaseReturnLine)(PRDCU_EHCI_EXT);
 static void (*CaseDropLine)(PRDCU_EHCI_EXT);
-static unsigned int CaseWakeGone, PowerInvalidates;
+static int (*CaseSuspendHost)(PRDCU_EHCI_EXT);
+static BOOLEAN (*CaseWakeHost)(PRDCU_EHCI_EXT, int);
+static void (*CaseRunPowerSteps)(PRDCU_EHCI_EXT, const UCHAR *, int, ULONG, const char *, int);
+static unsigned int CaseWakeGone, CaseWakeStop, PowerInvalidates;
 
-#define IntReturnFromDx(ext) (CaseReturnLine == NULL || CaseReturnLine(ext))
+#define IntReturnFromDx(ext) (CaseReturnLine == NULL ? EHCI_HEADER_GOOD : CaseReturnLine(ext))
 
 static BOOLEAN CaseWake(PRDCU_EHCI_EXT ext, int gate)
 {
     CHECK(CoreState.Held && CoreOwner == KeGetCurrentThread(), "wake owns the gate");
+    if (CaseWakeHost != NULL) {
+        return CaseWakeHost(ext, gate);
+    }
     if (gate == RDCU_EHCI_WAKE_GONE) {
         CaseWakeGone++;
+    } else if (gate == RDCU_EHCI_WAKE_STOP) {
+        CaseWakeStop++;
     }
     ext->SleepStopped = ext->Suspended = FALSE;
     CaseWorkRan();
-    return gate == RDCU_EHCI_WAKE_GONE;
+    return gate == RDCU_EHCI_WAKE_GONE || gate == RDCU_EHCI_WAKE_STOP;
 }
 static void CaseCoreLeave(void)
 {
@@ -304,7 +314,7 @@ static void WorkAll(void);
 #define ShutStop(ext) ((void)(ext), CasePowerWork(CasePowerIrp))
 #define SleepStop(ext) ((void)(ext), CasePowerWork(CasePowerIrp))
 #define WakeHandle(ext, gate) CaseWake(ext, gate)
-#define HcSuspend(ext) ((void)(ext), CasePowerWork(Irp), \
+#define HcSuspend(ext) (CasePowerWork(Irp), CaseSuspendHost != NULL ? CaseSuspendHost(ext) : \
                         CaseDropLine == NULL ? USB_OK : RDCU_EHCI_R_NOT_SUPPLIED)
 
 static void CasePowerSteps(PRDCU_EHCI_EXT ext, const UCHAR *steps, int n)
@@ -320,7 +330,8 @@ static void CasePowerSteps(PRDCU_EHCI_EXT ext, const UCHAR *steps, int n)
 }
 
 #define RunSteps(ext, steps, n, flags, msg, r) \
-    ((void)(flags), (void)(msg), (void)(r), CasePowerSteps(ext, steps, n))
+    (CaseRunPowerSteps != NULL ? CaseRunPowerSteps(ext, steps, n, flags, msg, r) : \
+     CasePowerSteps(ext, steps, n))
 #define PmState(ext) ((void)(ext), 0)
 #define IoInvalidateDeviceState(dev) ((void)(dev), PowerInvalidates++, CaseWorkRan())
 #define DoorIsPdo(ext) ((void)(ext), FALSE)
@@ -483,9 +494,12 @@ static void reset_gate_caller(PIRP irp, unsigned int limit)
     GateWaitCount = limit + 1;       /* Let an unbounded variant finish. */
     GateReleaseDelay = limit + 2;
     GateLimit = limit;
-    CaseWork = PowerReports = CaseWakeGone = PowerInvalidates = 0;
+    CaseWork = PowerReports = CaseWakeGone = CaseWakeStop = PowerInvalidates = 0;
     CaseReturnLine = NULL;
     CaseDropLine = NULL;
+    CaseSuspendHost = NULL;
+    CaseWakeHost = NULL;
+    CaseRunPowerSteps = NULL;
 }
 
 static void check_gate_caller(void)

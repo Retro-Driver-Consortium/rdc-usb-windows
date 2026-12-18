@@ -49,7 +49,7 @@ another machine or an integration tool.
   media script with the exact target CD's `I386` folder, then choose
   **RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD)**.
   Keep USBSTOR at boot start through graphical Setup and later device
-  reconfiguration. See [F6 and integrated media](integration.md#the-f6-floppy)
+  reconfiguration. See [F6 and integrated media](integration.md#setup-media-in-builds-that-carry-boot)
   for the script command and Setup steps.
 - **XP x64 and Server 2003 x64.** Use the X64 disk and choose
   **RDC USB 3 Controller (Windows XP x64)** after F6 and S. Windows

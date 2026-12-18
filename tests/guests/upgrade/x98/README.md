@@ -20,6 +20,60 @@ and 2000. The title guard saves evidence before each key.
 | 7x64-present-uasredo | 7 SP1 x64; after stage 1 the UAS drive's device key names a filter service that does not exist (written by SYSTEM), so rdcuas does not start on it at the finish (issue 0089, the maintainers' decision refining Q2258): the controllers kept with no rollback, the drive's node removed and reinstalled by Windows after xHCI98's removals and working, the result naming it, and the Tree and uninstall entry gone | Local WHPX |
 | 10x64-present, 10x64-late | 10 x64 | Local WHPX |
 
+Windows 98 SE has no uninstall finisher, so the rig reads the give-up
+path on Windows 2000 only.
+The Windows XP x86 installer has the same uninstall journal and
+finisher. The rig would need XP-specific wizard handling to capture
+and answer the prompt for an `xp-giveup` leg.
+
+The optional give-up leg uses the Windows 2000 present-leg setup.
+Select it for a rehearsal with `--suites upgrade --suite-legs upgrade=x98-2000-giveup` in
+`release-guest-gates.py --rehearsal`.
+
+| Standalone leg | Gate leg | Placement | First boot | Retry boot | Job |
+| --- | --- | --- | ---: | ---: | ---: |
+| 2000-giveup | x98-2000-giveup | box3 (remote-tcg), TCG | 5180 s | 1995 s | 577 min |
+
+After REMOVE arms the uninstall journal, the final recipe imports
+FINBLOCK.REG to make the automatic rdcufin service depend on ClipSrv
+and disable ClipSrv (Start=4). ClipSrv is the Windows 2000 ClipBook
+service and normally starts on demand. The disabled dependency blocks
+rdcufin at the next boot while its identity still matches the journal.
+FINBLOCK.REG sets rdcufin's ErrorControl to Ignore for this boot so the
+expected startup warning cannot obscure the wizard.
+
+The uninstalled recipe sleeps 240 guest seconds while the keyguard
+withholds input. At the ready marker the keyguard confirms the native
+Found New Hardware wizard and saves screens/uninstalled-before-net-start.png.
+The recipe allows 10 guest seconds for this check, then imports CLIPDEM.REG
+to set ClipSrv to demand start. CLIPMODE.VBS applies the same change to
+the running Service Control Manager through WMI, since SCM loads the
+disabled setting at boot. Running net start rdcufin then starts its
+dependency and the finisher with the wizard still pending. The recipe
+sleeps 660 guest seconds after net start returns. The finisher's
+ten-minute wait runs during this hold.
+
+The recipe captures U1, the journal, the legacy node and the service's
+log from C:\RDCUINST.LOG. It then imports FINREST.REG to delete
+rdcufin's dependency, restore its normal startup error handling, and
+restore ClipSrv to demand start (Start=3).
+At the capture marker the keyguard saves
+screens/uninstalled-unanswered-wizard.png if the wizard is still open.
+It has 240 guest seconds to answer before shutdown. The first boot
+budget includes 910 extra host seconds for TCG across the wizard and
+finisher waits and 840 seconds for the two additional commands.
+The uninstalled2 boot starts the finisher automatically and uses the
+normal keyguard and the 480-second finish wait, then captures U0. The boot budgets are recipe
+deadlines before the shutdown allowance.
+
+`giveup-read` requires a new give-up line, the unanswered wizard
+screenshot, the pending journal, the pending trigger and a U1 log
+free of "identity changed". Windows 2000 uses the `rdcufin` service and must also pass
+`node-removed-at-giveup`. Its first log must record removal of
+`ROOT\LEGACY_RDCUFIN\0000` and its first registry dump must show the key
+absent. `retry-finishes` requires a new completion line,
+an absent journal and a passing `uninstall` check from U0.
+
 These are the requested systems supported by xHCI98's installer.
 Windows 2000 needs SP4. Windows 10 needs xHCI98's /usb switch for
 the USB drivers. The x64 startup runs bcdedit and restarts before

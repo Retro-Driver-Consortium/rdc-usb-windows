@@ -1753,7 +1753,6 @@ static void test_suspend_plan(void)
 {
     static const RDCU_EHCI_U8 sync[] = { RDCU_EHCI_STEP_SYNC, RDCU_EHCI_STEP_LOWER, 0 };
     static const RDCU_EHCI_U8 stopped[] = { RDCU_EHCI_STEP_RELEASE, RDCU_EHCI_STEP_LOWER, 0 };
-    static const RDCU_EHCI_U8 busy[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_LOWER, 0 };
     static const RDCU_EHCI_U8 dropLine[] = { RDCU_EHCI_STEP_DROP_LINE, RDCU_EHCI_STEP_LOG,
                                              RDCU_EHCI_STEP_LOWER, 0 };
     static const RDCU_EHCI_U8 other[] = { RDCU_EHCI_STEP_LOG, RDCU_EHCI_STEP_RELEASE,
@@ -1778,7 +1777,7 @@ static void test_suspend_plan(void)
     CHECK(PlanIs(s, n, stopped), "USB_ERR_NODEV: the stopped path");
     CHECK_EQ(f, RDCU_EHCI_F_NORESUME | RDCU_EHCI_F_REPORT | RDCU_EHCI_F_KEEP, "USB_ERR_NODEV: kept, no resume, reported");
     n = RdcuEhciSuspendPlan(RDCU_EHCI_R_BUSY, s, RDCU_EHCI_STEPS_MAX, &f);
-    CHECK(PlanIs(s, n, busy), "USB_ERR_BUSY: logged, the state lowered, nothing released");
+    CHECK(PlanIs(s, n, dropLine), "USB_ERR_BUSY: the line dropped before lowering, nothing released");
     CHECK_EQ(f, RDCU_EHCI_F_NORESUME, "USB_ERR_BUSY: no resume, nothing reported");
     n = RdcuEhciSuspendPlan(RDCU_EHCI_R_NOT_SUPPLIED, s, RDCU_EHCI_STEPS_MAX, &f);
     CHECK(PlanIs(s, n, dropLine), "unsupported suspend drops the line before lowering power");
@@ -1799,7 +1798,8 @@ static void test_suspend_plan(void)
         CHECK((StepAt(s, n, RDCU_EHCI_STEP_SYNC) >= 0) == (all[i] == RDCU_EHCI_R_OK), "the synchronization after USB_OK alone");
         CHECK(rel < 0 || rel < low, "the release before the state is lowered");
         CHECK((StepAt(s, n, RDCU_EHCI_STEP_DROP_LINE) >= 0) ==
-              (all[i] == RDCU_EHCI_R_NOT_SUPPLIED), "only unsupported suspend drops the line");
+              (all[i] == RDCU_EHCI_R_NOT_SUPPLIED || all[i] == RDCU_EHCI_R_BUSY),
+              "only a refused suspend drops the line");
         CHECK(StepAt(s, n, RDCU_EHCI_STEP_STOP_GONE) < 0, "the suspend's own stop is the core's: none here");
         CHECK(((f & RDCU_EHCI_F_NORESUME) != 0) == (all[i] != RDCU_EHCI_R_OK), "no resume after any answer but USB_OK");
     }
@@ -1981,8 +1981,8 @@ static void test_interrupts(void)
         RDCU_EHCI_U32 Type, Default;
     } defaults[] = {
         { RDCU_EHCI_HC_EHCI, RDCU_IRQ_LINE },
-        { RDCU_EHCI_HC_UHCI, RDCU_IRQ_NONE },
-        { RDCU_EHCI_HC_OHCI, RDCU_IRQ_NONE }
+        { RDCU_EHCI_HC_UHCI, RDCU_IRQ_LINE },
+        { RDCU_EHCI_HC_OHCI, RDCU_IRQ_LINE }
     };
     unsigned int i;
     int latched, shared;
@@ -2335,57 +2335,65 @@ static void test_pick_window(void)
     res(&tr[0], RDCU_WINDOW_NONE, 0x3B, 0, 0);
     res(&raw[1], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 0, 0x1000UL);
     res(&tr[1], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 0, 0x1000UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_OK, "a memory window");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_OK, "a memory window");
     CHECK_EQ(ix, 1, "its index");
     CHECK_EQ(kd, RDCU_WINDOW_MEMORY, "its kind");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 1, &ix, &kd), RDCU_EHCI_PICK_OK, "low translated memory on VMM");
+    tr[1].High = 2;
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 1, &ix, &kd), RDCU_EHCI_PICK_HIGH, "high translated memory refused on VMM");
+    CHECK_EQ(ix, 1, "refused translated window index");
+    CHECK_EQ(kd, RDCU_WINDOW_MEMORY, "refused translated window kind");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_OK, "high translated memory accepted on NT");
+    tr[1].High = 0;
+
     res(&raw[1], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 1, 0x1000UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_HIGH, "a memory window above 4 GB refused, as now");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_HIGH, "a memory window above 4 GB refused, as now");
     res(&raw[1], RDCU_WINDOW_MEMORY, 0, 0, 0x1000UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_HIGH, "a memory window at 0 refused, as now");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_HIGH, "a memory window at 0 refused, as now");
     res(&raw[1], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 0, 0x1000UL);
     res(&tr[1], RDCU_WINDOW_IO, 0xFEBF1000UL, 0, 0x1000UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_NONE, "raw memory translated otherwise is no window, as now");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_NONE, "raw memory translated otherwise is no window, as now");
     CHECK_EQ(kd, RDCU_WINDOW_NONE, "no kind");
 
     /* a UHCI: its port window */
     res(&raw[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0x20UL);
     res(&tr[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_OK, "a port window");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_OK, "a port window");
     CHECK_EQ(ix, 1, "its index");
     CHECK_EQ(kd, RDCU_WINDOW_IO, "its kind");
     res(&tr[1], RDCU_WINDOW_MEMORY, 0xC040UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a port translated to memory refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a port translated to memory refused");
     CHECK_EQ(kd, RDCU_WINDOW_IO, "the kind of the window refused");
     res(&tr[1], RDCU_WINDOW_IO, 0xD040UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a port translated to another port refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a port translated to another port refused");
     res(&tr[1], RDCU_WINDOW_IO, 0xC040UL, 1, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a translated port with a high dword refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_XLATE, "a translated port with a high dword refused");
     res(&tr[1], RDCU_WINDOW_IO, 0xFFF0UL, 0, 0x20UL);
     res(&raw[1], RDCU_WINDOW_IO, 0xFFF0UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port window past FFFFh refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port window past FFFFh refused");
     res(&tr[1], RDCU_WINDOW_IO, 0xFFE0UL, 0, 0x20UL);
     res(&raw[1], RDCU_WINDOW_IO, 0xFFE0UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_OK, "a port window ending at FFFFh");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_OK, "a port window ending at FFFFh");
     res(&tr[1], RDCU_WINDOW_IO, 0x10000UL, 0, 0x20UL);
     res(&raw[1], RDCU_WINDOW_IO, 0x10000UL, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port at 10000h refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port at 10000h refused");
     res(&tr[1], RDCU_WINDOW_IO, 0, 0, 0x20UL);
     res(&raw[1], RDCU_WINDOW_IO, 0, 0, 0x20UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port at 0 refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port at 0 refused");
     res(&tr[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0);
     res(&raw[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port window of no length refused");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 2, 0, &ix, &kd), RDCU_EHCI_PICK_PORT_RANGE, "a port window of no length refused");
 
     /* memory before a port, whatever the order */
     res(&raw[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0x20UL);
     res(&tr[1], RDCU_WINDOW_IO, 0xC040UL, 0, 0x20UL);
     res(&raw[2], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 0, 0x1000UL);
     res(&tr[2], RDCU_WINDOW_MEMORY, 0xFEBF1000UL, 0, 0x1000UL);
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 3, &ix, &kd), RDCU_EHCI_PICK_OK, "a port and a memory window");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 3, 0, &ix, &kd), RDCU_EHCI_PICK_OK, "a port and a memory window");
     CHECK_EQ(ix, 2, "the memory window taken, as the start takes it now");
     CHECK_EQ(kd, RDCU_WINDOW_MEMORY, "memory");
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 1, &ix, &kd), RDCU_EHCI_PICK_NONE, "the interrupt alone");
-    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 0, &ix, &kd), RDCU_EHCI_PICK_NONE, "an empty list");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 1, 0, &ix, &kd), RDCU_EHCI_PICK_NONE, "the interrupt alone");
+    CHECK_EQ(RdcuEhciPickWindow(raw, tr, 0, 0, &ix, &kd), RDCU_EHCI_PICK_NONE, "an empty list");
 }
 
 /* ------------------------------------------------------------------ */
@@ -3863,12 +3871,12 @@ static void test_irq_watch_order(void)
     if (pnp != NULL) {
         CHECK(strstr(pnp, "h->Fdo=Fdo;h->Number=") != NULL &&
               strstr(pnp, "Fdo->Host=h;") != NULL &&
-              strstr(pnp, "CoreAdd(ext);PowerAtStart(ext);") != NULL,
+              strstr(pnp, "continue;}PowerAtStart(ext);RootHubCreate(ext);") != NULL,
               "deferred take-over uses the same reciprocal host link");
         CHECK(strstr(pnp, "if(start.IrqMode==RDCU_IRQ_LINE){IntBaseline(Fdo);") != NULL,
               "take a snapshot baseline on successful line start");
-        CHECK(strstr(pnp, "if(passive&&IntLineActive(ext)){IntObserve(ext,RdcuSvcClockMs());}") != NULL,
-              "passive wait polls sample active lines");
+        CHECK(strstr(pnp, "if(passive&&!ext->IntRestoreOwed&&IntLineActive(ext)){IntObserve(ext,RdcuSvcClockMs());}") != NULL,
+              "passive wait polls sample active lines with no restore owed");
         CHECK(strstr(pnp, "Fdo->IntPowerBusy=TRUE;r=RdcuCtlSuspend(h->Ctl);Fdo->IntPowerBusy=FALSE;") != NULL &&
               strstr(pnp, "Fdo->IntPowerBusy=TRUE;r=RdcuCtlResume(h->Ctl);Fdo->IntPowerBusy=FALSE;") != NULL &&
               strstr(pnp, "Ext->Suspended||Ext->IntPowerBusy||") != NULL,
@@ -5320,11 +5328,11 @@ static void test_interrupt_mode_registry(void)
     } cases[] = {
         { { REG_DWORD, 2 }, { REG_DWORD, 1 }, RDCU_IRQ_NONE, RDCU_IRQ_NONE,
           "driver mode 2 overrides machine-wide mode 1" },
-        { { REG_DWORD, 3 }, { REG_DWORD, 1 }, RDCU_IRQ_NONE, RDCU_IRQ_LINE,
+        { { REG_DWORD, 3 }, { REG_DWORD, 1 }, RDCU_IRQ_LINE, RDCU_IRQ_LINE,
           "driver mode 3 selects automatic even with a machine-wide override" },
         { { REG_SZ, 0 }, { REG_DWORD, 2 }, RDCU_IRQ_NONE, RDCU_IRQ_NONE,
           "a driver string falls through to machine-wide mode 2" },
-        { { REG_NONE, 0 }, { REG_NONE, 0 }, RDCU_IRQ_NONE, RDCU_IRQ_LINE,
+        { { REG_NONE, 0 }, { REG_NONE, 0 }, RDCU_IRQ_LINE, RDCU_IRQ_LINE,
           "a value absent from both keys selects automatic" }
     };
     unsigned int i;
@@ -5427,11 +5435,13 @@ int main(void)
     test_quiet_callers();
     test_interrupt_mode_registry();
     test_start_interrupt_caps();
+    test_forced_line_start();
     test_watchdog_delivery();
     test_passive_poll_in_dx();
     test_final_mask();
     test_dx_line_policy();
     test_dx_forward_and_return();
+    test_retained_dx_line();
     test_dx_header_restore();
     test_missing_start_header();
     test_tree_pdo_callers();

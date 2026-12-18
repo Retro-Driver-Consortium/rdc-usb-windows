@@ -1,28 +1,37 @@
-"""Fill only the cut metadata in a copy of the Windows signing script.
+"""Prepare a Windows signing script copy and check its signed downloads.
 
   python -I -B scripts/fill-sign-win.py <copy.ps1> <cut>
-  python -I -B scripts/fill-sign-win.py --check-signed <signed zip> <cut>
+  python -I -B scripts/fill-sign-win.py --make-images <signed zip> <cut> [--signer-thumbprint <sha1 hex>]
+  python -I -B scripts/fill-sign-win.py --check-signed <signed zip> <cut> [--signer-thumbprint <sha1 hex>]
 
 The copy must protect the pinned function-driver files at their package paths
 (the UAS set in nt-x64/, design record 0072, section 2.4) and sign none of them.
 --check-signed holds the signed download, before publication, to the pinned
 bytes of every protected file and refuses a UAS file outside the family folders.
+From 0.1.9.0 it also checks both F6 images and their hashes beside the ZIP.
+For the manual signing return, both modes compare the signed ZIP to the
+verified unsigned cut. They check Authenticode before using the signed bytes
+to check or build the F6 images.
 """
 
 from difflib import unified_diff
 from hashlib import sha256
+import argparse
+import json
 import os
 import posixpath
 from pathlib import Path
 import re
 import runpy
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 RUN = runpy.run_path(str(Path(__file__).with_name("cut-run.py")))
 CUT = RUN["CUT"]
+AUDIT = runpy.run_path(str(Path(__file__).with_name("audit-release.py")))
 require, replace_once, blob = (RUN[name] for name in ("require", "replace_once", "blob"))
 # The signed UAS set sits in nt-x64/ beside rdcuxhci.inf (design record 0072,
 # section 2.2); the other signed sets keep their USBDRV folders.
@@ -40,8 +49,14 @@ UAS_FAMILY = {
 # for its exclusion and for Confirm-PreservedFd, and sign none of them.
 PROTECTED_PS = ("$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi)/nt-x64/|"
                 r"nt-x64/rdcuas\.(?:inf|sys|cat)$|(?:.*/)?rdc-usb-function-drivers\.cer$)'")
-ADDITIONS = {"nt-x64/rdcuxhci.cat", "nt-x64/cm/rdcucm.cat", "nt-x64/cm/rdcucmf.cat",
-             "nt-x64/cm/tbnet/rdcunet.cat", "nt-x64/rdcutest.cer"}
+CATALOG_MEMBERS = {
+    "nt-x64/rdcuxhci.cat": ("rdcuxhci.inf", "rdcuxhci.sys"),
+    "nt-x64/cm/rdcucm.cat": ("rdcucm.inf", "rdcucm.sys"),
+    "nt-x64/cm/rdcucmf.cat": ("rdcucmf.inx", "rdcucm.sys"),
+    "nt-x64/cm/tbnet/rdcunet.cat": ("rdcunet.inf", "rdcunet.sys", "rdcunet6.sys"),
+}
+SIGNING_CERT = "nt-x64/rdcutest.cer"
+ADDITIONS = CATALOG_MEMBERS.keys() | {SIGNING_CERT}
 PARSE = r"""
 $tokens = $null
 $errors = $null
@@ -172,7 +187,7 @@ def fill(text, *, root, archive, version, commit, digest, inventory, entries, in
     require(not [name for name in signing_list(text) if PROTECTED.match(name)],
             "The copy lists a protected function-driver file for signing")
     catalogs = set(re.findall(r"^[ \t]*'(nt-x64/[^']+\.cat)'[ \t]*=[ \t]*@\(", text, re.M))
-    require(catalogs == ADDITIONS - {"nt-x64/rdcutest.cer"}, "Unexpected Windows catalog list in the copy")
+    require(catalogs == CATALOG_MEMBERS.keys(), "Unexpected Windows catalog list in the copy")
     for pattern, replacement in changes:
         text = replace_once(text, pattern, lambda _: replacement)
     pattern = r"(DriverVer\\s\*=\\s\*)\d\d/\d\d/\d{4},\d+(?:\\\.\d+){3}"
@@ -206,12 +221,19 @@ def prepare(copy, cut):
     for gate in ("verify-final-downloads", "final-version", "final-base-catalogs"):
         require(re.search(rf"(?m)^{gate} PASS ", report), f"The cut did not pass {gate}")
     root, _, _, _, fd = CUT["paths"](meta)
-    commit, version = meta["commit"], meta["version"]
-    name, = CUT["PACK"]["downloads"](version)
-    archive = cut / "downloads" / name
-    digest = CUT["PACK"]["zip_digest"](archive)
-    require(archive.with_suffix(".zip.sha256").read_text(encoding="ascii").split() == [digest, name],
+    commit, version = meta["commit"], CUT["cut_version"](meta)
+    pack = CUT["PACK"]
+    archive, *images = [cut / "downloads" / name for name in pack["downloads"](version)]
+    digest = pack["zip_digest"](archive)
+    require(pack["F6"]["hash_path"](archive).read_text(encoding="ascii").split() == [digest, archive.name],
             "Unsigned ZIP disagrees with its verified sidecar")
+    image_reports = []
+    for image in images:
+        sidecar = pack["F6"]["hash_path"](image)
+        image_digest = pack["zip_digest"](image)
+        require(sidecar.read_bytes() == pack["manifest"]({image.name: image_digest}),
+                f"Unsigned image {image.name} disagrees with its verified sidecar")
+        image_reports.append(f"{image.name} {image_digest} ({sidecar.name})")
     inventory_file = RUN["INVENTORY"]
     working_inventory = (root / inventory_file).read_bytes()
     git_inventory = blob(root, commit, inventory_file)
@@ -244,24 +266,149 @@ def prepare(copy, cut):
         except OSError:
             diff.unlink()
             raise
-    print(f"{name} {digest}")
+    print(f"{archive.name} {digest}")
+    for report in image_reports:
+        print(report)
     print(f"Build {commit} inventory {inventory}")
-    print(f"Expected one ZIP, {entries} signed entries, {infs} INF/INX, zero external hashes")
+    print(f"Signing input: one ZIP, {entries} signed entries, {infs} INF/INX, zero external hashes")
     print(f"Parsed copy and wrote {diff}")
+    print("Verification defaults to the approved release certificate.")
+    print("For a rehearsal with another certificate, add --signer-thumbprint '<SHA-1 thumbprint>'.")
+    mode = "--make-images" if images else "--check-signed"
+    print("Use the signed ZIP in the publication folder.")
+    print(f"  & {quoted(sys.executable)} -I -B {quoted(Path(__file__).resolve())} "
+          f"{mode} '<signed zip>' {quoted(cut)}")
 
 
-def check_signed(signed, cut):
+def check_single_signature(path, embedded):
+    # Authenticode reports one signature. Reject secondary signatures so
+    # its certificate check covers the entire signing envelope.
+    data = path.read_bytes()
+    if embedded:
+        pe, = struct.unpack_from("<I", data, 60)
+        optional = pe + 24
+        require(data[pe:pe + 4] == b"PE\0\0" and data[optional:optional + 2] == b"\x0b\x02",
+                "expected an x64 PE image")
+        offset, size = struct.unpack_from("<II", data, optional + 112 + 4 * 8)
+        require(offset > 0 and size >= 8 and offset + size <= len(data), "invalid certificate table")
+        length, revision, kind = struct.unpack_from("<IHH", data, offset)
+        require(8 <= length <= size and ((length + 7) & ~7) == size and
+                (revision, kind) == (0x200, 2), "expected one embedded signature")
+        data = data[offset + 8:offset + length]
+        # WIN_CERTIFICATE can include alignment bytes after ContentInfo.
+        require(len(data) >= 2, "missing embedded signature")
+        size_byte = data[1]
+        width = size_byte & 0x7f if size_byte & 0x80 else 0
+        require(size_byte != 0x80 and width <= 4 and len(data) >= 2 + width,
+                "invalid signature length")
+        size = int.from_bytes(data[2:2 + width], "big") if width else size_byte
+        end = 2 + width + size
+        require(0 <= len(data) - end < 8 and not any(data[end:]), "invalid signature padding")
+        data = data[:end]
+
+    der = AUDIT["DER"]
+
+    def children(field):
+        _, start, end = field
+        return der(data, start, end)
+
+    # ContentInfo wraps SignedData, whose last field is the signerInfos SET.
+    outer = der(data, 0, len(data))
+    require(len(outer) == 1 and outer[0][0] == 0x30, "invalid signature envelope")
+    content = children(outer[0])
+    require(len(content) == 2 and content[1][0] == 0xa0, "invalid signature content")
+    message = children(content[1])
+    require(len(message) == 1 and message[0][0] == 0x30, "invalid signed message")
+    fields = children(message[0])
+    require(fields and fields[-1][0] == 0x31, "missing signer set")
+    signers = children(fields[-1])
+    require(len(signers) == 1 and signers[0][0] == 0x30, "expected one signer")
+    signer = children(signers[0])
+    if signer and signer[-1][0] == 0xa1:
+        for attribute in children(signer[-1]):
+            fields = children(attribute)
+            # SPC_NESTED_SIGNATURE_OBJID (1.3.6.1.4.1.311.2.4.1).
+            require(not any(tag == 6 and data[start:end] == bytes.fromhex("2b060104018237020401")
+                            for tag, start, end in fields), "unexpected nested signature")
+
+
+def verify_signed_files(cut, meta, base, windows, signer_thumbprint):
+    plan = cut / "signing-plan.json"
+    if meta["sign"] == "None":
+        # Manual signing has no receipt. Use the cut's fixed additions and
+        # the Windows images identified by its unsigned inventory.
+        plan = base / "signing-plan.json"
+        receipt = {"Images": sorted(windows - ADDITIONS),
+                   "Catalogs": [{"Path": name, "Members": members}
+                                for name, members in CATALOG_MEMBERS.items()]}
+        plan.write_text(json.dumps(receipt), encoding="ascii")
+    else:
+        receipt = json.loads(plan.read_text(encoding="ascii"))
+    images = set(receipt["Images"])
+    catalogs = {row["Path"] for row in receipt["Catalogs"]}
+    require(images and catalogs and (images | catalogs) == windows - {SIGNING_CERT},
+            "Unexpected signed Windows x64 inventory")
+    for name in sorted(images | catalogs):
+        try:
+            check_single_signature(base / name, embedded=name in images)
+        except (ValueError, struct.error) as error:
+            raise ValueError(f"{name}: {error}") from error
+
+    for row in receipt["Catalogs"]:
+        AUDIT["check_catalog_members"](base / row["Path"], row["Members"])
+    verifier = Path(__file__).with_name("verify-release-signing.ps1")
+    signer = [] if signer_thumbprint is None else ["-SignerThumbprint", signer_thumbprint]
+    result = subprocess.run(CUT["PS"](verifier, "-Base", base, "-Plan", plan, *signer),
+                            capture_output=True, text=True, errors="replace")
+    require(result.returncode == 0, "Authenticode verification failed: " + result.stderr.strip())
+
+
+def verify_manual_return(cut, meta, base, version, signed_hashes, protected):
+    pack = CUT["PACK"]
+    path = cut / "downloads" / pack["downloads"](version)[0]
+    with path.open("rb") as stream:
+        # The final ZIP includes the release texts the packer adds after
+        # the cut records its staged unsigned inventory.
+        require(pack["VERIFY"]["digest"](stream) == meta.get("final_zip_sha256"),
+                "Unsigned ZIP differs from the cut's verified ZIP")
+        stream.seek(0)
+        with ZipFile(stream) as unsigned:
+            entries = pack["VERIFY"]["archive_entries"](unsigned)
+            original = pack["VERIFY"]["sums"](unsigned.read(entries["sha256.txt"]))
+            images = {name for name in original if name.startswith("nt-x64/")
+                      and name.endswith(".sys") and name not in protected}
+            CUT["verify_signing_delta"](original, signed_hashes, images, CATALOG_MEMBERS.keys(),
+                                        certificate=SIGNING_CERT in signed_hashes)
+            for name in sorted(images):
+                before = base / "unsigned.sys"
+                before.write_bytes(unsigned.read(entries[name]))
+                require(AUDIT["BOOT"]["sip_hash"](before) == AUDIT["BOOT"]["sip_hash"](base / name),
+                        f"{name}: signed driver differs from the unsigned cut")
+
+
+def check_signed(signed, cut, *, signer_thumbprint=None, make_images=False):
     """The signed download before publication: every protected function-driver
     file, the UAS set in nt-x64 and the shared certificate included, as pinned,
     and no other file at a protected path."""
+    if signer_thumbprint is not None:
+        require(CUT["HEX40"].fullmatch(signer_thumbprint), "Expected a 40-digit SHA-1 signer thumbprint")
     meta = CUT["load_meta"](cut)
     root, _, _, _, fd = CUT["paths"](meta)
+    pack = CUT["PACK"]
+    version = CUT["cut_version"](meta)
+    f6 = CUT["version_has_f6"](version)
+    require(not make_images or f6, f"{version} has no release F6 images")
+    expected = pack["downloads"](version)[0]
+    require(signed.name == expected, f"Expected signed ZIP name {expected}, got {signed.name}")
     pins = RUN["inventory_at"](root, fd, meta["pins"]["function"])
     protected = {name: digest for name, digest in pins.items() if PROTECTED.match(name)}
     require(len(protected) == 13, "Expected 13 protected function-driver files")
-    with ZipFile(signed) as contents:
-        names = {item.filename.lower(): item for item in contents.infolist()}
-        require(len(names) == len(contents.infolist()), "Unexpected ZIP member inventory")
+    with signed.open("rb") as stream, ZipFile(stream) as contents:
+        if make_images and meta["sign"] != "None":
+            stream.seek(0)
+            require(pack["VERIFY"]["digest"](stream) == meta.get("final_zip_sha256"),
+                    "Signed ZIP differs from the cut's verified ZIP")
+        names = pack["VERIFY"]["archive_entries"](contents)
         stray = sorted(name for name in names if name.startswith("usbdrv/uas/") or
                        (Path(name).name.startswith("rdcuas") and name not in UAS_FAMILY))
         require(not stray, f"Signed ZIP has UAS files outside the family folders: {stray}")
@@ -272,14 +419,56 @@ def check_signed(signed, cut):
         for name, digest in sorted(protected.items()):
             require(sha256(contents.read(names[name])).hexdigest() == digest,
                     f"Signed ZIP changed a pinned function-driver file: {name}")
+        hashes, _ = pack["VERIFY"]["verify_versioned_archive"](
+            contents, version, meta["scope"], root, candidate=True)
+        if "integrate.txt" in names:
+            guide = contents.read(names["integrate.txt"]).lower()
+            if SIGNING_CERT.replace("/", "\\").encode("ascii") in guide:
+                require(SIGNING_CERT in hashes, f"Signed ZIP is missing {SIGNING_CERT} required by INTEGRATE.TXT")
+        windows = {name for name in hashes if name.startswith("nt-x64/")
+                   and name.endswith((".sys", ".cat", ".cer")) and name not in protected}
+        images = pack["f6_image_names"](version) if f6 else {}
+        day = CUT["release_day"](meta["date"])
+        for name in hashes:
+            if name not in pins and name.endswith((".inf", ".inx")):
+                AUDIT["check_inf_stamp"](name, contents.read(names[name]), day, version,
+                                         required=name == "nt-x64/rdcuxhci.inf")
+        with TemporaryDirectory(prefix="signed-f6-") as temp:
+            base = Path(temp)
+            for family in images:
+                (base / family).mkdir()
+            for name, entry in names.items():
+                parent = name.rpartition("/")[0]
+                if (parent in images or name in windows or
+                        (name.startswith("nt-x64/") and name.endswith((".inf", ".inx")))):
+                    require(not any(Path(part).is_reserved() for part in name.split("/")),
+                            f"Unsafe archive path: {entry.filename!r}")
+                    path = base / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("xb") as output:
+                        output.write(contents.read(entry))
+            if meta["sign"] == "None":
+                verify_manual_return(cut, meta, base, version, hashes, protected)
+            verify_signed_files(cut, meta, base, windows, signer_thumbprint)
+            if make_images:
+                pack["F6"]["make_download_images"](signed.parent, base, root, images)
+            if f6:
+                pack["F6"]["check_download_images"](signed.parent, base, root, images)
     print(f"{signed.name}: {len(protected)} pinned function-driver files as released")
 
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--check-signed"]:
-            check_signed(*(Path(arg).resolve() for arg in sys.argv[2:]))
+        if sys.argv[1:2] in (["--check-signed"], ["--make-images"]):
+            parser = argparse.ArgumentParser(prog=f"{Path(__file__).name} {sys.argv[1]}", allow_abbrev=False)
+            parser.add_argument("signed_zip", type=Path)
+            parser.add_argument("cut", type=Path)
+            parser.add_argument("--signer-thumbprint", metavar="SHA1",
+                                help="Override the approved release certificate for a rehearsal")
+            args = parser.parse_args(sys.argv[2:])
+            check_signed(args.signed_zip.resolve(), args.cut.resolve(), signer_thumbprint=args.signer_thumbprint,
+                         make_images=sys.argv[1] == "--make-images")
             sys.exit(0)
         prepare(*(Path(arg).resolve() for arg in sys.argv[1:]))
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

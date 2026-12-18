@@ -13,7 +13,11 @@ class SetupGuest:
         """Open Start, Run and confirm it separately before typing and Enter."""
         scratch = os.path.join(self.dir, 'keyguard.ppm')
         xp = self.a.guest == 'xp'
-        identify = keyguard.xp_setup_window if xp else keyguard.active_title
+        identify = keyguard.active_title
+        if xp:
+            identify = keyguard.xp_setup_window
+        elif self.a.guest == 'me':
+            identify = keyguard.me_setup_window
         check_fault = None
         if self.a.guest in ('98se', 'me'):
             watcher = Watcher(self.qmp, self.layout, '9x', self.shots, self.note)

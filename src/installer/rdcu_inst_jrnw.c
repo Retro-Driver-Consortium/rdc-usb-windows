@@ -796,7 +796,7 @@ static int w_trigger_set(void *ctx)
     return trigger_set(w, 0);
 }
 
-static int trigger_del(const JRNW *w, int uninstall)
+static int trigger_del(const JRNW *w, void (*removeFinNode)(void))
 {
     JRNW_DELETESVC deleteSvc;
     SC_HANDLE scm;
@@ -832,20 +832,21 @@ static int trigger_del(const JRNW *w, int uninstall)
                  GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE;
             CloseServiceHandle(svc);
         } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST &&
-                   !(uninstall && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE)) {
+                   !(removeFinNode != NULL &&
+                     GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE)) {
             ok = 0;
         }
         CloseServiceHandle(scm);
         ok = ok && flush_path(w, "SYSTEM\\CurrentControlSet\\Services");
     }
     /* An orphan service must still have its image until SCM retires it. */
-    if (uninstall) {
+    if (removeFinNode != NULL) {
         DWORD attrs;
 
         if (!ok) {
             return 0;
         }
-        inst_unj_remove_fin_node();
+        removeFinNode();
         attrs = GetFileAttributesA(w->Seen);
         if (attrs == INVALID_FILE_ATTRIBUTES) {
             if (!absent_error((LONG)GetLastError())) {
@@ -876,7 +877,7 @@ static int w_trigger_del(void *ctx)
 {
     const JRNW *w = (const JRNW *)ctx;
 
-    return trigger_del(w, 0);
+    return trigger_del(w, NULL);
 }
 
 /* ---- the result ------------------------------------------------------------------ */
@@ -1289,7 +1290,7 @@ static int unj_trigger_del(void *ctx)
 {
     const UNJW *w = (const UNJW *)ctx;
 
-    return unj_config(w) >= UNJ_ABSENT && trigger_del(&w->Fin, 1);
+    return unj_config(w) >= UNJ_ABSENT && trigger_del(&w->Fin, w->RemoveFinNode);
 }
 
 /* With both journals absent, only retire a service with uninstall identity.
@@ -1336,6 +1337,20 @@ int inst_unjw_service_running(void)
     return running;
 }
 
+void inst_unjw_fin_node_mode(UNJW *w, int service, void (*wait_remove)(void))
+{
+    w->RemoveFinNode = service ? wait_remove : inst_unj_remove_fin_node;
+}
+
+void inst_unjw_fin_dispatch_done(int waited, int code)
+{
+    /* SCM can create the node as the service stops. If the run gave up,
+     * the next start will create it again for the retry. */
+    if (waited || code != 0) {
+        inst_unj_remove_fin_node();
+    }
+}
+
 int inst_unjw_init(UNJW *w, const char *source, void (*log)(const char *))
 {
     char win[JRNW_PATH];
@@ -1353,6 +1368,7 @@ int inst_unjw_init(UNJW *w, const char *source, void (*log)(const char *))
             UNJW_MARKER);
     memset(&w->Io, 0, sizeof(w->Io));
     w->Io.Ctx = w;
+    w->RemoveFinNode = inst_unj_remove_fin_node;
     w->Io.Exists = unj_exists;
     w->Io.Get = unj_get;
     w->Io.Put = unj_put;

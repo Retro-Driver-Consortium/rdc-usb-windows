@@ -3,6 +3,7 @@ import argparse
 from collections import deque
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from contextlib import ExitStack
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -29,16 +30,16 @@ import mididev
 import pad_gip
 import pad_xusb
 
-from judge import (assess, driver_hashes, exit_for, flake_proved, guest_shutdown,
-                   judge_leg, serial)
+from judge import (PICO_INF_DIR, PICO_INF_NAME, assess, driver_hashes, exit_for, flake_proved,
+                   guest_shutdown, judge_leg, serial)
 from package_input import Package, archive_matches, certificate_thumbprint, file_sha, package_problem
-from profiles import (INSTALL_FOLDER, disks, drivers, previous_bindings, previous_bind_command,
-                      previous_route, setup_options)
+from profiles import (INSTALL_FOLDER, NEW_MODEL, NEW_MODEL_FLAG, disks, drivers, new_model_enabled,
+                      previous_bindings, previous_bind_command, previous_route, setup_options)
 from qmp_events import shutdown_event, watch_shutdown
 from wizard import XPWatcher
 
 BOOT_WAIT = {"98se": 1100, "xp": 420, "764": 500, "1064": 600}
-PORTS = {"serial": 4, "cdc": 4, "midi": 5, "gamepad": 6}
+PORTS = {"serial": 4, "cdc": 4, "midi": 5, "gamepad": 6, "serial-new": 7}
 FD_CERT = "USBDRV\\rdc-usb-function-drivers.cer"
 HOST_CERT = "nt-x64\\rdcutest.cer"
 BIOS_HANDOFF = b"Booting from 0000:7c00"
@@ -503,6 +504,14 @@ class Reading:
         send(*args)
         self.last_input["acknowledged"] = True
 
+    def fixtures(self, phase, controller):
+        if not controller:
+            return []
+        roles = [row.role for row in drivers(self.leg["id"]) if row.role in PORTS]
+        if phase == "final" and new_model_enabled(self.leg["id"], self.work):
+            roles.append(NEW_MODEL.role)
+        return roles
+
     def start_fixtures(self, stage, phase, roles, orderly_end):
         for role in roles:
             log = self.logs / f"{phase}-{role}.jsonl"
@@ -511,7 +520,10 @@ class Reading:
                 helper = (pad_xusb if self.nine else pad_gip).Pad(port, log)
                 helper.attach.set()
             else:
-                helper = Redirect(port, log, mididev.Model if role == "midi" else acmemu.Model)
+                model = mididev.Model if role == "midi" else acmemu.Model
+                if role == NEW_MODEL.role:
+                    model = partial(acmemu.Model, profile="pico")
+                helper = Redirect(port, log, model)
             helper.orderly_end = orderly_end
             stage.callback(self.close_fixture, helper, phase, role)
 
@@ -599,8 +611,10 @@ class Reading:
             recipe = self.uas_recipe(phase, recipe)
         lines = [PROBE_PROTOCOL, f"say begin {marker}", *recipe, f"off done {marker}"]
         (self.media / "UPGRADE.INI").write_bytes(probe_recipe(lines))
-        fixtures = [r.role for r in drivers(self.leg["id"]) if controller and r.role in PORTS]
-        for port in range(self.port, self.port + (3 if self.nine else 2)):
+        fixtures = self.fixtures(phase, controller)
+        offsets = [*range(3 if self.nine else 2), *(PORTS[role] for role in fixtures)]
+        for offset in offsets:
+            port = self.port + offset
             if not q.port_free(port):
                 raise RuntimeError(f"port {port} is occupied")
         print(f"{phase}: cold start ({boot_budget(self.guest, recipe)} s allowance)", flush=True)
@@ -790,9 +804,27 @@ class Reading:
     def collect(self, phase, tag):
         recipe = ["sleep 75"]
         recipe += [f"disk {role} {tag}" for role in disks(self.leg["id"])]
+        pico = phase == "final" and new_model_enabled(self.leg["id"], self.work)
+        if pico:
+            # The new device is plugged after the handoff and Windows walks its wizard first.
+            recipe.append("sleep 300")
         recipe.append(f"snapshot {tag}")
         if self.nine:
             recipe.append(f"pending {tag}")
+        if pico:
+            other = PICO_INF_DIR + r"\OTHER"
+            # Save takes the whole unquoted source path. Use DIR's short and
+            # long name columns to resolve the InfPath from the Ports export.
+            recipe += [rf"save SERINF.INF {other}\{PICO_INF_NAME}",
+                       rf"exec SERLIST.TXT command.com /c dir /a /-b /-p /-w {other} > C:\SERDIR.TXT",
+                       r"save SERDIR.TXT C:\SERDIR.TXT",
+                       rf"exec MAINLIST.TXT command.com /c dir /a /-b /-p /-w {PICO_INF_DIR} > C:\MAINDIR.TXT",
+                       r"save MAINDIR.TXT C:\MAINDIR.TXT"]
+            for name, key in (("PICOENUM", rf"Enum\{NEW_MODEL.instance}&MI_00"),
+                              ("PICOCLAS", r"System\CurrentControlSet\Services\Class\Ports")):
+                path = rf"C:\{name}.REG"
+                recipe += [rf"exec {name}.TXT regedit /e {path} HKEY_LOCAL_MACHINE\{key}",
+                           f"save {name}.REG {path}"]
         if tag == "B":
             recipe.append("keyboard run")
             if self.leg["id"] == "10x64-restage":
@@ -902,6 +934,8 @@ def main():
                   candidate_sha256=None, previous_sha256=None, flakes=[], rig_error=None)
     outcome_file = args.work / "result.json"
     try:
+        if leg["id"] == "98se-upg" and (args.inputs / NEW_MODEL_FLAG).is_file():
+            (args.work / NEW_MODEL_FLAG).touch()
         site = json.loads(args.site.read_text(encoding="utf-8-sig"))
         placement = (site.get("placement") if leg["id"] in site.get("placement_overrides", [])
                      else leg["machine"])

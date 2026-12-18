@@ -46,6 +46,23 @@ hands off to the system disk. The host retains the screen and, when the
 probe sends no serial output, a register sample on a stopped boot.
 Windows 10 uses the StoreJet UAS model (174c:5106) with in-box UASPStor.
 
+To make a previous input without the Pico model for 98se-upg, run
+`python -B tests/guests/upgrade/make_newmodel_previous.py PREVIOUS.zip NEWMODEL-PREVIOUS.zip`
+and stage the resulting archive as the previous input. The script removes
+the Pico model from the previous serial INF and updates its SHA256.TXT
+entry. The rig enables the check when the staged candidate's
+USBDRV/serial/98-me/rdcuser9.inf lists USB\VID_2E8A&PID_000A and the
+previous archive does not list it in that INF. An empty newmodel.flag
+in the leg's inputs directory overrides this detection. The rig retains
+an explicit flag and attaches the Pico fixture only on the final boot.
+The required new-model-binds check uses the device snapshot taken after
+the wizard wait and the Enum and Ports registry exports. It requires a
+started Pico serial function whose InfPath resolves to the rdcuser INF
+under C:\WINDOWS\INF\OTHER. The prebuilt probe saves that file by its
+long name as SERINF.INF and collects DIR listings of INF and INF\OTHER
+to resolve short aliases. SERINF.INF must match the candidate archive
+bytes.
+
 The xHCI98 legs come from [x98/legs.json](x98/legs.json) when present.
 Supply `--legs` to choose a subset. The Windows 10 legs use UASPStor
 and require the same migration and Tree evidence as the other legs.

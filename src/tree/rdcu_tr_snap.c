@@ -7793,9 +7793,15 @@ static void print_hcdperf(const unsigned char *hcd, unsigned long bytes)
     xs_time("Bulk piece service", p, HCD_PERF_SNAP_SERVICE, perUs);
     comp("  Discarded %lu, crossed processors %lu\n",
          HP(HCD_PERF_SNAP_DISCARDED), HP(HCD_PERF_SNAP_CROSSED));
-    if (get32(hcd, 4) >= HCD_PERF_SNAP_HEAD_WORDS * 4 &&
+    if (get32(hcd, 4) >= (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_V2_WORDS) * 4 &&
         HP(HCD_PERF_SNAP_VERSION) == HCD_PERF_SNAP_VERSION_2) {
         print_hcdperf_timing(p, perUs);
+        if (get32(hcd, 4) >= HCD_PERF_SNAP_HEAD_WORDS * 4) {
+            comp_fit(4, "  Own-client map pump: inline retirements %lu, "
+                         "loop starts %lu, DPC handoffs %lu\n",
+                     HP(HCD_PERF_SNAP_PUMP_RETIRED), HP(HCD_PERF_SNAP_PUMP_LOOP),
+                     HP(HCD_PERF_SNAP_PUMP_HANDOFF));
+        }
     }
 #undef HP
 }
@@ -8161,6 +8167,7 @@ static int selftest_hcdperf(void)
         printf("HCD performance counters: unversioned timing block accepted.\n");
         return 1;
     }
+    put32(hcd, 4, (HCD_PERF_SNAP_AT + HCD_PERF_SNAP_V2_WORDS) * 4);
     put32(p, HCD_PERF_SNAP_VERSION * 4, HCD_PERF_SNAP_VERSION_2);
     if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
         strstr(report, "Bulk URB timing:\n  Command candidate\n"
@@ -8168,8 +8175,20 @@ static int selftest_hcdperf(void)
         strstr(report, "Bulk DMA grants: inline 17, deferred 3") == NULL ||
         strstr(report, "Transfer events per ISR DPC: 2 runs, 6 events") == NULL ||
         strstr(report, "mean 3.0, longest drain 4") == NULL ||
-        strstr(report, "Stamp estimate (64 samples): 2.000 us") == NULL) {
+        strstr(report, "Stamp estimate (64 samples): 2.000 us") == NULL ||
+        strstr(report, "Own-client map pump:") != NULL) {
         printf("HCD performance counters: unexpected v2 report.\n");
+        return 1;
+    }
+    fputs(report, stdout);
+
+    put32(hcd, 4, sizeof(hcd));
+    put32(p, HCD_PERF_SNAP_PUMP_RETIRED * 4, 11);
+    put32(p, HCD_PERF_SNAP_PUMP_LOOP * 4, 7);
+    put32(p, HCD_PERF_SNAP_PUMP_HANDOFF * 4, 2);
+    if (!capture_hcdperf(hcd, sizeof(hcd), report, sizeof(report)) ||
+        strstr(report, "inline retirements 11, loop starts 7, DPC handoffs 2") == NULL) {
+        printf("HCD performance counters: unexpected map pump report.\n");
         return 1;
     }
     fputs(report, stdout);

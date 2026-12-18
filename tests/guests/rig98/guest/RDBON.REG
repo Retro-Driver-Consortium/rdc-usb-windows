@@ -1,0 +1,6 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\RdcUsb]
+"RdcUsbQemuClearBme"=dword:00000001
+"RdcUsbLogVerbosity"=dword:00000001
+"RdcUsbLogDebugView"=dword:00000001

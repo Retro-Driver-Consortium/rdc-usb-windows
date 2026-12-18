@@ -14,9 +14,8 @@
 # The image is a 1.44 MB FAT12 floppy (2,880 sectors of 512 bytes, the
 # geometry of a 3.5-inch high-density disk) holding in its root directory
 # txtsetup.oem, every file it names on its disk d1 (the image, the helper
-# where there is one, and the INF) and the catalog each of those INFs names
-# by a CatalogFile line where the folder holds it (rdcuxhci.cat once
-# scripts\sign-test.ps1 has signed the 64-bit folder). The folder's other
+# where there is one, and the INF) and the effective AMD64 catalog
+# rdcuxhci.cat when the 64-bit folder holds it. The folder's other
 # files are not put on the floppy: Setup reads none of them, and the class
 # drivers of rdc-usb-function-drivers beside them are installed after Setup
 # (design record 0012, section 11.6; roadmap question 181); the test
@@ -35,8 +34,9 @@
 # package; src\wdm\txtsetup.oem says why the option needs them). The
 # folder is the user's own media, only read. The 32-bit txtsetup.oem makes RDCUXW2K
 # its default (roadmap question 128), so a package whose txtsetup.oem has a
-# disk d2 needs -CdI386, and its floppy is not made without it; a package
-# with no disk d2 (the 64-bit one) refuses -CdI386.
+# disk d2 needs -CdI386 for a ready-to-use floppy. -NoCdFiles makes the
+# release image and reserves space for those files to be copied in later.
+# A package with no disk d2 (the 64-bit one) refuses both switches.
 #
 # The boot sector holds no loader: a computer started from this floppy is
 # told to start from another disk (INT 18h).
@@ -56,7 +56,9 @@ param(
     [string]$FullOem = "",
     [ValidateSet("w2k", "xp", "w2003")][string]$BootTarget = "",
     [string]$Root = "",
-    [string]$Wdk = ""
+    [string]$Wdk = "",
+    [switch]$NoCdFiles,
+    [switch]$LegacyNtDisk
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,6 +72,11 @@ $Package = (Resolve-Path -LiteralPath $Package).Path
 $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
 $helper = Join-Path $PSScriptRoot "boot-package.py"
 if ($Out -eq "" -and $LocalFolder -eq "") { Fail "give -Out or a local X86 -LocalFolder" }
+if ($NoCdFiles -and $CdI386 -ne "") { Fail "-NoCdFiles and -CdI386 are mutually exclusive" }
+if ($LegacyNtDisk -and ($BootFamily -ne "" -or $NoCdFiles -or $CdI386 -ne "")) {
+    Fail "-LegacyNtDisk is for the NT 3.1 to 4.0 Setup disk"
+}
+if ($NoCdFiles -and $BootFamily -ne "") { Fail "-NoCdFiles is for ordinary F6 packages" }
 if ($BootFamily -ne "") {
     foreach ($path in @($Out, $LocalFolder)) {
         if ($path -eq "") { continue }
@@ -131,9 +138,8 @@ if ($BootFamily -ne "") {
     $oemPath = Join-Path $Package "txtsetup.oem"
     if (-not (Test-Path -LiteralPath $oemPath -PathType Leaf)) { Fail "$Package holds no txtsetup.oem: give a prepared Setup folder, or use -BootFamily with a BOOT Setup folder" }
 
-    # The files: txtsetup.oem, the files it names on its disk d1 and the
-    # catalogs their INFs name, in the order of their names; then disk d2's from
-    # -CdI386.
+    # Setup's d1 and d2 entries describe the files it takes from the floppy.
+    # The ordinary inventory below also limits what those entries can select.
     # A line without its comment: a semicolon outside a double-quoted string
     # starts one (the INF syntax rules, which txtsetup.oem follows), and with
     # -Hash a line whose first character is # is one, a rule of txtsetup.oem
@@ -166,30 +172,73 @@ if ($BootFamily -ne "") {
     }
     # The tag file disk d1's [Disks] line names, where it is a file of its own
     # (NT 3.1 to 4.0's driver disk, scripts\make-nt-setup-disk.ps1: \rdcuboot.tag);
-    # the F6 floppies' tag is the image itself, already named above.
+    # the F6 floppies' tag is the driver itself, already named above.
+    $inDisks = $false
+    $hasD2 = $false
     foreach ($l in $oemLines) {
         $t = Remove-IniComment $l -Hash
+        if ($t -match '^\[([^\]]+)\]$') { $inDisks = $Matches[1].Trim() -eq "Disks"; continue }
+        if (-not $inDisks) { continue }
+        if ($t -match '^d2\s*=') { $hasD2 = $true }
         if ($t -match '^d1\s*=(.*)$') {
             $parts = @($Matches[1] -split "," | ForEach-Object { Get-IniValue $_ })
             if ($parts.Count -ge 2 -and $parts[1] -match '^\\([^\\]+)$') { $names += $Matches[1] }
         }
     }
-    foreach ($n in @($names)) {
-        if (-not $n.EndsWith(".inf", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        $p = Join-Path $Package $n
-        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
-        foreach ($l in [System.IO.File]::ReadAllLines($p)) {
-            $t = Remove-IniComment $l
-            if ($t -match '^CatalogFile(\.[A-Za-z0-9_.]+)?\s*=(.*)$') {
-                $cat = Get-IniValue $Matches[2]
-                if ($cat -ne "" -and (Test-Path -LiteralPath (Join-Path $Package $cat) -PathType Leaf)) { $names += $cat }
+    if ($NoCdFiles -and -not $hasD2) { Fail "-NoCdFiles requires a disk d2 in [Disks]" }
+    if ($hasD2 -and $CdI386 -eq "" -and -not $NoCdFiles) { Fail "$oemPath has a disk d2, the four files of the Windows CD its default choice RDCUXW2K takes: give the I386 folder of the Windows 2000 or XP CD being installed as -CdI386" }
+    if ($hasD2 -and $CdI386 -ne "" -and $names -contains "rdcuxhci.cat") {
+        # A prepared full X86 BOOT catalog binds the four files to these
+        # exact CD bytes. Route it through the full BOOT inventory checks.
+        foreach ($name in @("USBD.SY_", "HIDCLASS.SY_", "HIDPARSE.SY_", "USBSTOR.SY_")) {
+            $source = Join-Path $CdI386 $name
+            $packed = Join-Path $Package $name
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+                -not (Test-Path -LiteralPath $packed -PathType Leaf) -or
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $packed).Hash) {
+                Fail "$Package does not hold $name from $CdI386"
             }
         }
+        $mode = @("-Package", $Package, "-Out", $Out, "-BootFamily", "X86", "-BootLocal", "-Root", $Root)
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @mode
+        exit $LASTEXITCODE
     }
-    # NT 3.x/4.0's optional Setup-only disk image is deliberately not an OEM
-    # copy entry: only the floppy needs it (record 0068, question 1933).
-    if ($names -contains "rdcuboot.tag" -and (Test-Path -LiteralPath (Join-Path $Package "RDCUDISK.SYS") -PathType Leaf)) {
-        $names += "RDCUDISK.SYS"
+    if ($LegacyNtDisk) {
+        # This Setup-only file is deliberately absent from the OEM copy list
+        # because only the floppy needs it (record 0068, question 1933).
+        if ($names -contains "rdcuboot.tag" -and (Test-Path -LiteralPath (Join-Path $Package "RDCUDISK.SYS") -PathType Leaf)) {
+            $names += "RDCUDISK.SYS"
+        }
+    } else {
+        $approved = @("txtsetup.oem", "rdcuxhci.sys", "rdcuxhci.inf")
+        if ($hasD2) { $approved += "rdcuhlpr.sys" }
+        if (Compare-Object $approved @($names | Sort-Object -Unique)) {
+            Fail "$oemPath has an unexpected ordinary F6 d1 inventory"
+        }
+
+        $inf = Join-Path $Package "rdcuxhci.inf"
+        $catalogs = @{}
+        $inVersion = $false
+        if (Test-Path -LiteralPath $inf -PathType Leaf) {
+            foreach ($l in [System.IO.File]::ReadAllLines($inf)) {
+                $t = Remove-IniComment $l
+                if ($t -match '^\[([^\]]+)\]$') { $inVersion = $Matches[1].Trim() -eq "Version"; continue }
+                if ($inVersion -and $t -match '^(CatalogFile(?:\.[A-Za-z0-9_.]+)?)\s*=(.*)$') {
+                    $catalogs[$Matches[1]] = Get-IniValue $Matches[2]
+                }
+            }
+        }
+        # Match the target architecture before the generic NT and bare keys.
+        $archKey = if ($hasD2) { "CatalogFile.NTx86" } else { "CatalogFile.NTamd64" }
+        foreach ($key in @($archKey, "CatalogFile.NT", "CatalogFile")) {
+            if ($catalogs.ContainsKey($key)) {
+                $cat = $catalogs[$key]
+                if ($hasD2 -or $cat -ine "rdcuxhci.cat") { Fail "$inf has unexpected catalog '$cat'" }
+                if (Test-Path -LiteralPath (Join-Path $Package $cat) -PathType Leaf) { $names += $cat }
+                break
+            }
+        }
     }
     $picked = @{}
     foreach ($n in $names) {
@@ -201,8 +250,6 @@ if ($BootFamily -ne "") {
         $picked[$k] = $f
     }
     foreach ($k in ($picked.Keys | Sort-Object)) { $files.Add(@{ Name = $picked[$k].Name; Path = $picked[$k].FullName }) }
-    $hasD2 = @($oemLines | Where-Object { $_ -match '^\s*d2\s*=' }).Count -gt 0
-    if ($hasD2 -and $CdI386 -eq "") { Fail "$oemPath has a disk d2, the four files of the Windows CD its default choice RDCUXW2K takes: give the I386 folder of the Windows 2000 or XP CD being installed as -CdI386" }
     if ($CdI386 -ne "") {
         if (-not $hasD2) { Fail "$oemPath has no disk d2: -CdI386 is for the 32-bit package's option RDCUXW2K alone" }
         foreach ($n in @("USBD.SY_", "HIDCLASS.SY_", "HIDPARSE.SY_", "USBSTOR.SY_")) {
@@ -297,6 +344,13 @@ foreach ($f in $files) {
     $next += $n
     $entry++
 }
+$used = ($next - 2) * $bps
+if ($NoCdFiles) {
+    $free = $clusters * $bps - $used
+    $slots = $rootEntries - $entry
+    Write-Host "F6 floppy reserve: $free bytes free, $slots free root entries"
+    if ($free -lt 131072 -or $slots -lt 4) { Fail "-NoCdFiles requires 131072 free bytes and 4 free root entries" }
+}
 for ($k = 0; $k -lt $nfats; $k++) { [Array]::Copy($fat, 0, $img, ($reserved + $k * $fatSecs) * $bps, $fat.Length) }
 
 $outFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
@@ -317,7 +371,6 @@ if ($BootFamily -ne "") {
 } else {
     [System.IO.File]::WriteAllBytes($outFull, $img)
 }
-$used = ($next - 2) * $bps
 Write-Host ("F6 floppy: {0}, {1} files, {2} of {3} bytes used, SHA-256 {4}" -f $outFull, $files.Count, $used, ($clusters * $bps),
     (Get-FileHash -Algorithm SHA256 -LiteralPath $outFull).Hash.ToLowerInvariant())
 exit 0

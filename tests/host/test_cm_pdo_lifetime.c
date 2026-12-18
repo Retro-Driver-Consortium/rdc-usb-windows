@@ -292,17 +292,23 @@ static void *CmAlloc(size_t bytes)
 #define CmZero(ptr, size) memset(ptr, 0, size)
 #define IoGetCurrentIrpStackLocation(irp) (&(irp)->Stack)
 static unsigned MailboxMissingLogs, MailboxBusyLogs, MailboxAllocLogs;
+static unsigned MailboxWhyLogs;
+static ULONG MailboxWhy;
 static const char *SerialLog;
 static ULONG SerialLogHigh;
 
 static void CmLogNote(PCM_NHI nhi, const char *action, ULONG value)
 {
-    (void)nhi;
     if (!strcmp(action, "cm.net.close.busy")) {
         CHECK(FALSE, "callback drain did not finish");
         exit(1);
     } else if (!strcmp(action, "cm.net.mbox.none")) {
         ++MailboxMissingLogs;
+        CHECK(value == nhi->Net.Ordinal, "missing mailbox log retains the ordinal");
+    } else if (!strcmp(action, "cm.net.mbox.why")) {
+        ++MailboxWhyLogs;
+        MailboxWhy = value;
+        CHECK(MailboxWhyLogs == MailboxMissingLogs, "reason follows the missing mailbox log");
     } else if (!strcmp(action, "cm.net.mbox.busy")) {
         ++MailboxBusyLogs;
     } else if (!strcmp(action, "cm.net.mbox.alloc")) {
@@ -713,12 +719,13 @@ static void cmNetResWait(PCM_NHI nhi)
 #define RtlCopyMemory(dest, src, bytes) memcpy(dest, src, bytes)
 static RDCU_MBOX FakeMailbox;
 static unsigned MailboxLookups;
-static BOOLEAN MailboxMissing;
+static BOOLEAN MailboxMissing, MailboxDdbMissing;
 
-static RDCU_MBOX *cmNetMboxGetBox(UCHAR *thunk)
+static RDCU_MBOX *cmNetMboxGetBox(UCHAR *thunk, BOOLEAN *ddbFound)
 {
     CHECK(!LockDepth && thunk[0] == 0xCD, "run the allocated thunk outside the PDO lock");
     ++MailboxLookups;
+    *ddbFound = (BOOLEAN)!MailboxDdbMissing;
     return MailboxMissing ? NULL : &FakeMailbox;
 }
 
@@ -1557,6 +1564,9 @@ static RDCU_MBOX_SLOT *reset_mailbox(void)
     Parent.Net.Mac[5] = 42;
     MailboxLookups = 0;
     MailboxMissingLogs = 0;
+    MailboxWhyLogs = 0;
+    MailboxWhy = 0;
+    MailboxDdbMissing = FALSE;
     MailboxBusyLogs = 0;
     MailboxAllocLogs = 0;
     MailboxMissing = FALSE;
@@ -1660,8 +1670,20 @@ static void test_mailbox_unavailable(void)
     mailbox_pass();
     mailbox_pass();
     CHECK(MailboxLookups == 1 && MailboxMissingLogs == 1 && !MailboxBusyLogs &&
+          MailboxWhyLogs == 1 && MailboxWhy == 2 &&
           !Invalidates && !Child.Refs && slot->State == RDCU_MBOX_EMPTY,
-          "a missing mailbox is looked up and logged once");
+          "missing reference data is looked up and logged once");
+    expect_network_relation(FALSE);
+
+    slot = reset_mailbox();
+    Child.Reported = 0;
+    MailboxMissing = TRUE;
+    MailboxDdbMissing = TRUE;
+    mailbox_pass();
+    mailbox_pass();
+    CHECK(MailboxLookups == 1 && MailboxMissingLogs == 1 &&
+          MailboxWhyLogs == 1 && MailboxWhy == 1 && !Invalidates,
+          "an absent device block has a distinct reason");
     expect_network_relation(FALSE);
 
     slot = reset_mailbox();

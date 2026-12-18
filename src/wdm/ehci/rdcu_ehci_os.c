@@ -19,8 +19,8 @@
  *   thread runs both entries.
  * - The log goes to the kernel debugger (DbgPrint); the qemu flavour writes
  *   it to QEMU's debug console, port E9h, as well.
- * - The registers are read and written inline (RDCU_REG_INLINE, sources),
- *   as the seam's MmioRd and MmioWr were.
+ * - Out-of-line MMIO accessors preserve the register width even when
+ *   an MSVC 6.0 caller uses only part of the returned value.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  */
@@ -172,6 +172,30 @@ static RDCU_EHCI_U32 EhciConfigValues[RDCU_EHCI_SETTING_COUNT];
 static RDCU_EHCI_U8 EhciConfigPresent[RDCU_EHCI_SETTING_COUNT];
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
 ULONG RdcuEhciQemuTakeOverHold;
+#endif
+
+#if defined(RDCU_EHCI_FLAVOUR_QEMU)
+/* The rigs set these switches machine-wide. IRQL: PASSIVE_LEVEL;
+   no lock required. */
+static ULONG QemuStartSetting(const WCHAR *Name)
+{
+    ULONG v = 0;
+
+    (void)EhciQueryDword(RTL_REGISTRY_SERVICES, (PWSTR)EHCI_MACHINE_KEY, Name, &v);
+    return v;
+}
+
+/* IRQL: PASSIVE_LEVEL; no lock held. */
+ULONG RdcuEhciOsQemuStartFailLate(void)
+{
+    return QemuStartSetting(L"RdcUsbQemuStartFailLate");
+}
+
+/* IRQL: PASSIVE_LEVEL; CoreMutex held. */
+ULONG RdcuEhciOsQemuCoreFail(void)
+{
+    return QemuStartSetting(L"RdcUsbQemuCoreFail");
+}
 #endif
 
 /* rdcu_ehci.h: the settings, read again at a controller's start: each from
@@ -1204,7 +1228,7 @@ RDCU_STATUS RdcuSvcPciReadAt(RDCU_HOST *Host, RDCU_U32 Bus, RDCU_U32 Device, RDC
     return RDCU_E_NOT_SUPPLIED;
 }
 
-/* 1 gone, 0 read into *Cmd, -1 nothing proven.
+/* 1 when our function is gone, 0 for readable Command, -1 without proof.
    IRQL: PASSIVE_LEVEL; no lock held. */
 static int BusMasterRead(struct RdcuHost *Host, ULONG *Cmd)
 {
@@ -1214,18 +1238,21 @@ static int BusMasterRead(struct RdcuHost *Host, ULONG *Cmd)
     if (got == 0 || (got >= 2 && hdr[0] == 0xFF && hdr[1] == 0xFF)) {
         return 1;                           /* gone */
     }
+    if (got >= 4 && Host->Fdo != NULL && Host->Fdo->PciKnown &&
+        ((ULONG)hdr[0] | ((ULONG)hdr[1] << 8) | ((ULONG)hdr[2] << 16) |
+         ((ULONG)hdr[3] << 24)) != Host->Fdo->PciId) {
+        return 1;
+    }
     if (got < 6) {
-        return -1;                          /* nothing proven */
+        return -1;
     }
     *Cmd = (ULONG)hdr[4] | ((ULONG)hdr[5] << 8);
-    return (*Cmd == 0xFFFFUL) ? 1 : 0;
+    return (*Cmd == 0xFFFFUL) ? -1 : 0;
 }
 
-/* Bus mastering off, bit 2 of the Command register (04h), as the retired
-   NT host's ntos.c did it: RDCU_OK when the bit reads 0 after the write, or the function
-   is gone (its identity and Command register read as all ones, or the bus
-   gives nothing for it), provided no write remains unproven. IRQL:
-   PASSIVE_LEVEL; no lock held. */
+/* Bus mastering off, Command bit 2 (04h). Prove it by read-back or
+   by the absence of our PCI function, once no write remains pending.
+   IRQL: PASSIVE_LEVEL; no lock held. */
 RDCU_STATUS RdcuSvcBusMasterOff(RDCU_HOST *Host)
 {
     ULONG cmd = 0;
@@ -1271,6 +1298,80 @@ RDCU_STATUS RdcuSvcBusMasterOff(RDCU_HOST *Host)
    (OwnedLock); the controller lock may be held. */
 static LONG PortRefusedLogged;
 
+typedef struct _EHCI_CLOSED_WINDOW {
+    volatile LONG Stamp;
+    volatile ULONG_PTR Base;
+    volatile ULONG Length;
+    volatile ULONG Kind;
+} EHCI_CLOSED_WINDOW;
+
+static EHCI_CLOSED_WINDOW ClosedWindow[EHCI_OWNED_MAX];
+static volatile LONG ClosedWindowCount;
+
+/* CoreMutex serializes publishers. DIRQL readers can run during a
+   publication, so they use only a stable snapshot and never wait.
+   IRQL: PASSIVE_LEVEL; CoreMutex held. */
+void RdcuEhciOsWindowClose(struct RdcuHost *Host, BOOLEAN Closed)
+{
+    EHCI_CLOSED_WINDOW *window;
+    ULONG_PTR base;
+    ULONG length;
+    ULONG kind;
+
+    if (Host == NULL || Host->Number >= EHCI_OWNED_MAX) {
+        return;
+    }
+    window = &ClosedWindow[Host->Number];
+    if ((Closed != FALSE) == (window->Length != 0)) {
+        return;
+    }
+    if (Closed) {
+        kind = Host->Fdo->WinKind;
+        if (kind == RDCU_WINDOW_IO) {
+            base = Host->Fdo->MmioRaw;
+            length = Host->Fdo->MmioLen;
+        } else {
+            base = (ULONG_PTR)Host->Window;
+            length = Host->Window != NULL ? Host->WindowLen : 0;
+        }
+        if (length == 0) {
+            return;
+        }
+        (void)InterlockedIncrement((PLONG)&window->Stamp);
+        window->Base = base;
+        window->Length = length;
+        window->Kind = kind;
+        (void)InterlockedIncrement((PLONG)&window->Stamp);
+        (void)InterlockedIncrement((PLONG)&ClosedWindowCount);
+    } else {
+        (void)InterlockedDecrement((PLONG)&ClosedWindowCount);
+        (void)InterlockedIncrement((PLONG)&window->Stamp);
+        window->Length = 0;
+        (void)InterlockedIncrement((PLONG)&window->Stamp);
+    }
+}
+
+/* Refuse any access that would touch a byte of the closed window.
+   IRQL: any; any lock or none, takes none. */
+static BOOLEAN WindowClosed(ULONG Kind, ULONG_PTR Address, ULONG Size)
+{
+    ULONG i;
+
+    for (i = 0; i < EHCI_OWNED_MAX; i++) {
+        const EHCI_CLOSED_WINDOW *window = &ClosedWindow[i];
+        LONG stamp = window->Stamp;
+        ULONG length = window->Length;
+        ULONG_PTR base = window->Base;
+        ULONG kind = window->Kind;
+
+        if (length != 0 && Kind == kind && (stamp & 1) == 0 && stamp == window->Stamp &&
+            (Address >= base ? Address - base < length : base - Address < Size)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* Whether Size bytes at Port lie inside a reachable port row's window.
    IRQL: through DIRQL; takes OwnedLock only at <= DISPATCH_LEVEL.
    The controller lock or interrupt object's lock may be held. */
@@ -1281,6 +1382,9 @@ static BOOLEAN PortOk(ULONG Port, ULONG Size)
     BOOLEAN ok;
     KIRQL old;
 
+    if (ClosedWindowCount != 0 && WindowClosed(RDCU_WINDOW_IO, Port, Size)) {
+        return FALSE;
+    }
     if (KeGetCurrentIrql() > DISPATCH_LEVEL) {
         ULONG i;
 
@@ -1299,6 +1403,71 @@ static BOOLEAN PortOk(ULONG Port, ULONG Size)
         UsbLog(LOG_ERR, "port %04x (%u bytes) is in no started controller's window: not reached\n", Port, Size);
     }
     return ok;
+}
+
+/* Returning every bit across a function boundary prevents narrowed
+   reads. Volatile accesses keep the original x86 memory accesses without
+   the DDK's HAL imports. IRQL: any; any contract lock or none, takes none. */
+RDCU_U8 RdcuSvcRegRead8(volatile void *base, RDCU_U32 offset)
+{
+    volatile RDCU_U8 *reg = (volatile RDCU_U8 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount != 0 && WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 1)) {
+        return (RDCU_U8)0xFF;
+    }
+    return *reg;
+}
+
+/* IRQL: any; any contract lock or none, takes none. */
+RDCU_U16 RdcuSvcRegRead16(volatile void *base, RDCU_U32 offset)
+{
+    volatile RDCU_U16 *reg = (volatile RDCU_U16 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount != 0 && WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 2)) {
+        return (RDCU_U16)0xFFFF;
+    }
+    return *reg;
+}
+
+/* IRQL: any; any contract lock or none, takes none. */
+RDCU_U32 RdcuSvcRegRead32(volatile void *base, RDCU_U32 offset)
+{
+    volatile RDCU_U32 *reg = (volatile RDCU_U32 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount != 0 && WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 4)) {
+        return 0xFFFFFFFFUL;
+    }
+    return *reg;
+}
+
+/* IRQL: any; any contract lock or none, takes none. */
+void RdcuSvcRegWrite8(volatile void *base, RDCU_U32 offset, RDCU_U8 value)
+{
+    volatile RDCU_U8 *reg = (volatile RDCU_U8 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount == 0 || !WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 1)) {
+        *reg = value;
+    }
+}
+
+/* IRQL: any; any contract lock or none, takes none. */
+void RdcuSvcRegWrite16(volatile void *base, RDCU_U32 offset, RDCU_U16 value)
+{
+    volatile RDCU_U16 *reg = (volatile RDCU_U16 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount == 0 || !WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 2)) {
+        *reg = value;
+    }
+}
+
+/* IRQL: any; any contract lock or none, takes none. */
+void RdcuSvcRegWrite32(volatile void *base, RDCU_U32 offset, RDCU_U32 value)
+{
+    volatile RDCU_U32 *reg = (volatile RDCU_U32 *)((volatile RDCU_U8 *)base + offset);
+
+    if (ClosedWindowCount == 0 || !WindowClosed(RDCU_WINDOW_MEMORY, (ULONG_PTR)reg, 4)) {
+        *reg = value;
+    }
 }
 
 /* IRQL: through DIRQL (PortOk); the controller lock or interrupt

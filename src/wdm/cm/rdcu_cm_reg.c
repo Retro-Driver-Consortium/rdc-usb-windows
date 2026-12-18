@@ -446,7 +446,7 @@ VOID CmReadValues(PCM_NHI nhi)
     cmQuery(key, CM_VALUE_RING_IRQ, &take, 0);
     CmValuesTakeRingIrq(&nhi->Values, take.Found, take.Dword);
     /* Record 21 section 4.5.14: rdcuxhci.sys's mode, machine-wide only (the
-     * yield sees no controller's own key: a restriction in tuning.md). */
+     * yield sees no controller's own key: a restriction in settings.md). */
     cmQueryAt(RTL_REGISTRY_SERVICES, (PWSTR)CM_MACHINE_KEY,
               L"RdcUsbInterruptMode", &take, 0);
     nhi->Values.UsbInterruptMode = take.Found ? take.Dword : 0UL;

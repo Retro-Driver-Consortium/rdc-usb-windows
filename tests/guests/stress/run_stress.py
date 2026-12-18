@@ -27,6 +27,7 @@ from guarded import Watcher, Wizard98
 from stress_stream import STALL_S, DebugTimeline, Dispatch, Reader, boot_records, liveness, timed_receipts
 from judge import clean_uas_eject, install_ok, judge_leg, modal_detail, pending_tree, read_checks, removal_dirty, ring0_spin
 import keyguard
+import stall_console
 import qemuguest as q
 import run_e0 as e0
 from setup_guest import SetupGuest
@@ -46,9 +47,11 @@ BLUE_LEFT = 3
 STOP_TRIES = 12
 STOP_GAP = 5
 UNMATCHED_DIALOG_LIMIT = 20
+KEYS_WAIT_INTERVAL = 60
+SCREEN_WAKE_INTERVAL = 20
 
 
-def devices(controller, behind_hub=True, ich9=False):
+def devices(controller, behind_hub=True, ich9=False, bulk_only=False):
     xhci = controller == 'xhci'
     hub = ('usb3-hub,id=h3' if xhci else 'usb-hub,id=h2')
     keyboard = '3' if ich9 else ('5.1' if xhci else '1.1')
@@ -61,7 +64,14 @@ def devices(controller, behind_hub=True, ich9=False):
     if xhci:
         storage['LOADBOT'] = '5.2'
         path = '1.3' if behind_hub else '2'
-        specs['UAS'] = (f'usb-uas,id=uas,bus=xh.0,port={path},serial=SDUAS',
+        if bulk_only:
+            specs['BOTSTALL'] = ('usb-bot,id=botstall,bus=xh.0,port=1.3,serial=SDBOTSTALL',
+                                 'scsi-hd,id=botstalldisk,bus=botstall.0,drive=botstall')
+        else:
+            specs['UAS'] = (f'usb-uas,id=uas,bus=xh.0,port={path},serial=SDUAS',
+                            'scsi-hd,id=uasdisk,bus=uas.0,drive=uas')
+    else:
+        specs['UAS'] = ('usb-uas,id=uas,bus=xh.0,port=3,serial=SDUAS',
                         'scsi-hd,id=uasdisk,bus=uas.0,drive=uas')
     for dev, port in storage.items():
         ident = dev.lower()
@@ -142,7 +152,8 @@ class Reading(SetupGuest, e0.Reading):
             self.qimg = args.settings['qemu_img']
         self.sticks = {}
         self.result = result
-        self.spec = devices(args.sleg, not args.uas_root, getattr(args, 'ich9', False))
+        self.spec = devices(args.sleg, not args.uas_root, getattr(args, 'ich9', False),
+                            getattr(args, 'leg_row', {}).get('bulk_only', False))
         self.receipts = self.root / 'host-evidence.jsonl'
         self.tag = 'setup'
         self.load_origin = None
@@ -197,7 +208,14 @@ class Reading(SetupGuest, e0.Reading):
         shutil.copytree(candidate, medium / 'PKG')
         family = '98-me' if self.a.old else 'nt-x86'
         switches = (r'/yes /nopause /notray /usb /to C:\USBTEST /log C:\E0\I.LOG '
-                    + ('/nouas' if self.a.sleg == 'ehci' else '/noehci /uas'))
+                    + ('/noehci ' if self.a.sleg == 'xhci' or getattr(self.a, 'uas', False) else '')
+                    + ('/uas' if getattr(self.a, 'uas', self.a.sleg == 'xhci') else '/nouas'))
+        if getattr(self.a, 'capture_uas', False):
+            guest_stage.batch_file(medium / 'HCDPERF.REG', [
+                'REGEDIT4', '',
+                r'[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\RdcUsb]',
+                '"RdcUsbUasPerf"=dword:00000001', '',
+            ])
         guest_stage.batch_file(medium / 'USB.CFG', [self.a.guest, family, switches])
         if self.a.sleg == 'ehci' and not self.a.old and self.a.variant != 'inbox':
             shutil.copyfile(guest_stage.ehci_tool(self.a.settings), medium / 'RDCUDEV.EXE')
@@ -247,11 +265,19 @@ class Reading(SetupGuest, e0.Reading):
                               'usb_msd_maxlun', 'usb_msd_fatal_error', 'usb_xhci_port_*', 'usb_hub_*'):
                     args += ['-trace', event]
                 args += ['-D', str(self.root / f'xp-load-trace-{tag}.log')]
-        if measured and self.a.leg in ('98se-load', '98se-load-clean'):
-            for event in ('usb_uas_reset', 'usb_uas_command', 'usb_uas_sense',
-                          'usb_uas_scsi_complete', 'scsi_req_parsed_lba'):
+        stall = guest_stage.stall_device(getattr(self.a, 'leg_row', {}))
+        if measured and (self.a.leg in ('98se-load', '98se-load-clean') or stall):
+            trace = 'uas'
+            events = ('usb_uas_reset', 'usb_uas_command', 'usb_uas_sense', 'usb_uas_scsi_complete')
+            if stall == 'BOTSTALL':
+                trace = 'bot'
+                events = ('usb_msd_cmd_submit', 'usb_msd_cmd_complete', 'usb_msd_send_status',
+                          'usb_msd_reset', 'usb_msd_cmd_cancel')
+            for event in (*events, 'scsi_req_parsed_lba'):
                 args += ['-trace', event]
-            args += ['-D', str(self.root / f'uas-trace-{tag}.log')]
+            args += ['-D', str(self.root / f'{trace}-trace-{tag}.log')]
+            if stall:
+                args += ['-msg', 'timestamp=on']
         elif measured and self.a.leg in ('98se-ehci', '98se-xhci', 'xp-ehci', 'xp-xhci'):
             args += q.msd_trace_args(self.root, tag)
         if measured:
@@ -289,6 +315,7 @@ class Reading(SetupGuest, e0.Reading):
         else:
             watcher = Watcher(self.qmp, self.layout, 'xp', self.shots, self.note, any_size_logo=True)
         watcher.prefix = tag + '-'
+        watcher.evidence = self.evidence
         return watcher
 
     def setup(self):
@@ -440,24 +467,56 @@ class Reading(SetupGuest, e0.Reading):
         if answer.strip():
             raise RuntimeError(f'{command}: {answer.strip()}')
 
-    def add(self, dev):
+    def add(self, dev, *, serial_index=None):
         if dev in self.plugged:
             raise RuntimeError(f'duplicate plug request for {dev}')
+        speed = 5000 if self.a.sleg == 'xhci' else 480
         for spec in self.spec[dev]:
             self.hmp('device_add ' + spec)
-        if dev == 'UAS':
-            self.hmp('qom-set /machine/peripheral/uas attached true')
         ident = re.search(r'\bid=(\w+)', self.spec[dev][0])[1]
+        scsi = dev in ('UAS', 'BOTSTALL')
+        if scsi:
+            self.hmp(f'qom-set /machine/peripheral/{ident} attached true')
         for _ in range(5):
             bus = q.hmp(self.qmp, 'info usb', timeout=8)
             line = usb_device_line(bus, ident)
-            if line and (dev != 'UAS' or usb_speed(line) == 5000):
+            if line and (not scsi or usb_speed(line) == speed):
                 break
             time.sleep(1)
         else:
             raise RuntimeError(f'{dev} did not attach at the expected USB speed: {line or "not listed"}')
         self.plugged.add(dev)
-        self.evidence('plug', device=dev, line=line)
+        stamp = (dict(serial_index=serial_index, **self.load_time())
+                 if dev == guest_stage.stall_device(getattr(self.a, 'leg_row', {})) else {})
+        self.evidence('plug', device=dev, line=line, **stamp)
+
+    def stall(self, dev, on, *, serial_index=None):
+        """Throttle the stalled disk's block backend, or release it."""
+        if dev != guest_stage.stall_device(self.a.leg_row) or dev not in self.plugged:
+            raise RuntimeError(f'stall request for {dev}, which is not plugged')
+        # The BOT trace does not report USB addresses.
+        if on and dev == 'BOTSTALL' and self.plugged - {dev, 'HUB', 'KBD'}:
+            raise RuntimeError('RIG: BOT stall trace requires one attached USB disk')
+        # Reads take 1500 bytes a second: a 64 KiB read outlasts the 20 s timeout of the storage side for
+        # about 20 s more. QEMU cannot cancel a throttled request, so its main loop waits for the read it
+        # cancelled; the host calls retry through that wait instead of failing on their socket timeout.
+        disk = dev.lower() + 'disk'
+        limits = dict(bps=0, bps_rd=1500 if on else 0, bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
+        try:
+            q.patient(on)
+            q.qmp(self.qmp, 'block_set_io_throttle', dict(id=disk, **limits), timeout=150.0, transaction_timeout=150.0)
+            changed_at = time.time()
+        finally:
+            q.patient(False)
+        block = q.qmp(self.qmp, 'query-block', transaction_timeout=30)
+        (self.root / f'query-block-{"stall" if on else "unstall"}.json').write_text(
+            json.dumps(block, indent=1), encoding='ascii')
+        matches = [row['inserted'] for row in block if row.get('qdev', '').rsplit('/', 1)[-1] == disk
+                   and isinstance(row.get('inserted'), dict)]
+        if len(matches) != 1 or any(matches[0].get(key) != value for key, value in limits.items()):
+            raise RuntimeError(f'RIG: query-block did not confirm the requested limit for {dev}')
+        self.evidence('stall' if on else 'unstall', device=dev, serial_index=serial_index,
+                      unix_s=time.time() if on else changed_at, **self.load_time())
 
     def remove(self, dev, serial_index):
         if dev not in self.plugged:
@@ -482,7 +541,8 @@ class Reading(SetupGuest, e0.Reading):
 
     def capture(self, tag):
         origin = time.monotonic()
-        self.load_origin = origin if self.a.leg in ('98se-load', '98se-load-clean') else None
+        load_capture = self.a.leg in ('98se-load', '98se-load-clean')
+        self.load_origin = origin if load_capture or getattr(self.a, 'leg_row', {}).get('storage_stall') else None
         self.load_boundary = None
         timeline = DebugTimeline(self.root, tag, origin)
         archive = self.root / f'helper-{tag}.timed.tsv'
@@ -540,7 +600,8 @@ class Reading(SetupGuest, e0.Reading):
                 if proc.poll() is not None:
                     continue  # Drain the closed logs before deciding the guest exited early.
                 key_due = state['keys'] and now >= state['next_key']
-                look_due = (not state['keys'] and not state['cdm'] and state['step'] not in (5,)
+                console_busy = state.get('stall_input', False)
+                look_due = (not console_busy and not state['keys'] and not state['cdm'] and state['step'] not in (5,)
                             and now >= next_look)
                 # Look for a stop page right before any key, so a stop page never receives one.
                 if not self.a.old and (now >= next_stop_look or key_due or look_due):
@@ -549,11 +610,16 @@ class Reading(SetupGuest, e0.Reading):
                         return False
                 if not state['go'] and now - state['began'] > 900:
                     raise RuntimeError('Guest did not reach the stress worker')
-                if (self.a.old and state['step'] in (2, 3, 8, 9) and now >= next_look
+                if (self.a.old and not console_busy and state['step'] in (2, 3, 8, 9) and now >= next_look
                         and (not state['keys'] or key_due)
                         and self.disk_error(watcher, state['step'], state.get('forced_detached', False))):
                     return False
-                if state['step'] and now - state['began'] > step_limit(self.a, state['step']):
+                step_end = state['began'] + step_limit(self.a, state['step']) if state['step'] else None
+                recovery_end = state.get('stall_recovery_end')
+                if recovery_end is not None and step_end is not None and recovery_end <= now and recovery_end < step_end:
+                    self.evidence('stall-recovery-timeout', step=3, **self.load_time(now))
+                    raise RuntimeError('Stall recovery timed out')
+                if step_end is not None and now > step_end:
                     self.load_timeout(state['step'])
                     screenshot = self.shot('step-timeout')
                     if self.xp_stop(state['step'], watcher.scratch, proc, first=screenshot):
@@ -564,6 +630,8 @@ class Reading(SetupGuest, e0.Reading):
                             return False
                     if state['step'] == 5 and screenshot is not None and self.tree_timeout(lines):
                         return False
+                    if state['step'] == 3 and getattr(self.a, 'leg_row', {}).get('storage_stall'):
+                        self.evidence('stall-step-timeout', step=3, **self.load_time(now))
                     raise RuntimeError(f'Stress step {state["step"]} timed out')
                 if key_due:
                     self.press(state, watcher)
@@ -610,7 +678,7 @@ class Reading(SetupGuest, e0.Reading):
                                 q.stop_qemu(proc, self.qmp)
                         finally:
                             reader.close()
-                    if self.load_origin is not None:
+                    if load_capture:
                         self.load_tail(timeline)
                     if archive.exists():
                         summary = liveness(timed_receipts(archive))
@@ -992,21 +1060,56 @@ class Reading(SetupGuest, e0.Reading):
             else:
                 self.finish_dialog_step(state)
                 state['step'] = state['keys'] = state['cycle'] = None
+                state.pop('stall_input', None)
+                state.pop('stall_recovery_end', None)
         elif words[0] == 'CYCLE':
             state['cycle'] = int(words[1])
         elif words[:2] == ['UASLOAD', 'BEGIN']:
             state['cycle'] = {'buf': 1, 'nb': 2}.get(words[2])
         elif words[:2] == ['UASLOAD', 'END']:
             state['cycle'] = None
-        elif words == ['PULL', 'BEGIN', 'UAS'] and self.a.leg == '98se-load' and state['step'] == 8:
+        elif words == ['PULL', 'BEGIN', 'UAS'] and (
+                (self.a.leg == '98se-load' and state['step'] == 8)
+                or (self.a.leg_row.get('uas_surprise') and state['step'] == 3)):
             state['forcing_pull'] = True
+        elif words == ['ASK', 'STALL', 'CONSOLE'] and self.a.leg_row.get('storage_stall'):
+            console = stall_console.Console(self.qmp, watcher.scratch, self.root / 'screens', self.evidence)
+            state['stall_console'] = console
+            state['stall_input'] = True
+            state['stall_proof_sent'] = console.prove(serial_index)
+        elif words == ['STALL', 'CONSOLE', 'KEY', 'x'] and state.get('stall_input'):
+            state['stall_proof'] = state['stall_proof_sent']
+        elif words == ['STALL', 'RECOVERY', 'BEGIN'] and state.get('stall_released'):
+            began = time.monotonic() if received_at is None else received_at
+            state['stall_recovery_end'] = began + guest_stage.STALL_COMPARE_LIMIT
+        elif words == ['STALL', 'RECOVERY', 'END']:
+            state.pop('stall_recovery_end', None)
+        elif words[:2] in (['RIG', 'STALL'], ['STALL', 'OUTCOME']):
+            state['stall_input'] = False
+        elif words in (['ASK', 'STALL', 'LOOK'], ['ASK', 'STALL', 'CHECK']) and state.get('stall_input'):
+            released = words[2] == 'CHECK' and state.get('stall_released', False)
+            state['stall_console'].look(serial_index, released=released)
+        elif words == ['ASK', 'STALL', 'RELEASE'] and state.get('stall_input') and state.get('stall_released'):
+            state['stall_console'].batch_key(serial_index, release=True)
+        elif (len(words) == 3 and words[:2] in (['ASK', 'STALL'], ['ASK', 'UNSTALL'])
+              and words[2] == guest_stage.stall_device(self.a.leg_row)):
+            if not state.get('stall_proof'):
+                raise RuntimeError('RIG: stall console input proof failed')
+            on = words[1] == 'STALL'
+            self.stall(words[2], on, serial_index=serial_index)
+            state['stall_released'] = not on
+            if on:
+                state['stall_console'].batch_key(serial_index)
         elif words[:2] == ['ASK', 'PLUG']:
             if words[2] == 'UAS' and state.pop('forced_detached', False):
                 self.evidence('forced-replug', serial_index=serial_index, **self.load_time())
             if self.a.old and state['step'] in (2, 3, 8, 9):
                 self.evidence('storage-ask', step=state['step'], serial_index=serial_index,
                               frame_index=watcher.n)
-            self.add(words[2])
+            if words[2] == guest_stage.stall_device(self.a.leg_row):
+                self.add(words[2], serial_index=serial_index)
+            else:
+                self.add(words[2])
         elif words[:2] == ['ASK', 'ENSURE']:
             if words[2] not in self.plugged:
                 self.add(words[2])
@@ -1052,8 +1155,40 @@ class Reading(SetupGuest, e0.Reading):
         if count:
             self.evidence('dialog-unmatched-skipped', step=state['step'], count=count)
 
+    def keep_keys_wait(self, state, screen, *, text_mode):
+        now = time.monotonic()
+        next_at, count = state.get('keys_wait', (now, 0))
+        if now < next_at:
+            return
+        step, command = state['step'], state['keys']
+        shot = f'keys-wait-{step}-{self.tag}-{count + 1}.png'
+        q.write_png(Path(self.shots, shot), screen)
+        self.evidence('keys-no-dialog', step=step, command=command, w=screen.w, h=screen.h,
+                      text_mode=text_mode, screenshot='screens/' + shot)
+        state['keys_wait'] = now + KEYS_WAIT_INTERVAL, count + 1
+
+    def grab_key_screen(self, state, watcher):
+        screen = q.grab(self.qmp, watcher.scratch)
+        if screen is not None and keyguard.text_mode(screen) and not any(screen.rgb):
+            now = time.monotonic()
+            next_at, count = getattr(self, 'screen_wake', (now, 0))
+            if now >= next_at:
+                # A pointer move can wake the display without activating a dialog.
+                q.hmp(self.qmp, 'mouse_move 5 5')
+                self.screen_wake = now + SCREEN_WAKE_INTERVAL, count + 1
+                self.evidence('screen-wake', step=state['step'], command=state['keys'],
+                              w=screen.w, h=screen.h, count=count + 1)
+                time.sleep(3)
+                screen = q.grab(self.qmp, watcher.scratch)
+        if self.stop_seen(screen) or self.blue_seen(screen):
+            raise keyguard.StopSeen('XP stop page before a dialog key; no key sent', screen)
+        return screen
+
     def read_dialog(self, state, watcher, screen):
-        if screen is None or keyguard.text_mode(screen):
+        if screen is None:
+            return None, None
+        if keyguard.text_mode(screen):
+            self.keep_keys_wait(state, screen, text_mode=True)
             return None, None
         step = state['keys']
         match = dialogs.identify(q, screen, watcher.scratch, self.a.guest, step)
@@ -1081,11 +1216,11 @@ class Reading(SetupGuest, e0.Reading):
         if step == '6' and self.a.sleg == 'ehci':
             # The intended refusal is redirected. Never approve an EHCI restart.
             return
-        screen = q.grab(self.qmp, watcher.scratch)
-        if self.stop_seen(screen) or self.blue_seen(screen):
-            raise keyguard.StopSeen('XP stop page before a dialog key; no key sent', screen)
+        screen = self.grab_key_screen(state, watcher)
         match, screenshot = self.read_dialog(state, watcher, screen)
         if not match:
+            if screen is not None and not keyguard.text_mode(screen):
+                self.keep_keys_wait(state, screen, text_mode=False)
             return
         name, message = match
         if name in ('safe-remove-done', 'safe-remove-changed') and sent.get('safe-remove') != 'answered':
@@ -1103,9 +1238,7 @@ class Reading(SetupGuest, e0.Reading):
         for index, key in enumerate(keys):
             if index:
                 time.sleep(0.25)
-                screen = q.grab(self.qmp, watcher.scratch)
-                if self.stop_seen(screen) or self.blue_seen(screen):
-                    raise keyguard.StopSeen('XP stop page before a dialog key; no key sent', screen)
+                screen = self.grab_key_screen(state, watcher)
                 current, screenshot = self.read_dialog(state, watcher, screen)
                 if current != match:
                     # Never toggle the default back on a later look.
@@ -1132,6 +1265,9 @@ class Reading(SetupGuest, e0.Reading):
 
 
 def step_limit(args, step):
+    if step == 3 and getattr(args, 'leg_row', {}).get('storage_stall'):
+        # The overall step includes mounting, the stall, and comparison or probes.
+        return 1900
     if step in (8, 9) and getattr(args, 'load', False):
         # Leave room for TCG, CDM, the last pass and storage recovery.
         return STEP_LIMITS[step] + args.leg_row['load_minutes'] * 60 * (3 if args.old else 2)
@@ -1161,10 +1297,14 @@ def configure(args, leg):
     if args.ich9 and args.leg != '98se-ehci':
         raise ValueError('RDCU_STRESS_ICH9 requires 98se-ehci')
     args.guest = leg['os']
-    args.old = args.guest == '98se'
+    args.old = args.guest in ('98se', 'me')
     args.sleg = leg['controller']
     args.leg_row = leg
     args.variant = leg.get('variant')
+    args.uas = not leg.get('bulk_only') and (args.sleg == 'xhci' or leg.get('uas_surprise', False))
+    args.capture_uas = args.uas and args.settings.get('capture_uas', False)
+    if args.capture_uas:
+        leg['required_checks'] = [*leg['required_checks'], 'uas-pump-counters']
     args.load = args.leg.endswith('-load') or args.variant == 'clean-load'
     if args.load:
         minutes = leg.get('load_minutes')
@@ -1181,7 +1321,7 @@ def configure(args, leg):
     qemu = Path(args.settings['qemu_qhub2'])
     args.qemu = str(qemu / 'qemu-system-x86_64.exe' if qemu.is_dir() else qemu)
     args.base = str(Path(args.settings['bases'], leg['bases'][0]))
-    iso = args.settings.get('isos', {}).get('98se', leg['bases'][-1])
+    iso = args.settings.get('isos', {}).get(args.guest, leg['bases'][-1])
     args.cdrom = str(Path(args.settings['bases'], iso)) if args.old else None
     args.keep_root = args.seven_zip = args.kd = None
     if not args.old and args.settings.get('run_root'):
@@ -1334,10 +1474,7 @@ def main():
         if args.dry_run:
             reading = Reading(args, result)
             reading.disk = str(args.scratch / 'disk.qcow2')
-            planned = ['UAS', 'LOADBOT'] if args.load else ['S1', 'S2', 'S3']
-            if args.sleg == 'xhci' and not args.load:
-                planned.append('UAS')
-            reading.sticks = {dev: args.scratch / (dev.lower() + '.qcow2') for dev in planned}
+            reading.sticks = {dev: args.scratch / (dev.lower() + '.qcow2') for dev in guest_stage.stress_disks(args)}
             plan, _ = q.accel_args(args.qemu, reading.qemu_args('stress'), guest=args.guest)
             print(json.dumps(dict(leg=args.leg, qemu=[args.qemu, *plan], devices=reading.spec,
                                   inputs=str(args.stage / 'inputs'), checks=leg['required_checks'],
@@ -1364,7 +1501,7 @@ def main():
             if not Path(args.qemu).is_file() or not Path(args.base).is_file():
                 raise ValueError('qhub2 QEMU or the stock base is missing')
             if args.cdrom and not Path(args.cdrom).is_file():
-                raise ValueError('Windows 98 SE setup ISO is missing')
+                raise ValueError('Guest setup ISO is missing')
             probes = dict(qemu_sha256=q.sha256_file(args.qemu), base_sha256=q.sha256_file(args.base))
             if args.cdrom:
                 probes['cdrom_sha256'] = q.sha256_file(args.cdrom)

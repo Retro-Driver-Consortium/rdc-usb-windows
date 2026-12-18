@@ -1,5 +1,5 @@
 /*
- * EHCI's PCI configuration write service against a fake WDM PCI PDO.
+ * EHCI PCI writes and register services against fake hardware.
  * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
  */
 #include <stddef.h>
@@ -11,10 +11,13 @@
 #include "test_harness.h"
 
 typedef RDCU_U32 ULONG;
-typedef RDCU_I32 LONG;
+typedef RDCU_I32 LONG, *PLONG;
 typedef __int64 LONGLONG;
 typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
-typedef unsigned char UCHAR;
+typedef unsigned char UCHAR, *PUCHAR;
+typedef RDCU_U16 USHORT, *PUSHORT;
+typedef ULONG *PULONG;
+typedef int KIRQL;
 typedef int BOOLEAN;
 typedef RDCU_UPTR ULONG_PTR;
 typedef RDCU_I32 NTSTATUS;
@@ -31,10 +34,17 @@ typedef struct _IRP *PIRP;
 #define LOG_ERR 0
 #define LOG_INFO 2
 
+static unsigned int PortRefusedLogs;
+
 static void UsbLog(int level, const char *format, ...)
 {
     if (strcmp(format, "resume: configuration header restore attempted (BAR at %02x %08x, command %04x)\n") == 0) {
         CHECK(level == LOG_INFO, "D0 reports its repair attempt");
+        return;
+    }
+    if (strstr(format, "in no started controller's window") != NULL) {
+        CHECK(level == LOG_ERR, "out-of-window port access is logged as an error");
+        PortRefusedLogs++;
         return;
     }
     CHECK(level == LOG_INFO &&
@@ -82,14 +92,17 @@ struct _IRP {
 };
 
 typedef struct {
-    ULONG HcType, WinKind, PciId, StartBar0, StartCmd;
+    ULONG HcType, WinKind, PciId, StartBar0, StartCmd, MmioRaw, MmioLen;
     BOOLEAN PciKnown, StartHeaderValid;
     LONG PciWriteActive;
     UCHAR PciBus, PciDev, PciFn;
     PDEVICE_OBJECT Self, Pdo;
+    struct RdcuHost *Host;
 } RDCU_EHCI_EXT, *PRDCU_EHCI_EXT;
 struct RdcuHost {
     PRDCU_EHCI_EXT Fdo;
+    ULONG Number, WindowLen;
+    PVOID Window;
     UCHAR Bus, Dev, Fn;
 };
 
@@ -103,7 +116,7 @@ static struct { void (*DriverUnload)(void); } Driver;
 static void Unload(void) {}
 #define RdcuEhciDriver (&Driver)
 static UCHAR Command[2];
-static ULONG Bar;
+static ULONG Bar, PciIdentity = 0x86UL;
 static int CompleteAfterRead, RepairBar;
 static int ReadsUntilGone = -1;
 static NTSTATUS PciStatus;
@@ -115,7 +128,7 @@ static unsigned char Expected[4];
 static int RdcuPlatIsVmm(void) { return Vmm; }
 static int KeGetCurrentIrql(void) { return Irql; }
 RDCU_U32 RdcuSvcClockMs(void) { return Clock; }
-static LONG InterlockedExchange(LONG *Value, LONG New)
+static LONG InterlockedExchange(volatile LONG *Value, LONG New)
 {
     LONG old = *Value;
     *Value = New;
@@ -129,8 +142,8 @@ static LONG InterlockedCompareExchange(LONG *Value, LONG New, LONG Compare)
     }
     return old;
 }
-static LONG InterlockedIncrement(LONG *Value) { return ++*Value; }
-static LONG InterlockedDecrement(LONG *Value) { return --*Value; }
+static LONG InterlockedIncrement(volatile LONG *Value) { return ++*Value; }
+static LONG InterlockedDecrement(volatile LONG *Value) { return --*Value; }
 static void ObReferenceObject(PDEVICE_OBJECT Device) { Device->Refs++; }
 static void ObDereferenceObject(PDEVICE_OBJECT Device) { Device->Refs--; }
 static PVOID ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag)
@@ -273,7 +286,10 @@ static ULONG RdcuEhciCfgHeader(ULONG Bus, ULONG Dev, ULONG Fn, UCHAR *Header, UL
         ReadsUntilGone--;
     }
     memset(Header, 0, Size);
-    Header[0] = 0x86;
+    Header[0] = (UCHAR)PciIdentity;
+    Header[1] = (UCHAR)(PciIdentity >> 8);
+    Header[2] = (UCHAR)(PciIdentity >> 16);
+    Header[3] = (UCHAR)(PciIdentity >> 24);
     memcpy(Header + 4, Command, sizeof(Command));
     if (Size >= 0x14) {
         unsigned int i;
@@ -325,7 +341,145 @@ static ULONG HalSetBusDataByOffset(int Space, ULONG Bus, ULONG Slot, PVOID Buffe
     return Length;
 }
 
+#define EHCI_OWNED_MAX RDCU_EHCI_OWNED_MAX
+#define DIRQL 3
+
+static RDCU_EHCI_OWNED Owned;
+static ULONG OwnedLen[EHCI_OWNED_MAX];
+static volatile LONG OwnedPorts[EHCI_OWNED_MAX];
+static int OwnedLock;
+static unsigned int PortReads, PortWrites;
+static UCHAR PortBytes[32];
+
+static void KeAcquireSpinLock(int *lock, KIRQL *old)
+{
+    CHECK(Irql <= DISPATCH_LEVEL && !*lock, "take the port table lock below DIRQL");
+    *old = Irql;
+    Irql = DISPATCH_LEVEL;
+    *lock = 1;
+}
+
+static void KeReleaseSpinLock(int *lock, KIRQL old)
+{
+    CHECK(*lock && Irql == DISPATCH_LEVEL, "release the port table lock");
+    *lock = 0;
+    Irql = old;
+}
+
+static RDCU_U32 PortRead(ULONG_PTR port, ULONG size)
+{
+    RDCU_U32 value = 0;
+    ULONG i;
+
+    CHECK(port >= 0x1000 && port + size <= 0x1020, "fake port read is in range");
+    PortReads++;
+    for (i = 0; i < size; i++) {
+        value |= (RDCU_U32)PortBytes[port - 0x1000 + i] << (8 * i);
+    }
+    return value;
+}
+
+static void PortWrite(ULONG_PTR port, ULONG size, RDCU_U32 value)
+{
+    ULONG i;
+
+    CHECK(port >= 0x1000 && port + size <= 0x1020, "fake port write is in range");
+    PortWrites++;
+    for (i = 0; i < size; i++) {
+        PortBytes[port - 0x1000 + i] = (UCHAR)(value >> (8 * i));
+    }
+}
+
+#define READ_PORT_UCHAR(p) ((UCHAR)PortRead((ULONG_PTR)(p), 1))
+#define READ_PORT_USHORT(p) ((RDCU_U16)PortRead((ULONG_PTR)(p), 2))
+#define READ_PORT_ULONG(p) PortRead((ULONG_PTR)(p), 4)
+#define WRITE_PORT_UCHAR(p, v) PortWrite((ULONG_PTR)(p), 1, (v))
+#define WRITE_PORT_USHORT(p, v) PortWrite((ULONG_PTR)(p), 2, (v))
+#define WRITE_PORT_ULONG(p, v) PortWrite((ULONG_PTR)(p), 4, (v))
+
+#include "test_ehcipci_window.inc"
 #include "ehci_pci_write.h"
+
+static void WindowCase(void)
+{
+    struct RdcuHost host[4];
+    RDCU_EHCI_EXT fdo[4];
+    ULONG mmio[8];
+    UCHAR *bytes = (UCHAR *)mmio;
+    ULONG i;
+    ULONG slot;
+
+    memset(host, 0, sizeof(host));
+    memset(fdo, 0, sizeof(fdo));
+    memset(mmio, 0x12, sizeof(mmio));
+    memset(PortBytes, 0x34, sizeof(PortBytes));
+    for (i = 0; i < 4; i++) {
+        host[i].Number = i;
+        host[i].Fdo = &fdo[i];
+        if (i < 2) {
+            fdo[i].WinKind = RDCU_WINDOW_MEMORY;
+            host[i].Window = &mmio[1 + 4 * i];
+            host[i].WindowLen = 8;
+        } else {
+            fdo[i].WinKind = RDCU_WINDOW_IO;
+            fdo[i].MmioRaw = 0x1000 + 16 * (i - 2);
+            fdo[i].MmioLen = 16;
+            slot = RdcuEhciOwnedAddKind(&Owned, fdo[i].MmioRaw, RDCU_WINDOW_IO);
+            CHECK(slot != 0, "claim the fixture port window");
+            OwnedLen[slot - 1] = 16;
+            OwnedPorts[slot - 1] = (LONG)RdcuEhciPackPortWindow(fdo[i].MmioRaw, 16);
+        }
+    }
+    RdcuEhciOsWindowClose(NULL, TRUE);
+    host[1].Number = EHCI_OWNED_MAX;
+    RdcuEhciOsWindowClose(&host[1], TRUE);
+    host[1].Number = 1;
+    RdcuEhciOsWindowClose(&host[0], TRUE);
+    RdcuEhciOsWindowClose(&host[0], TRUE);
+    RdcuEhciOsWindowClose(&host[2], TRUE);
+    for (Irql = PASSIVE_LEVEL; Irql <= DIRQL; Irql++) {
+        CHECK(RdcuSvcRegRead8(bytes, 4) == 0xFF && RdcuSvcRegRead16(bytes, 10) == 0xFFFF &&
+              RdcuSvcRegRead32(bytes, 8) == 0xFFFFFFFFUL,
+              "closed MMIO reads return all ones at every width");
+        RdcuSvcRegWrite8(bytes, 4, 0);
+        RdcuSvcRegWrite16(bytes, 6, 0);
+        RdcuSvcRegWrite32(bytes, 8, 0);
+        CHECK(mmio[1] == 0x12121212UL && mmio[2] == 0x12121212UL,
+              "closed MMIO writes leave memory untouched at every width");
+        CHECK(RdcuSvcRegRead8(bytes + 3, 0) == 0x12 && RdcuSvcRegRead8(bytes, 12) == 0x12 &&
+              RdcuSvcRegRead32(host[1].Window, 0) == 0x12121212UL,
+              "MMIO neighbours and the other controller stay readable");
+        CHECK(RdcuSvcRegRead16(bytes, 3) == 0xFFFF && RdcuSvcRegRead16(bytes, 11) == 0xFFFF,
+              "MMIO accesses crossing either edge are refused");
+        RdcuSvcRegWrite8(bytes, 12, 0x56);
+        CHECK_EQ(bytes[12], 0x56, "the first byte past the closed MMIO range is writable");
+        bytes[12] = 0x12;
+
+        CHECK(RdcuSvcIoIn8(0x1000) == 0xFF && RdcuSvcIoIn16(0x100E) == 0xFFFF &&
+              RdcuSvcIoIn32(0x100C) == 0xFFFFFFFFUL, "closed ports read all ones at every width");
+        RdcuSvcIoOut8(0x1000, 0);
+        RdcuSvcIoOut16(0x100E, 0);
+        RdcuSvcIoOut32(0x100C, 0);
+        CHECK(!PortWrites, "closed ports issue no hardware write");
+        CHECK_EQ(RdcuSvcIoIn16(0x100F), 0xFFFF, "a port access crossing the edge is refused");
+        CHECK_EQ(RdcuSvcIoIn8(0x1010), 0x34, "the adjacent controller's first port remains readable");
+    }
+
+    Irql = PASSIVE_LEVEL;
+    CHECK(PortReads == DIRQL + 1 && !PortRefusedLogs,
+          "a closed port issues no hardware read and never logs a missing window");
+    RdcuEhciOsWindowClose(&host[0], FALSE);
+    RdcuEhciOsWindowClose(&host[0], FALSE);
+    RdcuSvcRegWrite32(host[0].Window, 0, 0x12345678UL);
+    CHECK_EQ(RdcuSvcRegRead32(host[0].Window, 0), 0x12345678UL, "MMIO works again after opening");
+    CHECK_EQ(RdcuSvcIoIn8(0x1000), 0xFF, "opening MMIO leaves the other closed window closed");
+    RdcuEhciOsWindowClose(&host[2], FALSE);
+    RdcuSvcIoOut16(0x100E, 0x5678);
+    CHECK(RdcuSvcIoIn16(0x100E) == 0x5678 && PortWrites == 1, "ports work again after opening");
+
+    CHECK_EQ(RdcuSvcIoIn8(0x1020), 0xFF, "an unowned port is refused");
+    CHECK_EQ(PortRefusedLogs, 1, "the ordinary unowned-port diagnostic still works");
+}
 
 static void WriteCase(RDCU_HOST *Host, ULONG Offset, ULONG Length, int Async,
                       NTSTATUS Status, ULONG_PTR Count, RDCU_STATUS Want, RDCU_U32 Bytes)
@@ -429,6 +583,36 @@ static void FenceTimeoutCase(RDCU_HOST *Host)
     ReadsUntilGone = -1;
 }
 
+static void FenceIdentityCase(RDCU_HOST *Host)
+{
+    int calls = Calls;
+
+    Host->Fdo->PciKnown = TRUE;
+    Host->Fdo->PciId = PciIdentity;
+    Command[0] = Command[1] = 0xFF;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_E_IO,
+             "Command FFFFh under our own identity does not prove a DMA fence");
+    CHECK_EQ(Calls, calls, "unreadable Command sends no write");
+
+    PciIdentity ^= 0x10000UL;
+    Command[0] = 7;
+    Command[1] = 0;
+    ExpectedOffset = 4;
+    ExpectedLength = 1;
+    Expected[0] = 3;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "a replacement proves our function is gone");
+    CHECK_EQ(Calls, calls, "the DMA fence writes nothing to the replacement");
+
+    calls = Calls;
+    PciIdentity = 0xFFFFFFFFUL;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "an all-ones identity proves our function is gone");
+    ReadsUntilGone = 0;
+    CHECK_EQ(RdcuSvcBusMasterOff(Host), RDCU_OK, "no PCI data proves our function is gone");
+    CHECK_EQ(Calls, calls, "a missing function sends no write");
+    ReadsUntilGone = -1;
+    PciIdentity = Host->Fdo->PciId;
+}
+
 static void LateInterruptMaskCase(RDCU_HOST *Host, int Wake)
 {
     RDCU_U32 moved;
@@ -458,7 +642,7 @@ static void LateInterruptMaskCase(RDCU_HOST *Host, int Wake)
     RepairBar = Wake;
     CompleteAfterRead = 1;
     if (Wake) {
-        CHECK(HeaderOk(Host->Fdo, TRUE), "D0 verifies the repaired BAR, decode and BME");
+        CHECK(HeaderCheck(Host->Fdo, TRUE) == EHCI_HEADER_GOOD, "D0 verifies the repaired BAR, decode and BME");
         CHECK(Command[0] == 6 && Bar == Host->Fdo->StartBar0 && Calls == calls + 3,
               "D0 repaired the PCI window through the PDO");
     } else {
@@ -478,8 +662,12 @@ int main(void)
     DEVICE_OBJECT pdo = { 3, 0 }, self = { 0, 0 };
     int calls;
 
+    WindowCase();
+
     /* Use the fixture's PCI device object for every 9x write. */
     memset(&fdo, 0, sizeof(fdo));
+    memset(&host, 0, sizeof(host));
+    fdo.Host = &host;
     fdo.Self = &self;
     PciPdo = &pdo;
     fdo.HcType = RDCU_EHCI_HC_EHCI;
@@ -558,6 +746,7 @@ int main(void)
     CHECK(Calls == calls && Command[0] == 3, "fence uses the PDO and clears bus mastering");
     ApplyWrite = 0;
 
+    FenceIdentityCase(&host);
     LateInterruptMaskCase(&host, 0);
     LateInterruptMaskCase(&host, 1);
     calls = Calls;

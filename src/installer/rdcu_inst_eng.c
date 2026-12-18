@@ -333,7 +333,7 @@ typedef struct _DEVREC {
     int VersionState;       /* INST_VS_*                     */
     INST_U32 Version[4];
     char VersionText[64];
-    char Provider[64];      /* Microsoft USBXHCI on Windows 7 */
+    char Provider[64];      /* the bound driver key's provider */
     int Inf;                /* the INF that matches, -1 none */
     int Action;
     int Runs;
@@ -715,7 +715,13 @@ static const char *inf_only_name(int row);
 static int inf_only_clear_9x(int row);
 static void inf_only_sweep_9x(int row);
 static void inf_only_refresh_nt(int row, const char *inf, const char *oem);
-static void inf_only_refresh_9x(int row, const char *inf);
+static int inf_only_refresh_9x(int row, const char *inf);
+static const char *inf_only_nt_name(int row);
+static int fn_apply_older_inf(const char *old, const char *current);
+static const char *inf_only_row_name_9x(int row);
+static int fn_apply_refresh_owned_9x(int row, const char *key, const char *path,
+                                      const char *selected);
+static int fn_apply_refresh_mismatch_9x(int row, const char *key);
 static int fn_apply_flat_file(const char *rel, char *source);
 static int fn_gamepad_media_hash(const char *media, char *hash);
 static int fn_remove_all(int skipUas);
@@ -873,6 +879,10 @@ static UNJW unjW;
 static UNJ unj;
 static int unjManaged;
 static int unjUnattended;
+static int unjServiceContext;
+
+static const char unjWaitAdvice[] =
+    "answer any Found New Hardware windows and wait for the removal to finish";
 static int unjUpgradeRollback;
 static const char *unjGate;
 static const char *unjStopWhy;
@@ -2046,8 +2056,7 @@ static void dev_driver_values(DEVREC *d)
         inst_copy(d->VersionText, "date ", sizeof(d->VersionText));
         strncat(d->VersionText, text, sizeof(d->VersionText) - 6);
     }
-    if (is_win7() && inst_eq(d->Service, "USBXHCI") &&
-        reg_text3(HKEY_LOCAL_MACHINE, path, "ProviderName", d->Provider,
+    if (reg_text3(HKEY_LOCAL_MACHINE, path, "ProviderName", d->Provider,
                   sizeof(d->Provider)) <= 0) {
         d->Provider[0] = '\0';
     }
@@ -12257,8 +12266,14 @@ static int settle_run(INST_U32 limitMs, INST_U32 tellMs, INST_U32 expectMs,
         if (r == INST_SETTLE_TELL) {
             told = 1;
             if (first) {
-                out("\nWindows is installing something; waiting up to a minute "
-                    "for it to finish ...\n");
+                /* Wording approved by the maintainers (record 0269), both wait
+                 * durations and the service advice. */
+                out("\nWindows is installing something; waiting up to %s "
+                    "for it to finish ...\n",
+                    unjServiceContext ? "ten minutes" : "a minute");
+                if (unjServiceContext) {
+                    out("Please %s.\n", unjWaitAdvice);
+                }
             } else if (!envNow.Nt) {
                 out("\nWindows is installing the controller's devices; answer "
                     "its windows: Next,\nNext, Finish. Finish every one, even if "
@@ -12987,8 +13002,13 @@ static int nothing_pending(void)
         flagSteps = 1;
         return 0;
     }
-    /* Windows' own installs are let finish first, for a minute at most. */
-    r = settle(INST_FIRST_WAIT_MS, 5000UL, 0UL, 1);
+    /* Windows' own installs are let finish first, for a minute at most. The
+     * finishing service starts at the restart, when Found New Hardware
+     * windows are still being answered (the machine is slow or the user is
+     * not yet at it): giving up at a minute left the removal for another
+     * restart, so it waits as long as the barrier does. */
+    r = settle(unjServiceContext ? INST_INSTALL_WAIT_MS : INST_FIRST_WAIT_MS,
+               5000UL, 0UL, 1);
     if (r > 0) {
         return r;
     }
@@ -13003,14 +13023,22 @@ static int nothing_pending(void)
         settle_first_stopped();
         return 0;
     }
-    out("Windows is %s, usually a Found New Hardware window\nwaiting "
-        "for an answer. Finish it (click Next until Finish), then run"
-        "\n%s again. If no such window is open (Windows "
-        "2000 keeps a cancelled\none pending until the next start), "
-        "restart Windows first.\n",
-        r == 0 ? "still installing something after a minute" :
-                 "perhaps installing something (Setup could not check)",
-        run_name());
+    if (unjServiceContext) {
+        /* Wording approved by the maintainers (record 0269), both results
+         * and the retry advice. */
+        out(r == 0 ? "Windows is still installing something after ten minutes.\n" :
+                    "The finishing service could not check whether Windows is installing something.\n");
+        out("At the next start, %s.\n", unjWaitAdvice);
+    } else {
+        out("Windows is %s, usually a Found New Hardware window\nwaiting "
+            "for an answer. Finish it (click Next until Finish), then run"
+            "\n%s again. If no such window is open (Windows "
+            "2000 keeps a cancelled\none pending until the next start), "
+            "restart Windows first.\n",
+            r == 0 ? "still installing something after a minute" :
+                     "perhaps installing something (Setup could not check)",
+            run_name());
+    }
     flagSteps = 1;
     return 0;
 }
@@ -16046,7 +16074,7 @@ static int steps_9x(const char *dir)
         }
     }
     if (!any) {
-        out("  No supported device found.\n");
+        out("  %s\n", inst_stk_found_none_text(inst_eng_stk_keeps()));
         if (usbInclude && !controller_listed()) {
             /* 43.5's first leg: the boot's wizard for the controller was
              * cancelled, and the reading had no entry of it at all (record
@@ -21509,13 +21537,15 @@ static int legacy_node_remove(HDEVINFO set, PSP_DEVINFO_DATA data, int quiet)
            api.CallCi(DIF_REMOVE, set, data);
 }
 
-void inst_unj_remove_fin_node(void)
+static void unj_remove_fin_node(int retries)
 {
     static const char id[] = "ROOT\\LEGACY_RDCUFIN\\0000";
     HDEVINFO set;
     SP_DEVINFO_DATA data;
     SP_DEVINSTALL_PARAMS_A ip;
     DWORD error;
+    int verify = 0;
+    int wait = retries > 0;
 
     if (api.GetClassDevs == NULL || api.EnumInfo == NULL ||
         api.GetInstanceId == NULL || api.GetDiParams == NULL ||
@@ -21523,35 +21553,72 @@ void inst_unj_remove_fin_node(void)
         logonly("legacy node %s: SetupAPI is unavailable\n", id);
         return;
     }
-    set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
-    if (set == INVALID_HANDLE_VALUE) {
-        logonly("legacy node %s: could not open the device list (error 0x%08lX)\n",
-                id, (unsigned long)GetLastError());
+    for (;;) {
+        /* A set opened before SCM adds the instance can miss it. */
+        set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES);
+        if (set == INVALID_HANDLE_VALUE) {
+            logonly("legacy node %s: could not open the device list (error 0x%08lX)\n",
+                    id, (unsigned long)GetLastError());
+            return;
+        }
+        if (!find_in_set(set, id, &data)) {
+            error = GetLastError();
+            api.Destroy(set);
+            if (error != ERROR_NO_MORE_ITEMS) {
+                logonly("legacy node %s: could not search the device list (error 0x%08lX)\n",
+                        id, (unsigned long)error);
+            } else if (verify) {
+                logonly("legacy node %s: verified absent after removal\n", id);
+            } else if (retries == 0) {
+                logonly("legacy node %s: absent%s\n", id, wait ? " after waiting" : "");
+            } else {
+                retries--;
+                Sleep(500);
+                continue;
+            }
+            return;
+        }
+        if (verify) {
+            logonly("legacy node %s: still present after removal\n", id);
+        } else if (!legacy_node_remove(set, &data, 1)) {
+            logonly("legacy node %s: not removed (error 0x%08lX)\n",
+                    id, (unsigned long)GetLastError());
+        } else {
+            memset(&ip, 0, sizeof(ip));
+            ip.cbSize = sizeof(ip);
+            /* The retired service cannot start. This cleanup never rearms. */
+            if (!api.GetDiParams(set, &data, &ip)) {
+                logonly("legacy node %s: removed, restart status unreadable (error 0x%08lX)\n",
+                        id, (unsigned long)GetLastError());
+            } else if (ip.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART)) {
+                logonly("legacy node %s: removal requested a restart\n", id);
+            } else {
+                logonly("legacy node %s: removed\n", id);
+            }
+            if (wait) {
+                verify = 1;
+                api.Destroy(set);
+                continue;
+            }
+        }
+        api.Destroy(set);
         return;
     }
-    if (!find_in_set(set, id, &data)) {
-        error = GetLastError();
-        if (error != ERROR_NO_MORE_ITEMS) {
-            logonly("legacy node %s: could not search the device list (error 0x%08lX)\n",
-                    id, (unsigned long)error);
-        }
-    } else if (!legacy_node_remove(set, &data, 1)) {
-        logonly("legacy node %s: not removed (error 0x%08lX)\n",
-                id, (unsigned long)GetLastError());
-    } else {
-        memset(&ip, 0, sizeof(ip));
-        ip.cbSize = sizeof(ip);
-        /* The retired service cannot start. This cleanup never rearms. */
-        if (!api.GetDiParams(set, &data, &ip)) {
-            logonly("legacy node %s: removed, restart status unreadable (error 0x%08lX)\n",
-                    id, (unsigned long)GetLastError());
-        } else if (ip.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART)) {
-            logonly("legacy node %s: removal requested a restart\n", id);
-        } else {
-            logonly("legacy node %s: removed\n", id);
-        }
-    }
-    api.Destroy(set);
+}
+
+void inst_unj_set_service_context(int service)
+{
+    unjServiceContext = service != 0;
+}
+
+void inst_unj_remove_fin_node(void)
+{
+    unj_remove_fin_node(0);
+}
+
+void inst_unj_wait_remove_fin_node(void)
+{
+    unj_remove_fin_node(20);
 }
 
 static void hlpr_node_remove(void)
@@ -31491,8 +31558,15 @@ static int other_inf_named(const char *name, int uasPhantoms)
         if (devs[i].InfPathState < 0) {
             return -1;
         }
-        if (devs[i].InfPathState > 0 && inst_eq(devs[i].InfPath, name)) {
-            return 1;
+        if (devs[i].InfPathState > 0) {
+            char oem[64];
+
+            /* Some bindings name the OEM INF by its full path. */
+            if (inst_eq(devs[i].InfPath, name) ||
+                (inst_cls_oem_name(devs[i].InfPath, oem, sizeof(oem)) &&
+                 inst_eq(oem, name))) {
+                return 1;
+            }
         }
     }
     return 0;
@@ -36282,10 +36356,10 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "2fe749828c4f9ceb877f08c3c63fac82b85991422ddf39e91b71204faf6d3a73"
-#define FN_TRUST_PAD_CAT_SHA256 "577dee4878c27b4aa3271d33f6c2926cd2ac4a878977556b3a88eec45e872b88"
-#define FN_TRUST_MIDI_CAT_SHA256 "370dc7ce37b42dcb699b485308b15fd062ef43c13fd430f6b2a81887c3a6d9fa"
-#define FN_TRUST_AUDIO_CAT_SHA256 "3db09bc018ce9e4f490c8139c47fe63b1b31eacd563fdfb5bd14c383f90db07c"
+#define FN_TRUST_UAS_CAT_SHA256 "184fecca947f32ba65bd238fb120518a47d9369d9db9d4a1ca6a6d97c9c8e493"
+#define FN_TRUST_PAD_CAT_SHA256 "3d50a5ea5529eea02382d66f2cee653e531630e1b02ff6870992ea53f9062abc"
+#define FN_TRUST_MIDI_CAT_SHA256 "25f907264e979a58bd75382cbe10b0226cfbcc779541ab2737655b02f21ad671"
+#define FN_TRUST_AUDIO_CAT_SHA256 "15be5bfec7aec1212199828fcf21b52bb541c5e715f96923e4b0ea6f72c96a52"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -36425,7 +36499,13 @@ static void cls_install(void)
     } else {
         fn_gamepad_9x();
         for (k = 0; k < INST_FN_COUNT; k++) {
-            if (k == INST_FN_GAMEPAD || !fnChoice.Tick[k]) {
+            if (!fnChoice.Tick[k]) {
+                if (k >= INST_CLS_COUNT && inf_only_name(k) == NULL) {
+                    flagSteps |= !inf_only_clear_9x(k);
+                }
+                continue;
+            }
+            if (k == INST_FN_GAMEPAD) {
                 continue;
             }
             rel = fn_9x_offer(k);
@@ -36988,7 +37068,7 @@ static int fn_retire_copy(const FNCTX *current)
 /* 1 retired, 0 failed, -1 deferred until the next complete scan. */
 static int fn_retire_versions(const FNCTX *current)
 {
-    const char *inf = inf_only_name(current->Row);
+    const char *inf = inf_only_nt_name(current->Row);
 
     /* The reference check can miss devices when the scan is incomplete. */
     if (envNow.Nt && inf != NULL && (!lastScanOk || devTruncated)) {
@@ -37039,10 +37119,12 @@ static int fn_finish(const FNCTX *current, const char *backup,
         !fn_apply_storage_clear()) {
         logonly("Storage commit: the old replacement record could not be cleared.\n");
     }
-    /* A normal commit lets Notify refresh the binding before retirement.
-     * Recovery finishes without Notify and can retire unreferenced receipts. */
+    /* A normal commit lets Notify refresh before retirement. The NT 5.x
+     * image rows also defer after recovery until their package is selected
+     * again, since the committed INF copy may lack its source files. */
     if (current->Row != INST_FN_GAMEPAD &&
-        (!inst_eq(phase, "commit") || !(envNow.Nt && inf_only_name(current->Row) != NULL))) {
+        !(envNow.Nt && inf_only_nt_name(current->Row) != NULL &&
+          (inst_eq(phase, "commit") || inf_only_name(current->Row) == NULL))) {
         fn_retire_versions(current);
     }
     return 1;
@@ -37216,6 +37298,12 @@ static int fn_recover_row(int row, int *hold)
     c.Row = row;
     ok = fn_recover_io(&c);
     if (ok && retiring && fn_record(row, "recover", "Selection", &c)) {
+        /* Audio keeps its complete media beside Selection. Retry its
+         * committed binding before a referenced old INF blocks recovery. */
+        if (row == INST_FN_AUDIO && inf_only_nt_name(row) != NULL &&
+            fn_read_image(row, &c)) {
+            inf_only_refresh_nt(row, c.Path, NULL);
+        }
         ok = fn_retire_versions(&c) != 0;
     } else if (retiring) {
         ok = 0;
@@ -38360,24 +38448,45 @@ static const char *inf_only_name(int row)
     return row == INST_FN_REALTEK ? "rdcurtsm.inf" : NULL;
 }
 
+/* On NT 5.x these rows can replace the resident image without moving
+ * the binding. Later systems already have a package-aware image route. */
+static const char *inf_only_nt_name(int row)
+{
+    const char *name = inf_only_name(row);
+
+    if (name != NULL || !envNow.Nt || envNow.Major != 5) {
+        return name;
+    }
+    if (inst_fn_release(row)) {
+        return inst_fn_release_file(row, &envNow, 0);
+    }
+    return row == INST_FN_AUDIO ? INST_AUDIO_INF :
+           row == INST_FN_VIDEO ? INST_VID_INF : NULL;
+}
+
 static const char *inf_only_leaf(const char *path)
 {
     const char *leaf = strrchr(path, '\\');
     return leaf != NULL ? leaf + 1 : path;
 }
 
-static int inf_only_live_path(const char *id, char *inf, size_t cap)
+static int inf_only_driver_key(const char *id, char *key, size_t cap)
 {
-    char driver[INST_DRIVER_BYTES], key[INST_DRIVER_PATH_CHARS];
+    char driver[INST_DRIVER_BYTES];
     int r = envNow.Nt ? enum_driver(id, driver) : reg9x_driver(id, driver);
 
     if (r != 1) {
         return r;
     }
-    if (!inst_driver_key_path(key, sizeof(key), envNow.Nt, driver)) {
-        return -1;
-    }
-    return reg_text3(HKEY_LOCAL_MACHINE, key, "InfPath", inf, (DWORD)cap);
+    return inst_driver_key_path(key, cap, envNow.Nt, driver) ? 1 : -1;
+}
+
+static int inf_only_live_path(const char *id, char *inf, size_t cap)
+{
+    char key[INST_DRIVER_PATH_CHARS];
+    int r = inf_only_driver_key(id, key, sizeof(key));
+
+    return r == 1 ? reg_text3(HKEY_LOCAL_MACHINE, key, "InfPath", inf, (DWORD)cap) : r;
 }
 
 /* The original OEM name distinguishes CDC serial and modem INFs even
@@ -38416,8 +38525,8 @@ static int inf_only_original(const char *path, const char *name)
     return match;
 }
 
-/* The previous release's FD pin (770293e6) carried these exact INF
- * bytes on both arches. Use them where original-name metadata is absent. */
+/* These release inventories prove package lineage where the original
+ * OEM name is unavailable. The first four entries are from FD 770293e6. */
 static int inf_only_prior(const char *name, const char *text, DWORD bytes)
 {
     static const struct {
@@ -38427,15 +38536,33 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcuflpn.inf", "12df1fb70e883da7708e1888275308050896c3453d53557c57c9f467de689351" },
         { "rdcucdc.inf", "a0dae3102cacb929b8eef9c97aa37782a14815fe1e50bf218f49ae38200b78f2" },
         { "rdcucdcm.inf", "58e623e7454a75f93e25e3f4d16f089dba9f232e85f878e6840c381ddc2bdfd2" },
-        { "rdcurnds.inf", "333dbc37142eff1023d15b7b184c2a40c7e9ec379d37ac72a9a8fab506a418ab" }
+        { "rdcurnds.inf", "333dbc37142eff1023d15b7b184c2a40c7e9ec379d37ac72a9a8fab506a418ab" },
+        { "rdcucdc.inf", "08133ad4904353ff3045ee29e7a39124c7fb767c3a9fa79c691e3502c7efe92a" },
+        { "rdcucdc.inf", "63d62166ed589b69860dfb98a12ee3f075243723371008e37421cc816a4f9e5a" },
+        { "rdcucdcm.inf", "c2e7b67a45fcd001504bdcc7d22ac65f252a95aefad3fd345c995a448c8d910b" },
+        { "rdcucdcm.inf", "66108688c05f4406245926c7e87da10a9cde693d574b8d86545688f26ffff753" },
+        { "rdcupad2.inf", "a9de62c13e88aaebf5427488780f33798f17f929de5fe6cc5b9c79bc54c7abbc" },
+        { "rdcupad2.inf", "5cebca6a729908e5108466cc75a6045f5939aa88514b2a1e8aeceb0a6dac6d8c" },
+        { "rdcupadx.inf", "8f85e552841a99ee2b0de532e23ca3a437125d71e33f254ba67d44122bf4fe90" },
+        { "rdcupadx.inf", "1cfb9fa87b505d01d5bd011e550f883b78285006c7649a1890e7bf58cbbca278" },
+        { "rdcumidi.inf", "444d723aedb288d1a3a21fe484f94171bc16319d35f139f7f51ea4024bc65177" },
+        { "rdcumidi.inf", "90c9aed27943e71fce55d9c8ebe0b169fb0e1077004745436a77660901e4d79f" },
+        { "rdcuser2.inf", "65b7fe1535bd16ce0d675d0027881b02ff7a0c4284e395e5425cc8bff72d7298" },
+        { "rdcuser2.inf", "ff0f70ae7a2fe36980a84ab78930acf14364abb2347627d28e01a25f41783886" },
+        { "rdcuaud.inf", "8cb175cdfe4702c1aa5c57984dc5f4473b237e2a19fd32fa15c2b734492f055e" },
+        { "rdcuaud.inf", "362b89308fbaebf31c4b653081110e2f7830d0140f13dd2de4f6f6431c4b4bce" }
     };
-    char hash[65];
+    char hash[65] = "";
     size_t i;
 
     for (i = 0; i < sizeof(prior) / sizeof(prior[0]); i++) {
         if (inst_eq(name, prior[i].Name)) {
-            inst_sha256((const unsigned char *)text, bytes, hash);
-            return inst_eq(hash, prior[i].Hash);
+            if (hash[0] == '\0') {
+                inst_sha256((const unsigned char *)text, bytes, hash);
+            }
+            if (inst_eq(hash, prior[i].Hash)) {
+                return 1;
+            }
         }
     }
     return 0;
@@ -38466,7 +38593,7 @@ static int inf_only_recorded(int row, const char *path, const char *hash)
         }
         join(stage, sizeof(stage), key, token);
         join(stage, sizeof(stage), stage, "Staged");
-        match = other_stage_record(stage, inf_only_name(row), record, sizeof(record),
+        match = other_stage_record(stage, inf_only_nt_name(row), record, sizeof(record),
                                    "read Staged", 0) == 1 &&
                 other_staged_data(record, &own, stored, oem, sizeof(oem)) && own &&
                 inst_eq(oem, inf_only_leaf(path)) && inst_eq(hash, stored);
@@ -38479,11 +38606,11 @@ static int inf_only_owned(int row, const char *path)
 {
     DWORD bytes;
     char *text = read_file(path, &bytes);
-    const char *name = inf_only_name(row);
+    const char *name = inf_only_nt_name(row);
     char hash[65];
     int owned = 0;
 
-    if (text != NULL && inst_cls_ours(text)) {
+    if (name != NULL && text != NULL && inst_cls_ours(text)) {
         owned = !envNow.Nt || inf_only_prior(name, text, bytes) ||
                 inf_only_original(path, name);
         if (!owned) {
@@ -38529,7 +38656,7 @@ static int inf_only_stage_record(int row, const char *inf, const char *token,
     }
     *leaf = '\0';
     memset(&line, 0, sizeof(line));
-    inst_copy(line.Inf, inf_only_name(row), sizeof(line.Inf));
+    inst_copy(line.Inf, inf_only_nt_name(row), sizeof(line.Inf));
     sprintf(transaction, "%s\\Transactions\\%s", instFn[row].Id, token);
     saved = othDriver;
     othDriver = transaction;
@@ -38552,7 +38679,12 @@ static int inf_only_stage(int row, const char *inf, const char *oem,
 
     if (oem == NULL) {
         if (!fn_record(row, "refresh INF", "Selection", &c) ||
-            !inst_eq(c.Path, inf) ||
+            !(inst_fn_release(row) ? same_file(c.Path, inf) : inst_eq(c.Path, inf))) {
+            return 0;
+        }
+        /* Reuse a verified receipt when the regular route already staged it. */
+        if ((inf_only_name(row) != NULL ||
+             fn_selection_oem(row, inf_only_nt_name(row), &c, name, sizeof(name), 0) != 1) &&
             !inf_only_stage_record(row, inf, c.Token, c.Hash, name, sizeof(name))) {
             return 0;
         }
@@ -38575,13 +38707,14 @@ static int inf_only_stage(int row, const char *inf, const char *oem,
            same_file(install, inf);
 }
 
-static int inf_only_newer(const char *old, const char *inf)
+static int inf_only_newer(const char *old, const char *inf, int strict)
 {
     INST_U32 oldVer[4], newVer[4];
     DWORD bytes;
     char *oldText = read_file(old, &bytes);
     char *newText = read_file(inf, &bytes);
     int newer = oldText == NULL || newText == NULL ? -1 :
+                strict ? !fn_apply_older_inf(oldText, newText) :
                 inst_inf_driverver(oldText, oldVer) && inst_inf_driverver(newText, newVer) &&
                 inst_ver_cmp(oldVer, newVer) > 0;
 
@@ -38605,7 +38738,7 @@ static int inf_only_nt_target(int row, const char *id, const char *win,
     if (!inf_only_owned(row, path)) {
         return 0;
     }
-    r = inf_only_newer(path, inf);
+    r = inf_only_newer(path, inf, inf_only_name(row) == NULL);
     return r < 0 ? -1 : r == 0;
 }
 
@@ -38617,41 +38750,142 @@ static int inf_only_nt_ready(int row, const char *id, const char *win,
     if (target < 0) {
         flagSteps = 1;
         logonly("%s: %s: the INF binding could not be read.\n",
-                inf_only_name(row), id);
+                inf_only_nt_name(row), id);
     }
     return target == 1;
+}
+
+/* XP MIDI decorates out the generic model. Only the hardware ID
+ * in the applicable models section can authorize a hand-bound move. */
+static int inf_only_manual_id(const char *inf, char *manual)
+{
+    char line[INST_LINE_CHARS], key[INST_LINE_CHARS], value[INST_LINE_CHARS];
+    char section[INST_LINE_CHARS], field[INST_LINE_CHARS], id[INST_LINE_CHARS];
+    DWORD bytes;
+    char *text = read_file(inf, &bytes);
+    const char *m = text == NULL ? NULL : inst_inf_section(text, "Manufacturer");
+    int other = 0;
+
+    manual[0] = '\0';
+    while ((m = inst_inf_line(m, line, sizeof(line))) != NULL) {
+        const char *p;
+
+        if (!inst_inf_kv(line, key, sizeof(key), value, sizeof(value))) {
+            continue;
+        }
+        inst_models_section(value, &envNow, section, sizeof(section));
+        p = inst_inf_section(text, section);
+        while ((p = inst_inf_line(p, line, sizeof(line))) != NULL) {
+            size_t len;
+
+            if (!inst_inf_kv(line, key, sizeof(key), value, sizeof(value)) ||
+                !inst_inf_field(value, 1, field, sizeof(field)) ||
+                !inst_inf_expand(text, field, id, sizeof(id))) {
+                other = 1;
+                continue;
+            }
+            len = strlen(id);
+            if (len <= sizeof("_BY_HAND") - 1 || len >= INST_ID_CHARS ||
+                !inst_eq(id + len - (sizeof("_BY_HAND") - 1), "_BY_HAND") ||
+                strchr(id, '\\') != NULL) {
+                other = 1;
+                continue;
+            }
+            if (manual[0] != '\0' && !inst_eq(manual, id)) {
+                manual[0] = '\0';
+                free(text);
+                return 0;
+            }
+            inst_copy(manual, id, INST_ID_CHARS);
+        }
+    }
+    free(text);
+    return !other && manual[0] != '\0';
+}
+
+#define INST_ERROR_NO_DRIVER_SELECTED 0xE0000203UL
+#define INF_NT_NO_COMPAT (-2)
+
+static int inf_only_select_manual(HDEVINFO set, SP_DEVINFO_DATA *data,
+                                  const char *manual)
+{
+    DWORD i;
+
+    for (i = 0; ; i++) {
+        SP_DRVINFO_DATA_A node;
+        union {
+            SP_DRVINFO_DETAIL_DATA_A Detail;
+            char Bytes[4096];
+        } buf;
+
+        memset(&node, 0, sizeof(node));
+        node.cbSize = sizeof(node);
+        if (!s98dev.EnumDrv(set, data, INST_SPDIT_CLASSDRIVER, i, &node)) {
+            if (GetLastError() == ERROR_NO_MORE_ITEMS) {
+                SetLastError(INST_ERROR_NO_DRIVER_SELECTED);
+            }
+            return 0;
+        }
+        if (!inst_eq(node.ProviderName, "Retro Driver Consortium")) {
+            continue;
+        }
+        memset(&buf, 0, sizeof(buf));
+        buf.Detail.cbSize = sizeof(buf.Detail);
+        if (!s98dev.Detail(set, data, &node, &buf.Detail, sizeof(buf), NULL)) {
+            return 0;
+        }
+        if (inst_eq(buf.Detail.HardwareID, manual)) {
+            return s98dev.Select(set, data, &node);
+        }
+    }
 }
 
 /* A hardware or compatible ID can name an in-box peer. Select one
  * instance and one INF, including registry-only instances. */
 static int inf_only_install_nt(int row, const DEVREC *d, const char *inf,
-                               const char *win, const char *old, BOOL *reboot)
+                               const char *win, const char *old, const char *manual,
+                               BOOL *reboot)
 {
-    HDEVINFO set;
+    HDEVINFO set = INVALID_HANDLE_VALUE;
     SP_DEVINFO_DATA data;
     SP_DEVINSTALL_PARAMS_A ip;
     SP_DRVINFO_DATA_W driver;
     char live[INST_PATH_CHARS];
     int built = 0, result = -1;
     int absent = !d->Present || d->RegOnly;
-    int useDiInstall = envNow.Major >= 6 && !absent;
+    int useDiInstall = manual == NULL && envNow.Major >= 6 && !absent;
+    DWORD listType = manual != NULL ? INST_SPDIT_CLASSDRIVER : INST_SPDIT_COMPATDRIVER;
 
+    if (manual != NULL && manual[0] == '\0') {
+        SetLastError(INST_ERROR_NO_DRIVER_SELECTED);
+        goto done;
+    }
     s98_dev_routines();
     if (api.GetClassDevs == NULL || api.Destroy == NULL ||
         api.EnumInfo == NULL || api.GetInstanceId == NULL ||
         api.GetDiParams == NULL || api.CallCi == NULL ||
         s98dev.Build == NULL || s98dev.Destroy == NULL || s98dev.SetDi == NULL ||
-        (useDiInstall && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL)) ||
-        strlen(inf) >= sizeof(ip.DriverPath)) {
-        return -1;
+        (manual != NULL &&
+         (s98dev.EnumDrv == NULL || s98dev.Detail == NULL || s98dev.Select == NULL)) ||
+        (useDiInstall && (s98dev.GetSelW == NULL || s98dev.DiInstall == NULL))) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        goto done;
+    }
+    if (strlen(inf) >= sizeof(ip.DriverPath)) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        goto done;
     }
     set = api.GetClassDevs(NULL, NULL, NULL, DIGCF_ALLCLASSES | (absent ? 0 : DIGCF_PRESENT));
     if (set == INVALID_HANDLE_VALUE) {
-        return -1;
+        goto done;
     }
     memset(&ip, 0, sizeof(ip));
     ip.cbSize = sizeof(ip);
-    if (!find_in_set(set, d->Id, &data) || !api.GetDiParams(set, &data, &ip)) {
+    if (!find_in_set(set, d->Id, &data)) {
+        SetLastError(ERROR_NO_SUCH_DEVINST);
+        goto done;
+    }
+    if (!api.GetDiParams(set, &data, &ip)) {
         goto done;
     }
     ip.Flags |= INST_DI_ENUMSINGLEINF;
@@ -38663,17 +38897,31 @@ static int inf_only_install_nt(int row, const DEVREC *d, const char *inf,
     ip.Flags &= ~(DI_NOFILECOPY | DI_NOVCP);
     ip.FlagsEx |= INST_DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
     ip.FlagsEx &= ~INST_FLAGSEX_INSTALLEDDRIVER;
+    if (manual != NULL && (envNow.Major > 5 || (envNow.Major == 5 && envNow.Minor >= 1))) {
+        /* XP can keep a generic model separate from a manual model with
+         * the same install section. Windows 2000 lacks this flag. */
+        ip.FlagsEx |= INST_DI_FLAGSEX_NO_CLASSLIST_NODE_MERGE;
+    }
     inst_copy(ip.DriverPath, inf, sizeof(ip.DriverPath));
-    if (!s98dev.SetDi(set, &data, &ip) ||
-        !s98dev.Build(set, &data, INST_SPDIT_COMPATDRIVER)) {
+    if (!s98dev.SetDi(set, &data, &ip)) {
         goto done;
     }
-    built = 1;
-    if (!api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data)) {
+    built = s98dev.Build(set, &data, listType) != FALSE;
+    if (!built ||
+        (manual != NULL ? !inf_only_select_manual(set, &data, manual) :
+         !api.CallCi((DI_FUNCTION)INST_DIF_SELECTBESTCOMPATDRV, set, &data))) {
+        DWORD error = GetLastError();
+
+        if (manual == NULL &&
+            (error == INST_ERROR_NO_COMPAT_DRIVERS || error == INST_ERROR_NO_DRIVER_SELECTED)) {
+            /* Carry the selection result across SetupAPI list cleanup. */
+            result = INF_NT_NO_COMPAT;
+        }
         goto done;
     }
     if (!inf_only_nt_ready(row, d->Id, win, inf, live) || !inst_eq(live, old)) {
-        result = 0;
+        result = manual == NULL ? 0 : -1;
+        SetLastError(ERROR_INVALID_DATA);
         goto done;
     }
     if (useDiInstall) {
@@ -38696,18 +38944,41 @@ done:
                 d->Id, (unsigned long)GetLastError());
     }
     if (built) {
-        s98dev.Destroy(set, &data, INST_SPDIT_COMPATDRIVER);
+        s98dev.Destroy(set, &data, listType);
     }
-    api.Destroy(set);
+    if (set != INVALID_HANDLE_VALUE) {
+        api.Destroy(set);
+    }
     return result;
+}
+
+/* Newdev takes an ID, which can match more than one instance. The
+ * single-instance route keeps a peer or an absent device out of that call. */
+static int inf_only_newdev(const DEVREC *d)
+{
+    const char *id = dev_ids(d).Hw;
+    int i;
+
+    if (!d->Present || d->RegOnly || id == NULL || *id == '\0' ||
+        api.UpdateDriver == NULL) {
+        return 0;
+    }
+    for (i = 0; i < devCount; i++) {
+        if (&devs[i] != d && dev_has_id(&devs[i], id)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void inf_only_refresh_nt(int row, const char *inf, const char *oem)
 {
-    const char *name = inf_only_name(row);
+    const char *name = inf_only_nt_name(row);
+    int image = inf_only_name(row) == NULL;
     char win[INST_PATH_CHARS], old[INST_PATH_CHARS], install[INST_PATH_CHARS];
+    char manual[INST_ID_CHARS];
     DWORD n;
-    int i, staged = 0;
+    int i, staged = 0, manualOnly = 0;
 
     if (!envNow.Nt || opts.List || opts.Uninstall || name == NULL ||
         !inst_fn_for(row, &envNow) || !inst_eq(inf_only_leaf(inf), name)) {
@@ -38722,9 +38993,10 @@ static void inf_only_refresh_nt(int row, const char *inf, const char *oem)
     for (i = 0; i < devCount; i++) {
         DEVREC *d = &devs[i];
         BOOL reboot = FALSE;
-        int result;
+        int result, useManual;
 
-        if (!inf_only_nt_ready(row, d->Id, win, inf, old)) {
+        if ((image && !inst_eq(d->Service, instFn[row].Id)) ||
+            !inf_only_nt_ready(row, d->Id, win, inf, old)) {
             continue;
         }
         if (!go_on()) {
@@ -38736,33 +39008,63 @@ static void inf_only_refresh_nt(int row, const char *inf, const char *oem)
                 flagSteps = 1;
                 return;
             }
+            manualOnly = image && inf_only_manual_id(install, manual);
             staged = 1;
         }
         if (!inf_only_nt_ready(row, d->Id, win, inf, old)) {
             continue;
         }
         logonly("%s: refreshing %s from %s with %s\n", name, d->Id, old, install);
-        result = inf_only_install_nt(row, d, install, win, old, &reboot);
+        useManual = manualOnly;
+        if (image && !useManual && inf_only_newdev(d)) {
+            const char *id = dev_ids(d).Hw;
+
+            logonly("UpdateDriverForPlugAndPlayDevices(\"%s\", \"%s\", INSTALLFLAG_FORCE)\n",
+                    id, install);
+            result = api.UpdateDriver(front.Owner, id, install, INST_INSTALLFLAG_FORCE,
+                                      &reboot) ? 1 : -1;
+            if (result < 0) {
+                DWORD error = GetLastError();
+
+                logonly("%s: %s: Newdev error 0x%08lX\n",
+                        name, d->Id, (unsigned long)error);
+                useManual = error == INST_ERROR_NO_DRIVER_SELECTED;
+            }
+        } else {
+            result = inf_only_install_nt(row, d, install, win, old, useManual ? manual : NULL, &reboot);
+            useManual |= image && result == INF_NT_NO_COMPAT && manual[0] != '\0';
+        }
+        if (result < 0 && useManual && !manualOnly) {
+            reboot = FALSE;
+            result = inf_only_install_nt(row, d, install, win, old, manual, &reboot);
+        }
         if (result <= 0) {
             flagSteps |= result < 0;
+            if (image && result < 0) {
+                out("%s: the installed INF could not be updated.\n", name);
+            }
             continue;
         }
         flagChanged = 1;
         flagRestart |= reboot != FALSE;
-        if (!reboot && (inf_only_nt_path(d->Id, win, old) != 1 || !same_file(old, inf))) {
+        if ((!reboot || image) &&
+            inf_only_nt_path(d->Id, win, old) == 1 && same_file(old, inf)) {
+            inst_copy(d->InfPath, inf_only_leaf(old), sizeof(d->InfPath));
+            d->InfPathState = 1;
+        } else if (!reboot || useManual) {
             flagSteps = 1;
-            logonly("%s: %s: the new INF binding could not be verified.\n", name, d->Id);
-        } else {
-            if (!reboot) {
-                inst_copy(d->InfPath, inf_only_leaf(old), sizeof(d->InfPath));
-                d->InfPathState = 1;
+            if (useManual) {
+                out("%s: the installed INF could not be updated.\n", name);
             }
-            logonly("%s: %s: INF refreshed%s.\n", name, d->Id,
-                    reboot ? ", restart needed" : "");
+            logonly("%s: %s: the new INF binding could not be verified.\n", name, d->Id);
+            continue;
         }
+        logonly("%s: %s: INF refreshed%s.\n", name, d->Id,
+                reboot ? ", restart needed" : "");
     }
 }
 
+/* Return the canonical OTHER path even if the live alias has moved. */
 static int inf_only_9x_path(const char *win, const char *name,
                             const char *binding, char *path)
 {
@@ -38787,6 +39089,39 @@ static int inf_only_9x_path(const char *win, const char *name,
     return file_state(top) == 0;
 }
 
+enum {
+    INF_TARGET_NONE,
+    INF_TARGET_LIVE,
+    INF_TARGET_RECEIPT
+};
+
+static int inf_only_target_9x(int row, const DEVREC *d, const char *win,
+                              const char *name, const char *inf, const char *saved,
+                              char *binding, char *path)
+{
+    char key[INST_DRIVER_PATH_CHARS];
+    int target;
+
+    if (inf_only_driver_key(d->Id, key, sizeof(key)) != 1 ||
+        reg_text3(HKEY_LOCAL_MACHINE, key, "InfPath", binding, INST_PATH_CHARS) != 1 ||
+        (saved != NULL && !inst_eq(binding, saved))) {
+        return INF_TARGET_NONE;
+    }
+    if (inf_only_9x_path(win, name, binding, path)) {
+        target = INF_TARGET_LIVE;
+    } else if (saved != NULL && saved[0] != '\0') {
+        /* SETUPX can move the alias while refreshing another device. */
+        target = INF_TARGET_RECEIPT;
+    } else {
+        return INF_TARGET_NONE;
+    }
+    if (inf_only_name(row) != NULL ? !inf_only_owned(row, path) :
+        !fn_apply_refresh_owned_9x(row, key, path, inf)) {
+        return INF_TARGET_NONE;
+    }
+    return target;
+}
+
 static void inf_only_pending_name(const DEVREC *d, char *value)
 {
     sprintf(value, "InfRefresh:%s", d->Id);
@@ -38799,7 +39134,7 @@ enum {
 };
 
 /* A disconnected instance may keep its driver key and its pending work.
- * Drop only a missing or replaced registry binding on selected rows. */
+ * An unchanged alias can also outlive the device's use of this row. */
 static int inf_only_pending_values(int row, int action)
 {
     char key[INST_PATH_CHARS], value[INST_ID_CHARS + sizeof("InfRefresh:")];
@@ -38809,7 +39144,7 @@ static int inf_only_pending_values(int row, int action)
     int find = action == INF_REFRESH_FIND;
     int removed = 0;
 
-    if (envNow.Nt || opts.List || inf_only_name(row) == NULL) {
+    if (envNow.Nt || opts.List || inf_only_row_name_9x(row) == NULL) {
         return !find;
     }
     fn_journal_path(row, key, sizeof(key));
@@ -38819,6 +39154,9 @@ static int inf_only_pending_values(int row, int action)
         return find ? (fn_journal_missing_key(r) ? 0 : -1) : fn_journal_missing_key(r);
     }
     for (;;) {
+        const char *id = value + sizeof("InfRefresh:") - 1;
+        int mismatch = 0;
+
         size = sizeof(value);
         r = RegEnumValueA(h, i, value, &size, NULL, NULL, NULL, NULL);
         if (r == ERROR_MORE_DATA) {
@@ -38836,15 +39174,23 @@ static int inf_only_pending_values(int row, int action)
             break;
         }
         if (action == INF_REFRESH_PRUNE) {
+            char driverKey[INST_DRIVER_PATH_CHARS];
             char binding[INST_PATH_CHARS], saved[INST_PATH_CHARS];
-            int live = inf_only_live_path(value + sizeof("InfRefresh:") - 1,
-                                          binding, sizeof(binding));
+            int live = inf_only_driver_key(id, driverKey, sizeof(driverKey));
 
-            if (live < 0 ||
-                (live == 0 && dev_by_id(value + sizeof("InfRefresh:") - 1) != NULL) ||
-                (live == 1 &&
-                 (fn_value(row, "refresh INF", value, saved, sizeof(saved)) != 1 ||
-                  inst_eq(binding, saved)))) {
+            if (live == 1) {
+                live = reg_text3(HKEY_LOCAL_MACHINE, driverKey, "InfPath",
+                                 binding, sizeof(binding));
+            }
+            if (live == 1 && fn_value(row, "refresh INF", value, saved, sizeof(saved)) == 1) {
+                if (inst_eq(binding, saved)) {
+                    mismatch = fn_apply_refresh_mismatch_9x(row, driverKey);
+                    if (!mismatch) {
+                        i++;
+                        continue;
+                    }
+                }
+            } else if (live != 0 || dev_by_id(id) != NULL) {
                 i++;
                 continue;
             }
@@ -38852,6 +39198,10 @@ static int inf_only_pending_values(int row, int action)
         r = RegDeleteValueA(h, value);
         if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
             break;
+        }
+        if (mismatch) {
+            logonly("%s: %s: discarded the INF refresh receipt after the device left the row.\n",
+                    inf_only_row_name_9x(row), id);
         }
         removed = 1;
     }
@@ -38879,64 +39229,78 @@ static int inf_only_clear_9x(int row)
            inf_only_pending_values(row, INF_REFRESH_CLEAR);
 }
 
-static void inf_only_refresh_9x(int row, const char *inf)
+static int inf_only_refresh_9x(int row, const char *inf)
 {
-    const char *name = inf_only_name(row);
+    const char *name;
     char win[INST_PATH_CHARS], path[INST_PATH_CHARS], source[INST_PATH_CHARS];
     char binding[INST_PATH_CHARS], saved[INST_PATH_CHARS], original[INST_PATH_CHARS];
     char value[INST_ID_CHARS + sizeof("InfRefresh:")];
-    unsigned char *targets;
+    unsigned char *targets = NULL;
     DWORD n;
     int i, any = 0, ok = 1;
 
-    if (envNow.Nt || opts.List || opts.Uninstall || name == NULL ||
-        !fnChoice.Tick[row] || !fn_available(row) ||
-        !inst_eq(inf_only_leaf(inf), name)) {
-        return;
+    if (envNow.Nt || opts.List || opts.Uninstall) {
+        return 1;
+    }
+    name = inf_only_row_name_9x(row);
+    /* The function-image caller already checked selection and availability. */
+    if (name == NULL || !inst_eq(inf_only_leaf(inf), name) ||
+        (inf_only_name(row) != NULL && (!fnChoice.Tick[row] || !fn_available(row)))) {
+        return 1;
     }
     n = GetWindowsDirectoryA(win, sizeof(win));
     if (!lastScanOk || devTruncated || n == 0 || n >= sizeof(win)) {
-        flagSteps = 1;
         logonly("%s: INF refresh needs a complete device scan and Windows path.\n", name);
-        return;
+        ok = 0;
+        goto done;
     }
     if (!inf_only_pending_values(row, INF_REFRESH_PRUNE)) {
-        flagSteps = 1;
-        return;
+        ok = 0;
+        goto done;
     }
     if (devCount == 0) {
-        return;
+        return 1;
     }
     targets = (unsigned char *)calloc((size_t)devCount, 1);
     if (targets == NULL) {
-        flagSteps = 1;
-        return;
+        ok = 0;
+        goto done;
     }
     /* Record every device before a job changes their shared OTHER file.
      * A later run can finish a partial refresh even if that file is current. */
     for (i = 0; i < devCount; i++) {
         const DEVREC *d = &devs[i];
-        int pending, same, newer;
+        int pending, target, same, newer;
 
-        if (!d->Present || d->RegOnly ||
-            inf_only_live_path(d->Id, binding, sizeof(binding)) != 1 ||
-            !inf_only_9x_path(win, name, binding, path) ||
-            !inf_only_owned(row, path)) {
+        if (!d->Present || d->RegOnly) {
             continue;
         }
         inf_only_pending_name(d, value);
         pending = fn_value(row, "refresh INF", value, saved, sizeof(saved));
-        same = same_file3(path, inf);
-        newer = same == 0 ? inf_only_newer(path, inf) : 0;
-        if (pending < 0 || same < 0 || newer < 0) {
+        target = inf_only_target_9x(row, d, win, name, inf,
+                                    pending == 1 ? saved : NULL, binding, path);
+        if (pending < 0 || (pending == 1 && target == INF_TARGET_NONE)) {
+            logonly("%s: %s: INF refresh could not verify the pending target.\n", name, d->Id);
             ok = 0;
-        } else if (!newer && (same == 0 || (pending == 1 && inst_eq(saved, binding)))) {
-            targets[i] = pending == 1 && inst_eq(saved, binding) ? 1 : 2;
+        }
+        if (target == INF_TARGET_NONE) {
+            continue;
+        }
+        same = same_file3(path, inf);
+        newer = same == 0 ? inf_only_newer(path, inf, 0) : 0;
+        if (same < 0 || newer < 0) {
+            ok = 0;
+        } else if (same == 1 && target == INF_TARGET_LIVE) {
+            /* The binding is current after restart, so another job could
+             * request the same restart again. */
+            if (pending == 1 && !fn_write(row, value, NULL)) {
+                logonly("%s: %s: INF refresh could not clear the pending install.\n", name, d->Id);
+                ok = 0;
+            }
+        } else if (!newer) {
+            targets[i] = pending == 1 ? 1 : 2;
             any = 1;
         }
-    }
-    if (!ok) {
-        flagSteps = 1;
     }
     if (!ok || !any) {
         goto done;
@@ -38946,13 +39310,13 @@ static void inf_only_refresh_9x(int row, const char *inf)
         (!pkg_path(name, original, sizeof(original)) || !same_file(inf, original)) :
         (!fn_apply_flat_file(fn_9x_offer(row), original) || !inst_eq(inf, original))) {
         logonly("%s: INF refresh could not verify the local package copy.\n", name);
-        flagSteps = 1;
+        ok = 0;
         goto done;
     }
     sys_9x_short(inf, source, sizeof(source));
     if (!inst_di_path(source) || !helper_ready() || !gate_9x(!helperRan)) {
         logonly("%s: INF refresh could not start the 9x install helper.\n", name);
-        flagSteps = 1;
+        ok = 0;
         goto done;
     }
     for (i = 0; i < devCount; i++) {
@@ -38961,10 +39325,9 @@ static void inf_only_refresh_9x(int row, const char *inf)
         if (targets[i] != 2) {
             continue;
         }
-        if (inf_only_live_path(d->Id, binding, sizeof(binding)) != 1 ||
-            !inf_only_9x_path(win, name, binding, path) ||
-            !inf_only_owned(row, path) || same_file3(path, inf) != 0 ||
-            inf_only_newer(path, inf) != 0) {
+        if (!inf_only_target_9x(row, d, win, name, inf, NULL, binding, path) ||
+            same_file3(path, inf) != 0 ||
+            inf_only_newer(path, inf, 0) != 0) {
             targets[i] = 0;
             continue;
         }
@@ -38972,13 +39335,13 @@ static void inf_only_refresh_9x(int row, const char *inf)
         if (!fn_write(row, value, binding)) {
             logonly("%s: %s: INF refresh could not record the pending install.\n",
                     name, d->Id);
-            flagSteps = 1;
+            ok = 0;
             goto done;
         }
     }
     if (RegFlushKey(HKEY_LOCAL_MACHINE) != ERROR_SUCCESS) {
         logonly("%s: INF refresh could not save the pending installs.\n", name);
-        flagSteps = 1;
+        ok = 0;
         goto done;
     }
     for (i = 0; i < devCount; i++) {
@@ -38990,15 +39353,15 @@ static void inf_only_refresh_9x(int row, const char *inf)
             continue;
         }
         if (helperState < 0 || !go_on()) {
-            flagSteps = 1;
+            ok = 0;
             break;
         }
         inf_only_pending_name(d, value);
         if (fn_value(row, "refresh INF", value, saved, sizeof(saved)) != 1 ||
-            inf_only_live_path(d->Id, binding, sizeof(binding)) != 1 ||
-            !inst_eq(binding, saved) ||
-            !inf_only_9x_path(win, name, binding, path) ||
-            !inf_only_owned(row, path) || inf_only_newer(path, inf) != 0) {
+            !inf_only_target_9x(row, d, win, name, inf, saved, binding, path) ||
+            inf_only_newer(path, inf, 0) != 0) {
+            logonly("%s: %s: INF refresh could not verify the pending target.\n", name, d->Id);
+            ok = 0;
             continue;
         }
         logonly("%s: refreshing %s from %s with %s\n", name, d->Id, path, source);
@@ -39013,32 +39376,38 @@ static void inf_only_refresh_9x(int row, const char *inf)
             if (outcome == INST_DI_OUT_RESTART) {
                 continue;
             }
-            if (inf_only_live_path(d->Id, binding, sizeof(binding)) != 1 ||
-                 !inf_only_9x_path(win, name, binding, path) || !same_file(path, inf)) {
-                flagSteps = 1;
+            if (!inf_only_target_9x(row, d, win, name, inf, NULL, binding, path) ||
+                !same_file(path, inf)) {
+                ok = 0;
                 logonly("%s: %s: the new INF binding could not be verified.\n", name, d->Id);
             } else if (!fn_write(row, value, NULL)) {
-                flagSteps = 1;
+                ok = 0;
             }
         } else {
-            flagSteps = 1;
+            ok = 0;
         }
     }
 done:
     free(targets);
+    if (!ok) {
+        flagSteps = 1;
+        out("%s: the installed INF could not be updated.\n", name);
+    }
+    return ok;
 }
 
 static void fn_notify_io(void *ctx)
 {
     FNCTX *c = (FNCTX *)ctx;
     int i;
-    if (envNow.Nt && inf_only_name(c->Row) != NULL) {
-        inf_only_refresh_nt(c->Row, c->Path, NULL);
+    if (envNow.Nt && inf_only_nt_name(c->Row) != NULL) {
+        inf_only_refresh_nt(c->Row, inst_fn_release(c->Row) ? c->From : c->Path, NULL);
     }
     if (c->Row < INST_CLS_COUNT && clsWay[c->Row] == INST_CLS_STAGE) {
         cls_bind(instCls[c->Row].Inf, c->Path, instCls[c->Row].Ids);
     }
-    if (envNow.Nt && inf_only_name(c->Row) != NULL && !opts.List && !opts.Uninstall) {
+    if (envNow.Nt && c->Row != INST_FN_GAMEPAD &&
+        inf_only_nt_name(c->Row) != NULL && !opts.List && !opts.Uninstall) {
         fn_retire_versions(c);
     }
     if (fn_mfr_index(c->Row) >= 0 && api.Reenum != NULL) {
@@ -39495,6 +39864,22 @@ static int fn_apply_info(int row, const FN_IMAGE **image)
     return 0;
 }
 
+static const char *inf_only_row_name_9x(int row)
+{
+    const FN_IMAGE *image;
+    const char *name = inf_only_name(row);
+    const char *offer;
+
+    if (name != NULL) {
+        return name;
+    }
+    if (row == INST_FN_STORAGE || !fn_apply_info(row, &image)) {
+        return NULL;
+    }
+    offer = fn_9x_offer(row);
+    return offer != NULL ? inf_only_leaf(offer) : NULL;
+}
+
 /* The released INFs use MM/dd/yyyy. Compare the date as YYYYMMDD. */
 static unsigned long fn_apply_driver_date(const char *stamp)
 {
@@ -39688,33 +40073,16 @@ static int fn_apply_old_inf_9x(const FN_IMAGE *image, const char *text)
     return 0;
 }
 
-static int fn_apply_inf_9x(const FN_IMAGE *image, const char *key, const char *infPath,
-                          const char *win, const char *infName, const char *selected,
-                          int other)
+/* An earlier release can have a different DriverVer and model list. */
+static int fn_apply_owned_inf_9x(const FN_IMAGE *image, const char *key,
+                                 const char *path, const char *selected)
 {
     char section[64];
-    char path[INST_PATH_CHARS], shortPath[INST_PATH_CHARS];
-    char installed[80];
-    const char *name;
     char *text;
     INST_U32 boundVer[4], selectedVer[4];
     DWORD size;
     int owned;
 
-    sprintf(installed, "%s%s", other ? "Retro Driver Consortium" : "", infName);
-    join(path, sizeof(path), win, other ? "INF\\OTHER" : "INF");
-    join(path, sizeof(path), path, installed);
-    sys_9x_short(path, shortPath, sizeof(shortPath));
-    name = strrchr(shortPath, '\\');
-    if (!(inst_eq(infPath, installed) ||
-          inst_eq(infPath, path) || inst_eq(infPath, shortPath) ||
-          (name != NULL && inst_eq(infPath, name + 1)))) {
-        return 0;
-    }
-    if (selected != NULL && same_file(path, selected)) {
-        return 1;
-    }
-    /* An earlier release can have a different DriverVer and model list. */
     if (reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", section, sizeof(section)) != 1 ||
         !inst_eq(section, image->Section9x)) {
         return 0;
@@ -39739,6 +40107,56 @@ static int fn_apply_inf_9x(const FN_IMAGE *image, const char *key, const char *i
     }
     free(text);
     return owned;
+}
+
+static int fn_apply_refresh_owned_9x(int row, const char *key, const char *path,
+                                      const char *selected)
+{
+    const FN_IMAGE *image;
+    char driver[INST_LINE_CHARS];
+
+    /* Match the exact image binding proved by the Enum walk. A shared
+     * INF becoming current does not prove this device still uses it. */
+    return fn_apply_info(row, &image) &&
+           reg_text3(HKEY_LOCAL_MACHINE, key, "NTMPDriver", driver, sizeof(driver)) == 1 &&
+           inst_eq(driver, image->Sys) && fn_apply_owned_inf_9x(image, key, path, selected);
+}
+
+static int fn_apply_refresh_mismatch_9x(int row, const char *key)
+{
+    const FN_IMAGE *image;
+    char field[INST_LINE_CHARS];
+
+    /* Only a readable mismatch proves that the device left this image row. */
+    return fn_apply_info(row, &image) &&
+           ((reg_text3(HKEY_LOCAL_MACHINE, key, "NTMPDriver", field, sizeof(field)) == 1 &&
+             field[0] != '\0' && !inst_eq(field, image->Sys)) ||
+            (reg_text3(HKEY_LOCAL_MACHINE, key, "InfSection", field, sizeof(field)) == 1 &&
+             field[0] != '\0' && !inst_eq(field, image->Section9x)));
+}
+
+static int fn_apply_inf_9x(const FN_IMAGE *image, const char *key, const char *infPath,
+                          const char *win, const char *infName, const char *selected,
+                          int other)
+{
+    char path[INST_PATH_CHARS], shortPath[INST_PATH_CHARS];
+    char installed[80];
+    const char *name;
+
+    sprintf(installed, "%s%s", other ? "Retro Driver Consortium" : "", infName);
+    join(path, sizeof(path), win, other ? "INF\\OTHER" : "INF");
+    join(path, sizeof(path), path, installed);
+    sys_9x_short(path, shortPath, sizeof(shortPath));
+    name = strrchr(shortPath, '\\');
+    if (!(inst_eq(infPath, installed) ||
+          inst_eq(infPath, path) || inst_eq(infPath, shortPath) ||
+          (name != NULL && inst_eq(infPath, name + 1)))) {
+        return 0;
+    }
+    if (selected != NULL && same_file(path, selected)) {
+        return 1;
+    }
+    return fn_apply_owned_inf_9x(image, key, path, selected);
 }
 
 typedef struct _FN_BIND_9X {
@@ -41418,13 +41836,23 @@ static int fn_apply_image_9x(int row, const char *inf)
     name = strrchr(rel, '\\');
     name = name != NULL ? name + 1 : rel;
     bound = fn_apply_bound_9x(image, win, name, selected);
+    if (bound == 0 && !opts.List && !opts.Uninstall) {
+        /* The last device can leave the row without changing its saved alias. */
+        flagSteps |= !inf_only_pending_values(row, INF_REFRESH_PRUNE);
+    }
     if (bound < 0) {
         return fn_apply_result(image->Sys, 0);
     }
     if (bound) {
+        int state;
+
         join(dst, sizeof(dst), win, "System32\\Drivers");
         join(dst, sizeof(dst), dst, image->Sys);
-        result = fn_apply_result(image->Sys, fn_apply_queue_9x(source, dst, NULL));
+        state = fn_apply_queue_9x(source, dst, NULL);
+        result = fn_apply_result(image->Sys, state);
+        if (state != 0) {
+            inf_only_refresh_9x(row, selected);
+        }
     }
     if (row == INST_FN_PRINTER) {
         int monitor;
@@ -41699,8 +42127,10 @@ static void fn_install_row(int row)
     }
     if (!remove && row == INST_FN_AUDIO && fn_audio_current(&c, &previous)) {
         if (!opts.List && !opts.Uninstall) {
-            int applied = fn_apply_image(row, c.From, NULL);
+            int applied;
 
+            inf_only_refresh_nt(row, previous.Path, NULL);
+            applied = fn_apply_image(row, c.From, NULL);
             if (applied < 0 || applied >= 2) {
                 clsKeepOld |= moving();
                 return;
@@ -41745,8 +42175,8 @@ static void fn_install_row(int row)
                 inst_copy(previous.From, c.From, sizeof(previous.From));
             }
             if (envNow.Nt && !opts.List && !opts.Uninstall) {
-                if (inf_only_name(row) != NULL) {
-                    inf_only_refresh_nt(row, previous.Path, NULL);
+                if (inf_only_nt_name(row) != NULL) {
+                    inf_only_refresh_nt(row, inst_fn_release(row) ? c.From : previous.Path, NULL);
                 }
                 if (row != INST_FN_GAMEPAD && inst_fn_release(row)) {
                     int applied = fn_apply_image(row, c.From, NULL);
@@ -41985,7 +42415,12 @@ static int fn_remove_all(int skipUas)
     for (i = 0; i < INST_FN_COUNT; i++) {
         if ((i <= INST_FN_REALTEK || i == INST_FN_AUDIO) &&
             i != INST_FN_HIDCLASS && !(skipUas && i == INST_FN_UAS) &&
-            fn_remove_needed(i) && !fn_remove_row(i)) {
+            fn_remove_needed(i)) {
+            if (!fn_remove_row(i)) {
+                ok = 0;
+            }
+        } else if (!envNow.Nt && i >= INST_CLS_COUNT &&
+                   inf_only_name(i) == NULL && !inf_only_clear_9x(i)) {
             ok = 0;
         }
     }
@@ -42311,23 +42746,6 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
         flagSteps = 1;
         return 0;
     }
-    n = envNow.Major < 6 && inst_eq(inf, INST_VID_INF) && r == 1 ?
-        GetWindowsDirectoryA(dest, sizeof(dest)) : 0;
-    if (n != 0 && n < sizeof(dest) &&
-        inst_cls_oem_name(kept, name, sizeof(name))) {
-        join(dest, sizeof(dest), dest, "INF");
-        join(dest, sizeof(dest), dest, name);
-        if (fn_apply_stamp_diff(dest, path)) {
-            /* Keep the old staging record. Once the image apply succeeds,
-             * offer the selected INF through the ordinary non-forced bind,
-             * which lets Windows choose the binding. */
-            if (fn_apply_image(INST_FN_VIDEO, path, name) >= 0) {
-                cls_bind(inf, path, ids);
-            }
-            clsKeepOld |= moving();
-            return 1;
-        }
-    }
     dest[0] = '\0';
     component = NULL;
     if (!inst_eq(inf, INST_VID_INF)) {
@@ -42416,9 +42834,29 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
         flagFailed = 1;
         return 0;
     }
+    if (!vistaVideo && inst_eq(inf, INST_VID_INF)) {
+        inf_only_refresh_nt(INST_FN_VIDEO, path, name);
+    }
     /* A copy of another name replaces the recorded one only once that one
-     * is gone: a refused one keeps its record, the new copy is taken out
-     * again and nothing is bound this run. */
+     * is gone. Keep both packages if a refresh may still need them. */
+    if (r == 1 && !inst_eq(kept, name) && inst_eq(inf, INST_VID_INF) && !vistaVideo) {
+        int present;
+
+        n = GetWindowsDirectoryA(dir, sizeof(dir));
+        if (n == 0 || n >= sizeof(dir) || !inst_cls_oem_name(kept, dest, sizeof(dest))) {
+            flagSteps = 1;
+            return 0;
+        }
+        join(dir, sizeof(dir), dir, "INF");
+        join(dir, sizeof(dir), dir, dest);
+        present = file_state(dir);
+        if (!lastScanOk || devTruncated || other_inf_named(kept, 0) != 0 ||
+            (present != 0 && !inf_only_owned(INST_FN_VIDEO, dir))) {
+            clsKeepOld |= moving();
+            flagSteps = 1;
+            return 0;
+        }
+    }
     if (r == 1 && !inst_eq(kept, name) && !cls_unstage(inf, kept, 0)) {
         logonly("SetupUninstallOEMInf(\"%s\", 0)\n", name);
         if (api.UninstallOem == NULL || !api.UninstallOem(name, 0, NULL)) {
@@ -42449,6 +42887,7 @@ static int cls_stage_one(const char *inf, int put, const char *const *ids,
             return 0;
         }
     }
+    /* The owned refresh cannot offer video to a webcam on another driver. */
     cls_bind(inf, path, ids);
     if (envNow.Major < 6 && inst_eq(inf, INST_VID_INF) &&
         fn_apply_image(INST_FN_VIDEO, path, name) < 0) {
@@ -44436,6 +44875,8 @@ static int stk_read(void)
         f.HasDriver = d->Driver[0] != '\0';
         f.KeyGone = d->KeyGone;
         f.Service = d->Service;
+        f.Provider = d->Provider;
+        f.Inf = d->InfPathState > 0 ? d->InfPath : "";
         f.FileState = 1;
         if (!envNow.Nt && f.Present && d->Service[0] != '\0' &&
             strlen(d->Service) + 5 < sizeof(file) &&
@@ -44451,6 +44892,7 @@ static int stk_read(void)
             f.FileState = -1;
         }
         env.OwnXhci = osKind == INST_OS_CMONLY || win7_usbxhci(d);
+        env.XhciBackport = osKind != INST_OS_CMONLY && env.OwnXhci;
         inst_stk_classify(&f, &env, &c);
         inst_stk_ctrl_line(d->Id, &c, line, sizeof(line));
         logonly("%s\n", line);
@@ -44607,14 +45049,22 @@ static int stk_read(void)
  * 0002, section 8.12). */
 static void stk_print_plan(void)
 {
-    char line[120];
+    char line[200];
 
     if (!stkRead) {
         return;
     }
     inst_stk_console_label(&stkBox[STK_T_XHCI], line, sizeof(line));
     if (line[0] != '\0') {
-        out("%s\n\n", line);
+        out("%s\n", line);
+        if (inst_eng_stk_keeps() && usbInclude && !take_planned(usbInclude)) {
+            char block[200];
+
+            inst_wrap_lines("", inst_page_text(INST_PT_DRIVERS_KEEP),
+                            INST_WARN_COLUMNS, block, sizeof(block));
+            out("%s", block);
+        }
+        out("\n");
     }
     inst_eng_stk_ehci_line(0, line, sizeof(line));
     if (line[0] != '\0') {
@@ -45182,6 +45632,11 @@ void inst_eng_stk_label(char *out, size_t cap)
     if (stkRead) {
         inst_stk_label(&stkBox[STK_T_XHCI], out, cap);
     }
+}
+
+int inst_eng_stk_keeps(void)
+{
+    return stkRead && !upgOn && inst_stk_keeps(&stkBox[STK_T_XHCI]);
 }
 
 /* ---- the upgrade from xHCI98, its first stage (design record 0056) ------- */
@@ -52192,7 +52647,8 @@ static int unj_setup_guard(int checkQueue)
         }
     }
     if (result == 1) {
-        refusal_out("Restart Windows and let the removal finish before running Setup again.\n");
+        /* Wording approved by the maintainers (record 0269). */
+        refusal_out("Restart Windows, then %s before running Setup again.\n", unjWaitAdvice);
     } else if (result && initial == UNJ_NONE) {
         refusal_out("Setup found pending file deletions for this package or could not read the queue.\n"
             "Restart Windows before running Setup again.\n");

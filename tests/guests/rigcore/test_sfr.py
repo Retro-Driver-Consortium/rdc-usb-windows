@@ -45,6 +45,32 @@ class SfrTests(unittest.TestCase):
         rec = sfr.parse(sfr.from_rdcudev('device x\n  status = 1, problem = 10\n' + rdcudev_line(b)))
         self.assertEqual(sfr.check_failed_test(rec, VER), [])
 
+    def test_version_2_with_the_original_fields_passes(self):
+        b = record(length=300)
+        b = b[:4] + (2).to_bytes(4, 'little') + b[8:]
+        self.assertEqual(sfr.check_failed_test(sfr.parse(sfr.from_rdcudev(rdcudev_line(b))), VER), [])
+
+    def test_version_2_evidence_from_both_guest_paths(self):
+        b = bytearray(record(length=300, flags=0x30))
+        b[4:8] = (2).to_bytes(4, 'little')
+        words = [0x01100040] + [0] * 7 + [0x10000, 0, 0, 0, 1234, 0x1101, 7]
+        words += [19, 16, 3, 1] + [0x03100501, 0x203] * 16
+        b[96:] = b''.join(w.to_bytes(4, 'little') for w in words)
+        for dump, extract in ((rdcudev_line, sfr.from_rdcudev), (regexport, sfr.from_regexport)):
+            rec = sfr.parse(extract(dump(b)))
+            self.assertEqual(rec['init']['identity'][0], 0x01100040)
+            self.assertEqual(rec['init']['words'], [0x10000, 0, 0, 0])
+            self.assertEqual(rec['init']['waited_us'], 1234)
+            self.assertEqual(rec['init']['valid'], 0x1101)
+            self.assertEqual(rec['init']['step'], 7)
+            self.assertEqual(rec['ports'], dict(count=19, skipped=3, trimmed=1,
+                                                 entries=[(0x03100501, 0x203)] * 16))
+        b[160:164] = (17).to_bytes(4, 'little')
+        self.assertNotIn('ports', sfr.parse(b))
+        self.assertIsNone(sfr.parse(b[:-1]))
+        b[8:12] = (155).to_bytes(4, 'little')
+        self.assertNotIn('init', sfr.parse(b))
+
     def test_a_failed_test_record_read_from_a_regedit_export_passes(self):
         rec = sfr.parse(sfr.from_regexport(regexport(record())))
         self.assertEqual(sfr.check_failed_test(rec, VER), [])
@@ -71,7 +97,7 @@ class SfrTests(unittest.TestCase):
         b = record()
         self.assertIsNone(sfr.parse(b[:95]))
         self.assertIsNone(sfr.parse(b'\0' + b[1:]))
-        self.assertIsNone(sfr.parse(b[:4] + (2).to_bytes(4, 'little') + b[8:]))
+        self.assertIsNone(sfr.parse(b[:4] + (0).to_bytes(4, 'little') + b[8:]))
         self.assertIsNone(sfr.parse(record(length=96)[:8] + (100).to_bytes(4, 'little') + b[12:]))
         self.assertIsNotNone(sfr.parse(record(length=100)))
         self.assertEqual(sfr.check_failed_test(None, VER), ['no record of the layout'])

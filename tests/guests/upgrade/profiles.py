@@ -1,8 +1,11 @@
 """Fixture IDs, shipped package paths and Setup options for each leg."""
 from dataclasses import dataclass, replace
+import lzma
 import re
+import zipfile
+import zlib
 
-from package_input import inf_version
+from package_input import Package, inf_version
 
 INSTALL_FOLDER = r"C:\RDCUSB"
 SETUP_IMAGE_UPDATE_CONTROL = "0.1.1.0"
@@ -15,6 +18,34 @@ class Driver:
     service: str
     inf: str = ""
     image: str = ""
+
+
+NEW_MODEL_FLAG = "newmodel.flag"
+NEW_MODEL = Driver("serial-new", r"usb\vid_2e8a&pid_000a", "rdcuser",
+                   "usbdrv/serial/98-me/rdcuser9.inf")
+
+
+def lists_new_model(package):
+    if NEW_MODEL.inf not in package.inventory:
+        return False
+    hardware_id = NEW_MODEL.instance.encode("ascii")
+    for line in package.read(NEW_MODEL.inf).lower().splitlines():
+        _, _, fields = line.partition(b";")[0].partition(b"=")
+        if hardware_id in [field.strip().strip(b'"') for field in fields.split(b",")[1:]]:
+            return True
+    return False
+
+
+def new_model_enabled(leg, directory):
+    if leg != "98se-upg":
+        return False
+    try:
+        if (directory / NEW_MODEL_FLAG).is_file():
+            return True
+        with Package(directory / "previous.zip") as previous, Package(directory / "candidate.zip") as candidate:
+            return not lists_new_model(previous) and lists_new_model(candidate)
+    except (OSError, ValueError, EOFError, RuntimeError, zipfile.BadZipFile, lzma.LZMAError, zlib.error):
+        return False
 
 
 def release_path(path, inventory):

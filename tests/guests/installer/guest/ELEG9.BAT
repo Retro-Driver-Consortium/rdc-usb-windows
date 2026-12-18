@@ -31,7 +31,12 @@ call %XC%:\E0NAP.BAT xxxxxx
 call %XC%:\E9ST.BAT before
 call %XC%:\T9RUN.BAT %XP% list /list
 if exist %XC%:\EREFUSE.TXT goto refuse
+if exist %XC%:\UAS9.ON goto installuas
 call %XC%:\T9RUN.BAT %XP% install /ehci /yes
+goto installed
+:installuas
+call %XC%:\T9RUN.BAT %XP% install /ehci /xhci /uas /yes
+:installed
 echo x>C:\E0\P2.ON
 goto off
 :refuse

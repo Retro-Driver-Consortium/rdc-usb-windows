@@ -908,7 +908,7 @@ static void retirement_wiring(void)
             break;
         } else if (inside && strstr(line, "ok = ok && flush_path(")) {
             retired = 1;
-        } else if (inside && strstr(line, "inst_unj_remove_fin_node(")) {
+        } else if (inside && strstr(line, "removeFinNode();")) {
             nodeAfter = retired;
         } else if (inside && strstr(line, "delete_at_start(")) {
             queuedAfter = retired;

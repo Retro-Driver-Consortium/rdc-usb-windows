@@ -8,8 +8,17 @@ static struct RdcuHost CaseHost;
 static int CaseInterrupt;
 static int EnteredIsr, IrqExcluded, IrqEnabled;
 static int CoreStopped, CoreClosed, StopCalls, FinalMasks, FinalMaskLogs;
-static int SilentLogs, DxLogs, MissingHeaderLogs, CoreWorkCalls, UhciUsbintrMasked;
-static BOOLEAN DecodeValid, KickOnNone;
+static int SilentLogs, DxLogs, MissingHeaderLogs, UnrestoredHeaderLogs;
+static int CoreWorkCalls, UhciUsbintrMasked;
+static BOOLEAN KickOnNone;
+static int CoreCalls, RegisterReads, WindowOffWrites, WindowOffLogs, GoneMaskLogs;
+static int WindowOffUnavailableLogs;
+static int PendingSource, OwedMaskExpected, RefusePciMask, UnimplementedPciMask;
+static int StartedLine, MaskArmed, PciMaskWrites, FinalPciMaskWrites, PciMaskProven;
+static ULONG RefuseWindowOff, ExpectedWindowOff;
+static int WindowIsClosed, ExpectWindowClosed, OffReadMissing, NoHeaderOnRead;
+static int OffReadShort, OffReadReplaced, OffReads, GoneHeaderLogs;
+static ULONG BeforeDxCommand;
 static RDCU_STATUS RetryMaskAnswer;
 static RDCU_BOOL HaltProof;
 static RDCU_STATUS PowerAnswer;
@@ -17,12 +26,17 @@ static int Polls, MaskCalls, RestoreCalls, Fences, Disconnects, DeliveryWrites;
 static RDCU_STATUS MaskAnswer, RestoreAnswer;
 static ULONG NowMs, CompletedTransfers;
 static ULONG HeaderBar, HeaderCommand, HeaderId;
-static ULONG CorruptCommand, DisableAtRestore;
+static ULONG CorruptCommand, DisableAtRestore, HeaderReadLimit;
 static int HeaderReads, HeaderWrites, FirstWriteAfterRead, Connects;
-static int ShortReads, OnesReads, RefuseBarWrite, ApplyPciMaskOnFailure;
+static int ShortReads, ShortAfterRepair, OnesReads, RefuseBarWrite, ApplyPciMaskOnFailure;
 static RDCU_START StartSeen;
-static RDCU_STATUS StartAnswer;
-static int StartCalls, StartReleases;
+static RDCU_STATUS StartAnswer, FirstStartAnswer;
+static BOOLEAN FirstStartKeepsDma, FirstStartGoesAway;
+static int StartCalls, StartReleases, LineRefusalLogs;
+static int ModelRetainedSleep, CoreSleeping, LowerD0Ok;
+static int ResumeCalls, SnapshotCalls, KeptForever, UnexpectedResumeLogs, ReadbackGone;
+static int DeferredCalls, RestartCalls;
+static NTSTATUS ConnectAnswer;
 
 #define CASE_PCI_INT_DISABLE 0x0400UL
 
@@ -33,11 +47,43 @@ static LONG InterlockedIncrement(volatile LONG *value)
     return ++*value;
 }
 
+static void RdcuEhciOsWindowClose(struct RdcuHost *host, BOOLEAN closed)
+{
+    CHECK(CoreState.Held && host == &CaseHost && (!closed || CoreCalls == 0),
+          "change the window before any core call");
+    WindowIsClosed = closed;
+}
+
 static void CaseCoreCall(void)
 {
     CHECK(CoreState.Held && CaseExt.Host == &CaseHost && !IrqExcluded,
           "passive controller work owns the lifecycle gate");
+    CHECK(WindowIsClosed == ExpectWindowClosed,
+          "PCI validation sets the register window state before every core call");
     CaseWorkRan();
+    CoreCalls++;
+}
+
+static ULONG WindowEnable(void)
+{
+    return CaseExt.WinKind == RDCU_WINDOW_IO ? RDCU_EHCI_CMD_IOSE : RDCU_EHCI_CMD_MSE;
+}
+
+static int WindowAnswers(void)
+{
+    return HeaderId == CaseExt.PciId && HeaderBar == CaseExt.StartBar0 &&
+           (HeaderCommand & WindowEnable()) != 0;
+}
+
+static ULONG ReadRegister(void)
+{
+    RegisterReads++;
+    if (WindowIsClosed) {
+        return 0xFFFFFFFFUL;
+    }
+    CHECK(!(HeaderCommand & WindowEnable()) || HeaderBar == CaseExt.StartBar0,
+          "core register access with decode enabled at the wrong BAR");
+    return WindowAnswers() ? 0 : 0xFFFFFFFFUL;
 }
 
 static RDCU_U32 PowerClock(void)
@@ -51,6 +97,12 @@ RDCU_STATUS RdcuCtlSnapshot(RDCU_CTL *ctl, void *buffer, RDCU_SIZE max, RDCU_SIZ
 
     (void)ctl;
     CaseCoreCall();
+    SnapshotCalls++;
+    if (ModelRetainedSleep) {
+        CHECK(ResumeCalls == 1 && IrqEnabled &&
+              (RestoreCalls != 0 || CaseExt.HcType == RDCU_EHCI_HC_EHCI),
+              "take the baseline only after the resumed line is enabled");
+    }
     memset(snap, 0, max);
     *bytes = max;
     snap[RDCU_SNAPH_MAGIC] = RDCU_SNAP_MAGIC;
@@ -66,8 +118,10 @@ RDCU_STATUS RdcuCtlSnapshot(RDCU_CTL *ctl, void *buffer, RDCU_SIZE max, RDCU_SIZ
 RDCU_BOOL RdcuCtlInterrupt(RDCU_CTL *ctl)
 {
     CHECK(ctl == CaseHost.Ctl && IrqExcluded, "handler runs under interrupt exclusion");
-    CHECK(DecodeValid, "closed Dx gate prevents shared ISR access to the invalid window");
-    return IrqEnabled ? RDCU_TRUE : RDCU_FALSE;
+    if (CoreSleeping && CaseExt.HcType == RDCU_EHCI_HC_EHCI) {
+        return RDCU_FALSE;
+    }
+    return ReadRegister() != 0xFFFFFFFFUL && IrqEnabled ? RDCU_TRUE : RDCU_FALSE;
 }
 
 static BOOLEAN PollQueue(void)
@@ -120,14 +174,41 @@ static NTSTATUS IoConnectInterrupt(PKINTERRUPT *irq, BOOLEAN (NTAPI *handler)(PK
           ((HeaderCommand ^ CaseExt.StartCmd) & ~CASE_PCI_INT_DISABLE) == 0),
           "D0 validates the saved PCI window before connecting");
     Connects++;
-    *irq = &CaseInterrupt;
-    return STATUS_SUCCESS;
+    if (NT_SUCCESS(ConnectAnswer)) {
+        *irq = &CaseInterrupt;
+    }
+    return ConnectAnswer;
+}
+
+/* The host grants Command ownership even for polled starts. In these
+   cases IrqNeedsCommand depends on StartedLine or an owed register mask. */
+static void ModelPciMask(void)
+{
+    ULONG command = HeaderId == CaseExt.PciId ? HeaderCommand : 0xFFFFUL;
+
+    PciMaskProven = FALSE;
+    if ((!StartedLine && !MaskArmed) || command == 0xFFFFUL) {
+        return;
+    }
+    PciMaskWrites++;
+    FinalPciMaskWrites += CoreStopped;
+    if (!RefusePciMask && !UnimplementedPciMask) {
+        HeaderCommand = command | CASE_PCI_INT_DISABLE;
+    }
+    command = HeaderCommand;
+    PciMaskProven = !RefusePciMask && command != 0xFFFFUL &&
+                    (command & CASE_PCI_INT_DISABLE) != 0;
 }
 
 static void IoDisconnectInterrupt(PKINTERRUPT irq)
 {
     CHECK(irq == &CaseInterrupt && CaseExt.IntArmed == 0 && !IrqExcluded,
           "disconnect drains the disarmed handler");
+    if (PendingSource && HeaderId == CaseExt.PciId && LowerD0Ok) {
+        CHECK(!IrqEnabled || PciMaskProven ||
+              (OwedMaskExpected && FinalMaskLogs + GoneMaskLogs == 1),
+              "disconnect leaves a pending interrupt masked or reports the owed mask");
+    }
     IrqExcluded = TRUE;
     FinishEnteredIsr();
     IrqExcluded = FALSE;
@@ -136,10 +217,21 @@ static void IoDisconnectInterrupt(PKINTERRUPT irq)
 
 RDCU_STATUS RdcuCtlDelivery(RDCU_CTL *ctl, RDCU_U32 mode)
 {
+    int answers;
+
     CaseCoreCall();
     CHECK(ctl == CaseHost.Ctl && !CoreClosed && (!CoreStopped || !Disconnects),
           "delivery uses the live controller handle before disconnect and close");
-    if ((CaseExt.Interrupt != NULL && DecodeValid) || mode == RDCU_IRQ_LINE) {
+    if (mode == RDCU_IRQ_NONE && CoreSleeping && CaseExt.HcType == RDCU_EHCI_HC_EHCI) {
+        /* The shared delivery entry leaves a sleeping EHCI to its stop. */
+        MaskCalls++;
+        return RDCU_OK;
+    }
+    if (mode == RDCU_IRQ_NONE && WindowIsClosed) {
+        ModelPciMask();
+    }
+    answers = ReadRegister() != 0xFFFFFFFFUL;
+    if ((CaseExt.Interrupt != NULL && answers) || mode == RDCU_IRQ_LINE) {
         CHECK(CaseExt.IntArmed && CaseExt.Interrupt == &CaseInterrupt,
               "register delivery changes while the connected ISR remains eligible");
     }
@@ -149,6 +241,9 @@ RDCU_STATUS RdcuCtlDelivery(RDCU_CTL *ctl, RDCU_U32 mode)
               "D0 validates the saved PCI window before restoring delivery");
         RestoreCalls++;
         DisableAtRestore = HeaderCommand & CASE_PCI_INT_DISABLE;
+        if (!answers) {
+            return RDCU_E_FAILED;
+        }
         if (RestoreAnswer == RDCU_OK) {
             HeaderCommand &= ~CASE_PCI_INT_DISABLE;
             IrqEnabled = TRUE;
@@ -157,10 +252,17 @@ RDCU_STATUS RdcuCtlDelivery(RDCU_CTL *ctl, RDCU_U32 mode)
         return RestoreAnswer;
     }
     MaskCalls++;
+    if (ModelRetainedSleep && !WindowIsClosed &&
+        CaseExt.HcType == RDCU_EHCI_HC_EHCI && MaskCalls == 1) {
+        CHECK(ResumeCalls == 1 && IrqEnabled, "EHCI resume enables delivery before the present stop masks it");
+    }
     if (KickOnNone) {
         RdcuEhciWorkerEvent = 1;
     }
     FinalMasks += CoreStopped;
+    if (!answers) {
+        return RDCU_E_FAILED;
+    }
     {
         int retry = CoreStopped ? FinalMasks == 2 : MaskCalls == 2;
         RDCU_STATUS answer = retry ? RetryMaskAnswer : MaskAnswer;
@@ -188,28 +290,57 @@ static ULONG RdcuEhciCfgHeader(ULONG bus, ULONG dev, ULONG fn, UCHAR *hdr, ULONG
     unsigned int i;
 
     CHECK(CoreState.Held && CaseExt.PciBus == bus && CaseExt.PciDev == dev && CaseExt.PciFn == fn &&
-          (length == at + 4 || length == 256), "read the retained function's saved-window BAR");
+          (length == at + 4 || length == 256 || length == 6),
+          "read PCI configuration for the retained function");
     if (CaseExt.DState != RDCU_EHCI_D0) {
-        CHECK(!CaseExt.IntArmed && !Connects && !RestoreCalls,
-              "D0 completes PCI reads before connecting, arming, or restoring LINE");
+        CHECK((!CaseExt.IntArmed || (ModelRetainedSleep && CaseExt.HcType == RDCU_EHCI_HC_EHCI)) &&
+              !Connects && !RestoreCalls, "D0 completes PCI reads before connecting, rearming, or restoring LINE");
     }
     HeaderReads++;
-    if (ShortReads != 0) {
-        ShortReads--;
-        return 4;
+    if (HeaderReads == NoHeaderOnRead) {
+        return 0;
     }
-    if (OnesReads != 0) {
+    if (WindowOffWrites) {
+        if (++OffReads <= OffReadMissing) {
+            if (OffReads == 2) {
+                HeaderId = 0xFFFFFFFFUL;
+            }
+            return 0;
+        }
+        if (OffReadReplaced) {
+            HeaderId = CaseExt.PciId ^ 0x10000UL;
+        }
+        if (OffReadShort || OffReadReplaced) {
+            length = 4;
+        }
+    }
+    if (ReadbackGone && HeaderWrites) {
+        HeaderId = 0xFFFFFFFFUL;
+    }
+    if (ShortAfterRepair && HeaderWrites == 2) {
+        length = 4;
+    } else if (ShortReads != 0) {
+        ShortReads--;
+        length = 4;
+    } else if (OnesReads != 0) {
         OnesReads--;
         memset(hdr, 0xFF, length);
         return length;
     }
+    if (HeaderReadLimit && length > HeaderReadLimit) {
+        length = HeaderReadLimit;
+    }
     memset(hdr, 0, length);
     for (i = 0; i < 4; i++) {
-        hdr[at + i] = (UCHAR)(HeaderBar >> (8 * i));
+        if (length >= at + 4) {
+            hdr[at + i] = (UCHAR)(HeaderBar >> (8 * i));
+        }
         hdr[i] = (UCHAR)(HeaderId >> (8 * i));
     }
-    hdr[4] = (UCHAR)HeaderCommand;
-    hdr[5] = (UCHAR)(HeaderCommand >> 8);
+    if (length >= 6) {
+        hdr[4] = (UCHAR)HeaderCommand;
+        hdr[5] = (UCHAR)(HeaderCommand >> 8);
+    }
     return length;
 }
 
@@ -228,8 +359,21 @@ static void RdcuEhciCfgWrite(PRDCU_EHCI_EXT ext, ULONG at, ULONG value, ULONG le
             HeaderBar = value;
         }
     } else {
-        CHECK(at == 4 && length == 1, "restore only the Command low byte");
-        HeaderCommand = ((HeaderCommand & 0xFF00UL) | (value & 0xFFUL)) ^ CorruptCommand;
+        ULONG high = HeaderCommand & 0xFF00UL;
+
+        CHECK(at == 4 && length == 1, "write only the Command low byte");
+        if ((value & 7) == 0) {
+            CHECK(WindowIsClosed && !CoreCalls && !RegisterReads,
+                  "close the host window before the PCI Command disable write");
+            CHECK(value == ExpectedWindowOff,
+                  "window-off preserves unrelated bits from the usable Command or saved fallback");
+            WindowOffWrites++;
+            HeaderCommand = high | value | (HeaderCommand & RefuseWindowOff);
+            CHECK((HeaderCommand & 0xFF00UL) == high,
+                  "window-off leaves Interrupt Disable and the Command high byte untouched");
+        } else {
+            HeaderCommand = (high | (value & 0xFFUL)) ^ CorruptCommand;
+        }
     }
 }
 
@@ -249,8 +393,35 @@ static void PowerLog(int level, const char *format, ...)
     if (strcmp(format, "%s at %02x:%02x.%u: no interrupts arrive although transfers complete; polling keeps serving the controller\n") == 0) {
         SilentLogs++;
     }
-    if (strcmp(format, "%s at %02x:%02x.%u: resume: the PCI header saved at start is missing or invalid; controller stopped as removed\n") == 0) {
+    if (strcmp(format, "%02x:%02x.%u: start failed with the interrupt line (status %d); retrying polled\n") == 0) {
+        CHECK(StartCalls == 1 && StartReleases == 1 && CaseExt.Interrupt == NULL,
+              "report the line refusal after releasing the first start");
+        LineRefusalLogs++;
+    }
+    if (strcmp(format, "%s at %02x:%02x.%u: resume: the PCI header saved at start is missing or invalid; controller stopped as present\n") == 0) {
         MissingHeaderLogs++;
+    }
+    if (strcmp(format, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as present\n") == 0) {
+        UnrestoredHeaderLogs++;
+    }
+    if (strcmp(format, "%s at %02x:%02x.%u: resume: PCI I/O, memory or bus mastering still enabled after the Command write (command %02x)\n") == 0) {
+        CHECK(WindowOffWrites == 1 && (HeaderCommand & 7), "log Command bits that fail to clear");
+        WindowOffLogs++;
+    }
+    if (strcmp(format, "%s at %02x:%02x.%u: resume: PCI Command read-back unavailable after disabling the window\n") == 0) {
+        CHECK(WindowOffWrites == 1, "log an unreadable Command after the window-off write");
+        WindowOffUnavailableLogs++;
+    }
+    if (strcmp(format, "%s at %02x:%02x.%u: resume: %s and the interrupt mask is not proven\n") == 0) {
+        CHECK(ResumeCalls == 1 && !CoreClosed && !Disconnects,
+              "log the unproven resume mask before disconnect and close");
+        GoneMaskLogs++;
+    }
+    if (strcmp(format, "resume: configuration header still not as at the start (BAR at %02x %08x, command %04x); controller stopped as gone\n") == 0) {
+        GoneHeaderLogs++;
+    }
+    if (strcmp(format, "power: %s answered %d, not expected\n") == 0) {
+        UnexpectedResumeLogs++;
     }
 }
 
@@ -294,24 +465,74 @@ RDCU_BOOL RdcuCtlStop(RDCU_CTL *ctl, RDCU_BOOL gone)
     CHECK(ctl == CaseHost.Ctl && !CoreClosed && !Disconnects &&
           (CaseHost.Cancel == RDCU_CANCEL_GONE) == (gone != RDCU_FALSE),
           "stop with the connected handler still available");
+    CHECK(gone || !CoreSleeping || !LowerD0Ok ||
+          (CaseExt.HcType == RDCU_EHCI_HC_EHCI && WindowIsClosed),
+          "a retained controller resumes before a present stop unless the EHCI window is closed");
+    CHECK(!gone || !LowerD0Ok || HeaderId != CaseExt.PciId || NoHeaderOnRead,
+          "a present function must not use the gone stop");
+    CoreSleeping = FALSE;
+    if (!gone && WindowIsClosed) {
+        ModelPciMask();
+        /* Unreadable USBINTR leaves Irq.Armed set for the final NONE. */
+        MaskArmed = TRUE;
+    }
     StopCalls++;
     CoreStopped = TRUE;
-    return HaltProof;
+    if (gone || ReadRegister() == 0xFFFFFFFFUL || !HaltProof) {
+        CaseHost.DmaKept = TRUE;
+        return RDCU_FALSE;
+    }
+    return RDCU_TRUE;
 }
 
 RDCU_STATUS RdcuCtlSuspend(RDCU_CTL *ctl)
 {
     CaseCoreCall();
     CHECK(ctl == CaseHost.Ctl && CaseExt.IntPowerBusy, "suspend under the power guard");
+    if (ModelRetainedSleep && PowerAnswer == RDCU_OK) {
+        CoreSleeping = TRUE;
+        IrqEnabled = FALSE;
+        if (CaseExt.HcType != RDCU_EHCI_HC_EHCI) {
+            ModelPciMask();
+        }
+    }
     return PowerAnswer;
 }
 
 RDCU_STATUS RdcuCtlResume(RDCU_CTL *ctl)
 {
+    RDCU_STATUS answer = PowerAnswer;
+    int ehci = CaseExt.HcType == RDCU_EHCI_HC_EHCI;
+
     CaseCoreCall();
     CHECK(ctl == CaseHost.Ctl && CaseExt.IntPowerBusy, "resume under the power guard");
-    CoreStopped = TRUE;  /* The failure answers exercised here include the internal stop. */
-    return PowerAnswer;
+    ResumeCalls++;
+    if (ModelRetainedSleep) {
+        CHECK(CoreSleeping && LowerD0Ok, "resume follows retained sleep and successful lower D0");
+        CHECK(CaseExt.IntArmed == (CaseExt.Interrupt != NULL), "retained handler armed on resume entry");
+        CoreSleeping = FALSE;
+    }
+    if (ReadRegister() == 0xFFFFFFFFUL) {
+        if (!ehci) {
+            ModelPciMask();
+        }
+        answer = RDCU_E_GONE;
+    } else if (ModelRetainedSleep && answer == RDCU_OK) {
+        if (!ehci && CaseExt.Interrupt != NULL) {
+            /* The core opens its window before it returns to the host. */
+            IrqEnabled = IrqExcluded = TRUE;
+            CHECK(Isr(CaseExt.Interrupt, &CaseExt), "ISR reaches the core during resume");
+            IrqEnabled = IrqExcluded = FALSE;
+        }
+        if (ehci) {
+            IrqEnabled = TRUE;
+        }
+    }
+    CoreStopped = answer == RDCU_E_LOST || answer == RDCU_E_FAILED || answer == RDCU_E_GONE;
+    if (answer == RDCU_E_GONE) {
+        CaseHost.DmaKept = TRUE;
+    }
+    return answer;
 }
 
 static void PowerCtlClose(RDCU_CTL *ctl)
@@ -319,6 +540,8 @@ static void PowerCtlClose(RDCU_CTL *ctl)
     CaseCoreCall();
     CHECK(ctl == CaseHost.Ctl && CaseExt.Interrupt == NULL && !CaseExt.IntArmed,
           "close after interrupt disarm and disconnect");
+    CHECK(!ModelRetainedSleep || !CaseExt.IntDxDropped,
+          "disconnect clears the retained Dx flag before closing the controller");
     CoreClosed++;
 }
 
@@ -331,13 +554,22 @@ static RDCU_STATUS PowerCtlStart(RDCU_CTL *ctl, const RDCU_START *start, RDCU_ST
     StartSeen = *start;
     StartCalls++;
     started->WorkPeriodMs = 20;
+    if (StartCalls == 1 && FirstStartAnswer != RDCU_OK) {
+        CaseHost.DmaKept = FirstStartKeepsDma;
+        CaseHost.Cancel = FirstStartGoesAway ? RDCU_CANCEL_GONE : RDCU_CANCEL_STOPPING;
+        CaseHost.WorkOwed = 1;
+        return FirstStartAnswer;
+    }
+    CHECK(CaseHost.Cancel == RDCU_CANCEL_NONE && CaseHost.WorkOwed == 0,
+          "start has a clean cancel word and no work owed");
     return StartAnswer;
 }
 
 static void PowerCtlRelease(RDCU_CTL *ctl)
 {
     CaseCoreCall();
-    CHECK(ctl == CaseHost.Ctl && CoreClosed == 1, "release a failed start after close");
+    CHECK(ctl == CaseHost.Ctl && CoreClosed == StartReleases + 1 && !CaseHost.WorkOwed,
+          "release a failed start after close and discard its work");
     StartReleases++;
 }
 
@@ -348,8 +580,28 @@ void RdcuCtlDeferred(RDCU_CTL *ctl)
     CaseCoreCall();
     CHECK(ctl == CaseHost.Ctl && DeferredThread == KeGetCurrentThread() && CaseHost.InDeferred,
           "poll still serves transfers while line observation is suppressed");
+    DeferredCalls++;
 }
 
+static ULONG Restart(PRDCU_EHCI_EXT ext, int stage)
+{
+    CHECK(ext == &CaseExt && stage == RDCU_EHCI_RS_RELEASE && PowerAnswer == RDCU_E_LOST &&
+          CaseHost.State == RDCU_EHCI_HS_STOPPED && CoreClosed == 1 && !ext->IntDxDropped,
+          "LOST hands off to restart only after disconnect and close");
+    RestartCalls++;
+    return 0;
+}
+
+static BOOLEAN Report(PRDCU_EHCI_EXT ext)
+{
+    ext->PowerFailed = TRUE;
+    return TRUE;
+}
+
+#define CoreKeepIf(ext, what, status) ((void)(ext), (void)(what), (void)(status))
+#define RdcuEhciDmaKeepForever() ((void)++KeptForever)
+#undef RunSteps
+#undef WakeHandle
 #define RDCU_EHCI_HS_CREATED 0
 #define UsbMemSet memset
 #define RdcuEhciOsStartSettings(host) ((void)(host))
@@ -369,6 +621,8 @@ void RdcuCtlDeferred(RDCU_CTL *ctl)
 #define RdcuSvcClockMs PowerClock
 #define TypeName(type) ((void)(type), "controller")
 #include "test_ehci_watchdog.inc"
+#undef CoreKeepIf
+#undef RdcuEhciDmaKeepForever
 #undef RdcuEhciPollAll
 #undef RdcuCtlRelease
 #undef RdcuCtlStart
@@ -408,18 +662,32 @@ static void SetWatchdogLine(void)
     IrqEnabled = 1;
     EnteredIsr = IrqExcluded = 0;
     CoreStopped = CoreClosed = StopCalls = FinalMasks = FinalMaskLogs = SilentLogs = 0;
-    DecodeValid = TRUE;
-    DxLogs = MissingHeaderLogs = CoreWorkCalls = StartCalls = StartReleases = 0;
+    CoreCalls = RegisterReads = WindowOffWrites = WindowOffLogs = GoneMaskLogs = 0;
+    PendingSource = OwedMaskExpected = RefusePciMask = UnimplementedPciMask = 0;
+    StartedLine = TRUE;
+    PciMaskWrites = FinalPciMaskWrites = PciMaskProven = MaskArmed = 0;
+    OffReadShort = OffReadReplaced = OffReads = GoneHeaderLogs = WindowOffUnavailableLogs = 0;
+    RefuseWindowOff = ExpectedWindowOff = 0;
+    WindowIsClosed = ExpectWindowClosed = OffReadMissing = NoHeaderOnRead = 0;
+    BeforeDxCommand = 0;
+    DxLogs = MissingHeaderLogs = UnrestoredHeaderLogs = 0;
+    CoreWorkCalls = StartCalls = StartReleases = 0;
     UhciUsbintrMasked = FALSE;
-    StartAnswer = RDCU_OK;
+    StartAnswer = FirstStartAnswer = RDCU_OK;
+    FirstStartKeepsDma = FirstStartGoesAway = FALSE;
+    LineRefusalLogs = 0;
     HaltProof = RDCU_TRUE;
     PowerAnswer = RDCU_OK;
     Polls = MaskCalls = RestoreCalls = Fences = Disconnects = DeliveryWrites = 0;
     RetryMaskAnswer = MaskAnswer = RestoreAnswer = RDCU_OK;
     NowMs = CompletedTransfers = 0;
+    ModelRetainedSleep = CoreSleeping = LowerD0Ok = 0;
+    ResumeCalls = SnapshotCalls = KeptForever = UnexpectedResumeLogs = ReadbackGone = 0;
+    DeferredCalls = RestartCalls = 0;
+    ConnectAnswer = STATUS_SUCCESS;
     HeaderReads = HeaderWrites = FirstWriteAfterRead = Connects = 0;
-    ShortReads = OnesReads = RefuseBarWrite = ApplyPciMaskOnFailure = 0;
-    CorruptCommand = DisableAtRestore = 0;
+    ShortReads = ShortAfterRepair = OnesReads = RefuseBarWrite = ApplyPciMaskOnFailure = 0;
+    CorruptCommand = DisableAtRestore = HeaderReadLimit = 0;
 }
 
 static void ResetWatchdog(void)
@@ -470,10 +738,135 @@ static void test_start_interrupt_caps(void)
     CaseHost.State = RDCU_EHCI_HS_CREATED;
     CaseExt.Interrupt = NULL;
     CaseExt.IntArmed = 0;
-    StartAnswer = RDCU_E_FAILED;
-    CHECK(HcStart(&CaseExt) != USB_OK && Connects == 1 && Disconnects == 1 &&
-          CoreClosed == 1 && StartReleases == 1 && CaseHost.State == RDCU_EHCI_HS_RELEASED,
-          "failed line start disconnects, closes, and releases the controller");
+    FirstStartAnswer = RDCU_E_FAILED;
+    StartAnswer = RDCU_E_BUSY;
+    CHECK(HcStart(&CaseExt) == USB_ERR_BUSY && StartCalls == 2 &&
+          Connects == 1 && Disconnects == 1 && CoreClosed == 2 && StartReleases == 2 &&
+          CaseHost.State == RDCU_EHCI_HS_RELEASED && LineRefusalLogs == 1,
+          "failed polling retry returns its status after both starts unwind");
+    CoreLeave();
+
+    for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        ResetWatchdog();
+        CHECK(CoreEnter(CoreRundown), "line refusal owns the lifecycle gate");
+        CaseHost.State = RDCU_EHCI_HS_CREATED;
+        CaseExt.HcType = types[i].Type;
+        CaseExt.PciClass = types[i].Class;
+        CaseExt.WinKind = types[i].Window;
+        CaseExt.Interrupt = NULL;
+        CaseExt.IntArmed = 0;
+        FirstStartAnswer = RDCU_E_FAILED;
+        if (HcStart(&CaseExt) == USB_OK) {
+            CHECK(StartCalls == 2 && StartSeen.IrqMode == RDCU_IRQ_NONE &&
+                  Connects == 1 && Disconnects == 1 && CaseExt.Interrupt == NULL &&
+                  !CaseExt.IntArmed && !CaseExt.IntDxDropped &&
+                  CaseHost.State == RDCU_EHCI_HS_RUNNING && CaseHost.WorkOwed == 1,
+                  "line refusal falls back to a running polled controller");
+            IntRearmAfterDx(&CaseExt);
+            CHECK(Connects == 1 && !RestoreCalls && !CaseExt.IntArmed &&
+                  LineRefusalLogs == 1, "D0 does not reconnect a refused line");
+            /* The restart's start stage enters with the controller released. */
+            CaseHost.State = RDCU_EHCI_HS_RELEASED;
+            CaseHost.WorkOwed = 0;
+            CHECK(HcStart(&CaseExt) == USB_OK && StartCalls == 3 &&
+                  StartSeen.IrqMode == RDCU_IRQ_NONE && Connects == 1 &&
+                  Disconnects == 1 && CaseExt.Interrupt == NULL && LineRefusalLogs == 1,
+                  "restart uses polling without reconnecting a refused line");
+        } else {
+            CHECK(0, "line refusal falls back to a running polled controller");
+        }
+        CoreLeave();
+    }
+
+    ResetWatchdog();
+    CHECK(CoreEnter(CoreRundown), "cancelled start owns the lifecycle gate");
+    CaseHost.State = RDCU_EHCI_HS_CREATED;
+    CaseExt.Interrupt = NULL;
+    CaseExt.IntArmed = 0;
+    FirstStartAnswer = RDCU_E_FAILED;
+    FirstStartGoesAway = TRUE;
+    CHECK(HcStart(&CaseExt) == RDCU_EHCI_R_IO &&
+          StartCalls == 1 && StartSeen.IrqMode == RDCU_IRQ_LINE &&
+          Connects == 1 && Disconnects == 1 && CoreClosed == 1 && StartReleases == 1 &&
+          CaseHost.State == RDCU_EHCI_HS_RELEASED && CaseHost.Cancel == RDCU_CANCEL_GONE &&
+          !LineRefusalLogs, "gone cancellation prohibits a polling retry after a failed line start");
+    CoreLeave();
+
+    for (i = 0; i < 2; i++) {
+        ResetWatchdog();
+        CHECK(CoreEnter(CoreRundown), "unsafe start failure owns the lifecycle gate");
+        CaseHost.State = RDCU_EHCI_HS_CREATED;
+        CaseExt.Interrupt = NULL;
+        CaseExt.IntArmed = 0;
+        FirstStartAnswer = i == 0 ? RDCU_E_GONE : RDCU_E_FAILED;
+        FirstStartKeepsDma = (BOOLEAN)(i != 0);
+        CHECK(HcStart(&CaseExt) == (i == 0 ? RDCU_EHCI_R_NODEV : USB_ERR_DMAKEPT) &&
+              StartCalls == 1 && Connects == 1 && Disconnects == 1 &&
+              CoreClosed == 1 && StartReleases == 1 && CaseExt.Interrupt == NULL &&
+              CaseHost.State == RDCU_EHCI_HS_RELEASED && !LineRefusalLogs,
+              "gone or kept DMA prohibits a polling retry");
+        CoreLeave();
+    }
+}
+
+static void test_forced_line_start(void)
+{
+    static const char *families[] = { "VMM 95/98/Me", "NT 3.x/4", "2000/XP" };
+    unsigned int family;
+    int mode;
+
+    /* The staged HcStart and IntConnect are shared by all three families.
+       Their resource parser gives them the same translated line here. */
+    for (family = 0; family < sizeof(families) / sizeof(families[0]); family++) {
+        for (mode = 0; mode <= 2; mode++) {
+            int result;
+
+            ResetWatchdog();
+            OnNt = family != 0;
+            CHECK(CoreEnter(CoreRundown), "failed connect owns the lifecycle gate");
+            CaseHost.State = RDCU_EHCI_HS_CREATED;
+            CaseExt.Interrupt = NULL;
+            CaseExt.IntArmed = 0;
+            CaseExt.IrqPreference = RdcuEhciIrqDefault(1, mode, RDCU_EHCI_HC_EHCI);
+            CaseExt.IntLineRequired = (BOOLEAN)(mode == 1);
+            ConnectAnswer = STATUS_UNSUCCESSFUL;
+            result = HcStart(&CaseExt);
+            CHECK(Connects == (mode == 2 ? 0 : 1), families[family]);
+            if (mode == 1) {
+                CHECK(result == RDCU_EHCI_R_IO && StartCalls == 0 &&
+                      CaseExt.IntConnectFailure == STATUS_UNSUCCESSFUL,
+                      "mode 1 fails on a granted line that cannot connect");
+            } else {
+                CHECK(result == USB_OK && StartCalls == 1 &&
+                      StartSeen.IrqMode == RDCU_IRQ_NONE,
+                      "modes 0 and 2 start polled");
+            }
+            CoreLeave();
+        }
+    }
+    OnNt = TRUE;
+
+    ResetWatchdog();
+    CHECK(CoreEnter(CoreRundown), "missing line owns the lifecycle gate");
+    CaseHost.State = RDCU_EHCI_HS_CREATED;
+    CaseExt.Interrupt = NULL;
+    CaseExt.IntArmed = 0;
+    CaseExt.IntGranted = FALSE;
+    CaseExt.IntLineRequired = TRUE;
+    CHECK(HcStart(&CaseExt) == USB_OK && Connects == 0 && StartCalls == 1 &&
+          StartSeen.IrqMode == RDCU_IRQ_NONE, "mode 1 polls without a granted line");
+    CoreLeave();
+
+    ResetWatchdog();
+    CHECK(CoreEnter(CoreRundown), "failed line start owns the lifecycle gate");
+    CaseHost.State = RDCU_EHCI_HS_CREATED;
+    CaseExt.Interrupt = NULL;
+    CaseExt.IntArmed = 0;
+    CaseExt.IntLineRequired = TRUE;
+    FirstStartAnswer = RDCU_E_FAILED;
+    CHECK(HcStart(&CaseExt) == RDCU_EHCI_R_IO && StartCalls == 1 &&
+          Disconnects == 1 && StartReleases == 1 && LineRefusalLogs == 0,
+          "mode 1 releases a failed line start without a polling retry");
     CoreLeave();
 }
 
@@ -481,7 +874,7 @@ static void test_passive_poll_in_dx(void)
 {
     int state;
 
-    for (state = 0; state < 4; state++) {
+    for (state = 0; state < 5; state++) {
         ResetWatchdog();
         EventIrql = PASSIVE_LEVEL;
         CHECK(CoreEnter(CoreRundown), "passive poll owns the lifecycle gate");
@@ -491,14 +884,17 @@ static void test_passive_poll_in_dx(void)
             CaseExt.DState = RDCU_EHCI_D0 + 3;
         }
         CaseExt.IntArmed = state != 3;
-        CHECK(IntLineActive(&CaseExt) == (state == 0),
+        CaseExt.IntRestoreOwed = (BOOLEAN)(state == 4);
+        CHECK(IntLineActive(&CaseExt) == (state == 0 || state == 4),
               "a dropped line, non-D0 device, or closed gate is inactive");
         CompletedTransfers++;
         NowMs = 100;
         PowerPollAll();
         NowMs = 2200;
         PowerPollAll();
-        CHECK(SilentLogs == (state == 0), "only a live line can be reported silent by a passive poll");
+        CHECK(DeferredCalls == 2 && SilentLogs == (state == 0) &&
+              !RestoreCalls && CaseExt.IntRestoreOwed == (state == 4),
+              "passive polls serve transfers without observing a line whose restore is owed");
         CoreLeave();
     }
 }
@@ -679,7 +1075,7 @@ static void test_final_mask(void)
                     result = HcSuspend(&CaseExt);
                 } else {
                     PowerAnswer = site == 2 ? RDCU_E_LOST : RDCU_E_FAILED;
-                    result = HcResume(&CaseExt);
+                    result = HcResume(&CaseExt, FALSE);
                 }
                 CHECK(result == (site == 0 ? (HaltProof ? USB_OK : USB_ERR_DMAKEPT) :
                                 RdcuEhciSeamStatus(PowerAnswer, CaseHost.DmaKept)),
@@ -697,11 +1093,15 @@ static void test_final_mask(void)
 
 static void LowerDx(void)
 {
-    DecodeValid = FALSE;
+    int reads = RegisterReads;
+
+    BeforeDxCommand = HeaderCommand;
+    HeaderCommand &= ~WindowEnable();
     if (CaseExt.Interrupt != NULL) {
         IrqExcluded = TRUE;
         CHECK(!Isr(CaseExt.Interrupt, &CaseExt),
               "the retained ISR declines a shared interrupt as lower power invalidates decode");
+        CHECK(RegisterReads == reads, "the retained ISR does not read registers with the Dx window off");
         IrqExcluded = FALSE;
     }
 }
@@ -769,20 +1169,411 @@ static void test_dx_forward_and_return(void)
         CHECK(MaskCalls == masks && !RestoreCalls && !Disconnects,
               "watchdog leaves Dx delivery alone");
 
-        DecodeValid = TRUE;
+        HeaderCommand = BeforeDxCommand;
+        CoreCalls = RegisterReads = 0;
         memset(&irp, 0, sizeof(irp));
         CaseExt.PowerRefs = 1;
         irp.IoStatus.Status = STATUS_SUCCESS;
         CaseReturnLine = IntReturnFromDx;
+        CaseWakeHost = WakeHandle;
+        LowerD0Ok = TRUE;
+        if (snapshotMissing) {
+            ExpectWindowClosed = TRUE;
+            MaskAnswer = RetryMaskAnswer = RDCU_OK;
+        }
         StartNextAt(&irp, RDCU_EHCI_PATH_RESUME, RDCU_EHCI_AT_DCOMPLETION);
         PowerResume(&CaseExt, &irp);
         check_power_caller(&irp, STATUS_SUCCESS, 0);
-        CHECK(!Connects && RestoreCalls == !snapshotMissing && Disconnects == gone &&
-              HeaderReads == !snapshotMissing && !HeaderWrites && DisableAtRestore == disabled &&
-              (HeaderCommand & CASE_PCI_INT_DISABLE) == 0 &&
-              CaseWakeGone == (unsigned int)snapshotMissing &&
-              !CaseExt.IntRestoreOwed && !CaseExt.IntDxDropped,
-              "D0 checks the header and leaves Interrupt Disable to the core on LINE");
+        if (snapshotMissing) {
+            CHECK(!ResumeCalls && !RestoreCalls && StopCalls == 1 && MaskCalls == masks + 3 &&
+                  FinalMasks == 2 && Disconnects == 1 && CoreClosed == 1 && StartReleases == 1 &&
+                  !CaseExt.IntArmed && !CaseExt.IntDxDropped && FinalMaskLogs == 1 &&
+                  PowerInvalidates == 1 && KeptForever == 1 && HeaderReads == 2 && WindowOffWrites == 1,
+                  "D0 stops a dropped line with a missing start header as present with decode off");
+        } else {
+            CHECK(!Connects && RestoreCalls == 1 && Disconnects == gone &&
+                  HeaderReads == 1 && !HeaderWrites && DisableAtRestore == disabled &&
+                  (HeaderCommand & CASE_PCI_INT_DISABLE) == 0 &&
+                  !CaseExt.IntRestoreOwed && !CaseExt.IntDxDropped,
+                  "D0 checks the header and leaves Interrupt Disable to the core on LINE");
+        }
+    }
+
+    for (i = 0; i < 2; i++) {
+        reset_gate_caller(&irp, 100);
+        SetWatchdogLine();
+        if (i != 0) {
+            CaseExt.HcType = RDCU_EHCI_HC_OHCI;
+            CaseExt.WinKind = RDCU_WINDOW_MEMORY;
+            CaseExt.StartBar0 = HeaderBar = 0xFABC1000UL;
+            CaseExt.StartCmd = HeaderCommand = 6;
+        }
+        CaseDropLine = IntDropForDx;
+        CaseExt.DevStage = DEV_SUSPEND;
+        CaseExt.DevTarget = PowerDeviceD0 + 3;
+        irp.IoStatus.Status = STATUS_SUCCESS;
+        CaseLowerPower = LowerDx;
+        PowerSuspend(&CaseExt, &irp);
+        CaseLowerPower = NULL;
+        check_power_caller(&irp, STATUS_SUCCESS, 1);
+        CHECK(CaseExt.IntDxDropped && !CaseExt.Suspended && !CoreSleeping,
+              "a refused suspend leaves a running controller with its line dropped");
+
+        HeaderBar += 0x1000UL;
+        HeaderCommand = CaseExt.StartCmd;
+        RefuseBarWrite = TRUE;
+        PendingSource = IrqEnabled = TRUE;
+        ExpectWindowClosed = TRUE;
+        RefusePciMask = OwedMaskExpected = TRUE;
+        CoreCalls = RegisterReads = 0;
+        memset(&irp, 0, sizeof(irp));
+        CaseExt.PowerRefs = 1;
+        irp.IoStatus.Status = STATUS_SUCCESS;
+        CaseReturnLine = IntReturnFromDx;
+        CaseWakeHost = WakeHandle;
+        LowerD0Ok = TRUE;
+        StartNextAt(&irp, RDCU_EHCI_PATH_RESUME, RDCU_EHCI_AT_DCOMPLETION);
+        PowerResume(&CaseExt, &irp);
+        check_power_caller(&irp, STATUS_SUCCESS, 0);
+        CHECK(WindowOffWrites == 1 && !(HeaderCommand & 7) && HeaderReads == 3 &&
+              !ResumeCalls && StopCalls == 1 && RegisterReads == 4,
+              "a dropped line with a wrong BAR stops as present after decode is switched off");
+        CHECK(FinalMasks == 2 && FinalMaskLogs == 1 && Disconnects == 1 && CoreClosed == 1 &&
+              StartReleases == 1 && KeptForever == 1 && PowerInvalidates == 1,
+              "the wrong-BAR stop retries and reports its owed mask before disconnect");
+    }
+}
+
+static void test_retained_dx_line(void)
+{
+    static const ULONG types[] = { RDCU_EHCI_HC_UHCI, RDCU_EHCI_HC_OHCI, RDCU_EHCI_HC_EHCI };
+    enum { Live, Owed, WatchdogPolled, NoHandler, MasterWasClear,
+           MasterRefused, PresentLost, PresentGone,
+           BarRefused, PolledClosed, DecodeRefused, ShortHeader, ShortReadback, OnesBar, OnesCommand, MissingHeader, UnknownPci,
+           DecodeStuckOn, MasterStuckOn, CompanionMaskRefused, CompanionMaskAbsent,
+           OffReadMissingOnce, OffReadMissingTwice, OffReadShortened, OffReadReplacement,
+           Replaced, Unreadable, GoneAfterRepair, LowerFailed, MissingReplaced, MissingUnreadable,
+           IdentityThenAbsent, MissingIdentityThenAbsent,
+           ResumeLost, ResumeFailed, ResumeGone, ResumeBusy, ResumeUnexpected };
+    struct _CASE_IRP irp;
+    unsigned int i;
+    int state;
+
+    for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        for (state = Live; state <= ResumeUnexpected; state++) {
+            int ehci = types[i] == RDCU_EHCI_HC_EHCI;
+            int connected = state != NoHandler && state != MasterWasClear && state != PolledClosed;
+            int retry = state == Owed;
+            int line = state == Live || retry;
+            int drop = connected && !ehci;
+            int gone = state >= Replaced && state <= MissingIdentityThenAbsent;
+            int unproven = state >= BarRefused && state <= OffReadReplacement;
+            int badBar = state == BarRefused || state == PolledClosed ||
+                         (state >= DecodeStuckOn && state <= OffReadReplacement);
+            int stopPresent = state == MasterRefused || state >= ResumeBusy;
+
+            if (ehci && state != MasterRefused &&
+                (!badBar || state == CompanionMaskRefused || state == CompanionMaskAbsent)) {
+                continue;
+            }
+            reset_gate_caller(&irp, 100);
+            SetWatchdogLine();
+            CaseExt.HcType = types[i];
+            if (types[i] != RDCU_EHCI_HC_UHCI) {
+                CaseExt.WinKind = RDCU_WINDOW_MEMORY;
+                CaseExt.StartBar0 = HeaderBar = 0xFABC1000UL;
+                CaseExt.StartCmd = HeaderCommand = 6;
+            }
+            StartedLine = connected;
+            if (!connected) {
+                CaseExt.Interrupt = NULL;
+                CaseExt.IntCtl = NULL;
+                CaseExt.IntArmed = 0;
+                CaseExt.IrqPreference = RDCU_IRQ_NONE;
+            }
+            if (state != BarRefused) {
+                CaseExt.StartCmd |= 0x40UL;
+            }
+            HeaderCommand = CaseExt.StartCmd;
+            if (state == MasterWasClear) {
+                CaseExt.StartCmd &= ~EHCI_PCI_BUS_MASTER;
+                HeaderCommand = CaseExt.StartCmd;
+            }
+            CaseExt.IntRestoreOwed = retry;
+            CaseExt.IntPolled = state == WatchdogPolled;
+            IrqEnabled = ehci || state == Live || state == Replaced;
+            EnteredIsr = connected;
+            ModelRetainedSleep = TRUE;
+            CaseSuspendHost = HcSuspend;
+            CaseRunPowerSteps = RunSteps;
+            CaseWakeHost = WakeHandle;
+            CaseReturnLine = IntReturnFromDx;
+            CaseExt.DevStage = DEV_SUSPEND;
+            CaseExt.DevTarget = PowerDeviceD0 + 3;
+            irp.IoStatus.Status = STATUS_SUCCESS;
+            CaseLowerPower = LowerDx;
+            PowerSuspend(&CaseExt, &irp);
+            CaseLowerPower = NULL;
+            check_power_caller(&irp, STATUS_SUCCESS, 1);
+            CHECK(CaseExt.Suspended && CaseExt.IntDxDropped == drop &&
+                  CaseExt.IntArmed == (ehci && connected) && !EnteredIsr && Fences == connected &&
+                  !MaskCalls && !Disconnects && !SnapshotCalls && !IrqEnabled,
+                  "successful suspend fences the retained ISR without a second mask");
+
+            LowerD0Ok = state != LowerFailed;
+            PendingSource = connected;
+            CoreCalls = RegisterReads = 0;
+            HeaderCommand = BeforeDxCommand;
+            if (state == MasterWasClear || state == MasterStuckOn) {
+                HeaderCommand |= EHCI_PCI_BUS_MASTER;
+            } else {
+                HeaderCommand &= ~EHCI_PCI_BUS_MASTER;
+            }
+            if (state == MasterRefused || state == PresentLost || state == PresentGone) {
+                CorruptCommand = ehci ? 0x40UL : EHCI_PCI_BUS_MASTER;
+            }
+            if (badBar || state == GoneAfterRepair || (ehci && state == MasterRefused)) {
+                HeaderBar += 0x1000UL;
+            }
+            if (state == DecodeRefused) {
+                CorruptCommand = WindowEnable();
+                HeaderCommand &= ~WindowEnable();
+            }
+            if (state == BarRefused) {
+                CorruptCommand = 0x40UL;
+            }
+            ExpectedWindowOff = 0x40UL;
+            RefuseBarWrite = badBar;
+            RefuseWindowOff = state == DecodeStuckOn ? WindowEnable() :
+                              state == MasterStuckOn ? EHCI_PCI_BUS_MASTER : 0;
+            OffReadMissing = state == OffReadMissingTwice ? 2 : state == OffReadMissingOnce;
+            OffReadShort = state == OffReadShortened;
+            OffReadReplaced = state == OffReadReplacement;
+            RefusePciMask = state == CompanionMaskRefused;
+            UnimplementedPciMask = state == CompanionMaskAbsent;
+            PciMaskWrites = FinalPciMaskWrites = PciMaskProven = MaskArmed = 0;
+            OwedMaskExpected = unproven;
+            CaseExt.StartHeaderValid = state != MissingHeader && state != UnknownPci &&
+                                       state != MissingReplaced && state != MissingUnreadable &&
+                                       state != MissingIdentityThenAbsent;
+            CaseExt.PciKnown = state != UnknownPci;
+            if (state == Replaced || state == MissingReplaced) {
+                HeaderId ^= 0x10000UL;
+                ShortReads = 1;
+            } else if (state == Unreadable || state == MissingUnreadable) {
+                HeaderId = 0xFFFFFFFFUL;
+                OnesReads = 2;
+            }
+            ReadbackGone = state == GoneAfterRepair;
+            if (state == IdentityThenAbsent || state == MissingIdentityThenAbsent) {
+                ShortReads = 1;
+                NoHeaderOnRead = 2;
+            } else if (state == ShortHeader) {
+                ShortReads = 2;
+            } else if (state == ShortReadback) {
+                ShortAfterRepair = TRUE;
+            } else if (state == OnesBar) {
+                HeaderBar = 0xFFFFFFFFUL;
+            } else if (state == OnesCommand) {
+                HeaderCommand = 0xFFFFUL;
+            } else if (state == UnknownPci) {
+                HeaderCommand &= ~WindowEnable();
+            }
+            if (unproven) {
+                /* D0 can bring back a pending, enabled source. A closed
+                   address window alone does not mask its interrupt. */
+                IrqEnabled = TRUE;
+                HeaderCommand &= ~CASE_PCI_INT_DISABLE;
+                if (state == OnesCommand) {
+                    HeaderCommand = 0xFFFFUL;
+                }
+            }
+            if (state >= ResumeLost) {
+                static const RDCU_STATUS answers[] = {
+                    RDCU_E_LOST, RDCU_E_FAILED, RDCU_E_GONE, RDCU_E_BUSY, RDCU_E_PARAM
+                };
+
+                PowerAnswer = answers[state - ResumeLost];
+            } else if (state == PresentLost || state == PresentGone) {
+                PowerAnswer = state == PresentLost ? RDCU_E_LOST : RDCU_E_GONE;
+            }
+            if (PowerAnswer == RDCU_E_LOST || PowerAnswer == RDCU_E_FAILED) {
+                MaskAnswer = RDCU_E_FAILED;
+            }
+            ExpectWindowClosed = unproven;
+            if (state == Live) {
+                WindowIsClosed = TRUE;
+            }
+            NowMs = 500;
+            RestoreAnswer = retry ? RDCU_E_FAILED : RDCU_OK;
+            RdcuEhciWorkerEvent = 0;
+            memset(&irp, 0, sizeof(irp));
+            CaseExt.PowerRefs = 1;
+            irp.IoStatus.Status = state == LowerFailed ? STATUS_DEVICE_NOT_CONNECTED : STATUS_SUCCESS;
+            StartNextAt(&irp, RDCU_EHCI_PATH_RESUME, RDCU_EHCI_AT_DCOMPLETION);
+            PowerResume(&CaseExt, &irp);
+            check_power_caller(&irp, state == LowerFailed ? STATUS_DEVICE_NOT_CONNECTED : STATUS_SUCCESS, 0);
+            if (gone) {
+                static const int reads[] = { 2, 2, 3, 0, 2, 2, 2, 2 };
+
+                CHECK(!ResumeCalls && !RegisterReads && !RestoreCalls && !MaskCalls && StopCalls == 1 &&
+                      Disconnects == connected && !CaseExt.IntDxDropped && !CaseExt.IntArmed &&
+                      StartReleases == 1 && KeptForever == 1 && PowerInvalidates == 1 &&
+                      !WindowIsClosed && !WindowOffWrites,
+                      "a gone function or failed lower D0 takes the register-free stop without a window disable");
+                CHECK(HeaderReads == reads[state - Replaced] && HeaderWrites == (state == GoneAfterRepair ? 2 : 0),
+                      "gone before or after the repair skips resume and failed lower D0 skips PCI");
+                continue;
+            }
+            if (state == OffReadReplacement || state == OffReadMissingTwice) {
+                CHECK(WindowIsClosed && WindowOffWrites == 1 && HeaderWrites == 3 &&
+                      OffReads == 2 && !WindowOffLogs && !WindowOffUnavailableLogs && GoneHeaderLogs == 1,
+                      state == OffReadReplacement ?
+                      "a replacement identity on the second window-off read-back is gone" :
+                      "two window-off read-backs without identity take the gone path");
+                CHECK(!ResumeCalls && StopCalls == 1 && !MaskCalls && !RegisterReads && !PciMaskWrites &&
+                      Disconnects == 1 && CoreClosed == 1 && StartReleases == 1 &&
+                      KeptForever == 1 && !RestartCalls && PowerInvalidates == 1,
+                      "gone at window-off read-back skips register and PCI mask access");
+                continue;
+            }
+            if (state == OffReadMissingOnce) {
+                CHECK(OffReads == 2 && WindowIsClosed && !WindowOffLogs &&
+                      !WindowOffUnavailableLogs && !GoneHeaderLogs,
+                      "one missing window-off identity is retried and the window stays closed");
+            }
+            if (unproven) {
+                int off = state != UnknownPci;
+                int repair = RefuseBarWrite || state == DecodeRefused || state == ShortReadback;
+                int reads = state == MissingHeader ? 2 : (state == ShortReadback ? 4 : 3);
+
+                reads += OffReadMissing + (OffReadShort || state == OnesBar);
+                CHECK(WindowIsClosed && WindowOffWrites == off && HeaderWrites == off + 2 * repair &&
+                      HeaderReads == (off ? reads : 0) &&
+                      WindowOffLogs == (RefuseWindowOff != 0) &&
+                      WindowOffUnavailableLogs == OffReadShort,
+                      "unproven windows close even with unavailable PCI or an unproven Command write");
+                CHECK(!RestoreCalls && CoreClosed == 1 && Disconnects == connected &&
+                      StartReleases == 1 && KeptForever == 1 && !RestartCalls && PowerInvalidates == 1,
+                      "a closed window releases the stopped controller and keeps unproven DMA");
+                if (state == BarRefused) {
+                    CHECK((HeaderCommand & 0x40UL) != 0,
+                          "window-off keeps changed Command bit 6");
+                }
+                if (state == PolledClosed) {
+                    /* The polled UHCI's PIRQ is still masked at D0. */
+                    CHECK(!CaseExt.Interrupt && !Disconnects && !PendingSource &&
+                          ResumeCalls == !ehci && StopCalls == ehci && MaskCalls == 2 * ehci &&
+                          FinalMasks == 2 * ehci && FinalMaskLogs == ehci && GoneMaskLogs == !ehci,
+                          "closed polled EHCI retries final NONE and closed companions stop on resume");
+                    CHECK(PciMaskWrites == 2 * ehci && FinalPciMaskWrites == PciMaskWrites &&
+                          ((HeaderCommand & CASE_PCI_INT_DISABLE) != 0) == ehci,
+                          "polled EHCI owes Command only after stop and polled companions owe no Command");
+                } else if (ehci) {
+                    CHECK(!ResumeCalls && StopCalls == 1 && MaskCalls == 3 &&
+                          FinalMasks == 2 && FinalMaskLogs == 1 && !GoneMaskLogs,
+                          "closed EHCI skips resume and takes the present stop with final NONE");
+                    CHECK(PendingSource && IrqEnabled && PciMaskProven &&
+                          (HeaderCommand & CASE_PCI_INT_DISABLE) != 0,
+                          "a BAR change leaves the pending EHCI source for the PCI mask");
+                } else {
+                    int masked = !RefusePciMask && !UnimplementedPciMask;
+
+                    CHECK(ResumeCalls == 1 && !StopCalls && !MaskCalls && RegisterReads == 1 &&
+                          PciMaskWrites == 1 && GoneMaskLogs == 1,
+                          "closed companions try one PCI mask in resume and report before disconnect");
+                    CHECK(PciMaskProven == masked &&
+                          ((HeaderCommand & CASE_PCI_INT_DISABLE) != 0) == masked,
+                          "refused or unimplemented Interrupt Disable leaves a companion mask unproven");
+                }
+                continue;
+            }
+            if (stopPresent) {
+                CHECK(ResumeCalls == 1 && StopCalls == 1 && MaskCalls == 2 && FinalMasks == 1 &&
+                      !RestoreCalls && !IrqEnabled && (HeaderCommand & CASE_PCI_INT_DISABLE) &&
+                      Disconnects == 1 && CoreClosed == 1 && StartReleases == 1 && !RestartCalls && !CaseExt.IntDxDropped &&
+                      PowerInvalidates == 1 && KeptForever == !HaltProof,
+                      "retained present stop masks before and after stop, releases, and keeps only unproven DMA");
+                CHECK(HeaderReads == 2 && HeaderWrites == 2 && !WindowOffWrites && WindowAnswers() &&
+                      UnexpectedResumeLogs == (state >= ResumeBusy),
+                      "a failed repair with the saved BAR and decode keeps the window on");
+                continue;
+            }
+            if (state == PresentLost || state == PresentGone || state >= ResumeLost) {
+                int kept = state == PresentGone || state == ResumeGone;
+                int masks = kept ? 0 : 2;
+
+                CHECK(ResumeCalls == 1 && !StopCalls && FinalMasks == masks && MaskCalls == masks &&
+                      !RestoreCalls && Disconnects == 1 && !CaseExt.IntArmed && !CaseExt.IntDxDropped &&
+                      CoreClosed == 1 && RestartCalls == (state == ResumeLost) &&
+                      StartReleases == (state != ResumeLost) && PowerInvalidates == (unsigned int)(state != ResumeLost) &&
+                      KeptForever == kept && GoneMaskLogs == (state == PresentGone),
+                      "present LOST releases without restart and present GONE logs its unproven mask once");
+                continue;
+            }
+            CHECK(ResumeCalls == 1 && !CaseExt.Suspended && !CaseExt.IntDxDropped &&
+                  CaseExt.IntArmed == connected && HeaderWrites == 2 && HeaderReads == 2 &&
+                  !Connects && !Disconnects && RestoreCalls == line &&
+                  CaseExt.IntRestoreOwed == retry && SnapshotCalls == (state == Live),
+                  "D0 restores live or owed LINE and preserves watchdog polling");
+            CHECK(RdcuEhciWorkerEvent, "successful resume wakes the worker for queued door work");
+            if (retry || state == WatchdogPolled) {
+                CHECK(CoreEnter(CoreRundown), "worker takes the lifecycle gate in D0");
+                if (retry) {
+                    RestoreAnswer = RDCU_OK;
+                    NowMs = 599;
+                    CHECK(IntWatchAll() && RestoreCalls == 1 && !IrqEnabled && !SnapshotCalls,
+                          "an owed restore waits for the full retry interval");
+                    NowMs = 600;
+                    CHECK(IntWatchAll() && RestoreCalls == 2 && IrqEnabled && SnapshotCalls == 1 &&
+                          !CaseExt.IntRestoreOwed, "the retry enables LINE before baselining");
+                } else {
+                    (void)IntWatchAll();
+                    CHECK(MaskCalls == 1 && Disconnects == 1 && !RestoreCalls,
+                          "the worker finishes watchdog containment without enabling LINE");
+                }
+                CoreLeave();
+            }
+        }
+    }
+    Fdos[0] = NULL;
+}
+
+static void check_window_off_command(void)
+{
+    static const struct {
+        ULONG Length, StartBit, LiveBit, WrittenBit;
+        int RefuseDecode;
+        const char *Description;
+    } cases[] = {
+        { 0, 0,    0x40, 0x40, 0, "all-ones BAR preserves live Command bit 6 set" },
+        { 0, 0x40, 0,    0,    0, "all-ones BAR preserves live Command bit 6 clear" },
+        { 6, 0,    0x40, 0x40, 0, "six-byte header preserves live Command bit 6 set" },
+        { 6, 0x40, 0,    0,    0, "six-byte header preserves live Command bit 6 clear" },
+        { 4, 0x40, 0,    0x40, 0, "four-byte header uses the saved Command bit 6" },
+        { 0, 0,    0,    0,    1, "all-ones BAR still allows a stuck decode bit to be read" }
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ResetWatchdog();
+        CHECK(CoreEnter(CoreRundown), "window-off validation owns the lifecycle gate");
+        CaseExt.StartCmd |= cases[i].StartBit;
+        HeaderCommand |= cases[i].LiveBit;
+        HeaderReadLimit = cases[i].Length;
+        if (!HeaderReadLimit) {
+            HeaderBar = 0xFFFFFFFFUL;
+        }
+        ExpectedWindowOff = cases[i].WrittenBit;
+        RefuseWindowOff = cases[i].RefuseDecode ? WindowEnable() : 0;
+        CHECK(HeaderCheck(&CaseExt, TRUE) == EHCI_HEADER_CLOSED &&
+              HeaderReads == 4 && WindowOffWrites == 1,
+              "unreadable BAR closes the window with one Command write");
+        CHECK((HeaderCommand & 0x40UL) == cases[i].WrittenBit, cases[i].Description);
+        CHECK(WindowOffLogs == cases[i].RefuseDecode &&
+              WindowOffUnavailableLogs == (cases[i].Length == 4),
+              cases[i].Description);
+        CoreLeave();
     }
 }
 
@@ -791,27 +1582,29 @@ static void test_dx_header_restore(void)
     static const struct {
         int ShortStart, ShortWake, OnesWake, ReplaceId, RefuseBar, WakeDisabled;
         ULONG Corrupt;
-        int Reads, Writes, Gone;
+        int Reads, Writes, Gate, ConnectFails;
     } cases[] = {
-        { 0, 0, 0, 0, 0, 0, 0,                     2, 2, 0 },
-        { 1, 0, 0, 0, 0, 0, 0,                     0, 0, 1 },
-        { 0, 1, 0, 0, 0, 0, 0,                     3, 2, 0 },
-        { 0, 0, 1, 0, 0, 0, 0,                     3, 2, 0 },
-        { 0, 1, 1, 0, 0, 0, 0,                     2, 0, 1 },
-        { 0, 0, 0, 1, 0, 0, 0,                     1, 0, 1 },
-        { 0, 0, 0, 2, 0, 0, 0,                     1, 0, 1 },
-        { 0, 0, 0, 0, 1, 0, 0,                     2, 2, 1 },
-        { 0, 0, 0, 0, 0, 0, 4,                     2, 2, 1 },
-        { 0, 0, 0, 0, 0, 0, 0x40,                  2, 2, 1 },
-        { 0, 0, 0, 0, 0, 0, CASE_PCI_INT_DISABLE,   2, 2, 0 },
-        { 0, 0, 0, 0, 0, 1, 0,                     2, 2, 0 },
-        { 0, 0, 0, 0, 0, 1, CASE_PCI_INT_DISABLE,   2, 2, 0 }
+        { 0, 0, 0, 0, 0, 0, 0,                     2, 2, 0, 0 },
+        { 1, 0, 0, 0, 0, 0, 0,                     2, 1, RDCU_EHCI_WAKE_STOP, 0 },
+        { 0, 1, 0, 0, 0, 0, 0,                     3, 2, 0, 0 },
+        { 0, 0, 1, 0, 0, 0, 0,                     3, 2, 0, 0 },
+        { 0, 1, 1, 0, 0, 0, 0,                     2, 0, RDCU_EHCI_WAKE_GONE, 0 },
+        { 0, 0, 0, 1, 0, 0, 0,                     2, 0, RDCU_EHCI_WAKE_GONE, 0 },
+        { 0, 0, 0, 2, 0, 0, 0,                     2, 0, RDCU_EHCI_WAKE_GONE, 0 },
+        { 0, 0, 0, 0, 1, 0, 0,                     3, 3, RDCU_EHCI_WAKE_STOP, 0 },
+        { 0, 0, 0, 0, 0, 0, 4,                     2, 2, RDCU_EHCI_WAKE_STOP, 0 },
+        { 0, 0, 0, 0, 0, 0, 0x40,                  2, 2, RDCU_EHCI_WAKE_STOP, 0 },
+        { 0, 0, 0, 0, 0, 0, CASE_PCI_INT_DISABLE,   2, 2, 0, 0 },
+        { 0, 0, 0, 0, 0, 1, 0,                     2, 2, 0, 0 },
+        { 0, 0, 0, 0, 0, 1, CASE_PCI_INT_DISABLE,   2, 2, 0, 0 },
+        { 0, 0, 0, 0, 0, 0, 0,                     2, 2, 0, 1 }
     };
     struct _CASE_IRP irp;
     unsigned int i;
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        int gone = cases[i].Gone;
+        int gate = cases[i].Gate;
+        int line = !gate && !cases[i].ConnectFails;
 
         reset_gate_caller(&irp, 100);
         SetWatchdogLine();
@@ -837,6 +1630,8 @@ static void test_dx_header_restore(void)
         OnesReads = cases[i].OnesWake;
         RefuseBarWrite = cases[i].RefuseBar;
         CorruptCommand = cases[i].Corrupt;
+        IrqEnabled = FALSE;
+        ConnectAnswer = cases[i].ConnectFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 
         irp.IoStatus.Status = STATUS_SUCCESS;
         CaseReturnLine = IntReturnFromDx;
@@ -845,16 +1640,31 @@ static void test_dx_header_restore(void)
         check_power_caller(&irp, STATUS_SUCCESS, 0);
         CHECK(HeaderReads == cases[i].Reads && HeaderWrites == cases[i].Writes && !CaseExt.IntDxDropped,
               "D0 bounds read retries, repairs only the saved function, and reads back every write");
-        CHECK(!HeaderWrites || FirstWriteAfterRead == 1 + cases[i].ShortWake + cases[i].OnesWake,
+        CHECK(!HeaderWrites || FirstWriteAfterRead == (cases[i].ShortWake && cases[i].OnesWake ?
+              2 : 1 + cases[i].ShortWake + cases[i].OnesWake),
               "D0 retries a short or all-ones header without writing");
-        CHECK(Connects == !gone && CaseExt.IntArmed == !gone && RestoreCalls == !gone &&
-              CaseWakeGone == (unsigned int)gone && PowerInvalidates == (unsigned int)gone,
+        CHECK(Connects == !gate && CaseExt.IntArmed == line && RestoreCalls == line &&
+              CaseWakeGone == (unsigned int)(gate == RDCU_EHCI_WAKE_GONE) &&
+              CaseWakeStop == (unsigned int)(gate == RDCU_EHCI_WAKE_STOP) &&
+              PowerInvalidates == (unsigned int)(gate != 0),
               "D0 restores LINE only after BAR and host Command verification");
-        CHECK(gone || (DisableAtRestore == ((cases[i].WakeDisabled ? CASE_PCI_INT_DISABLE : 0) ^
+        CHECK(MissingHeaderLogs == cases[i].ShortStart &&
+              UnrestoredHeaderLogs == (gate == RDCU_EHCI_WAKE_STOP && !cases[i].ShortStart),
+              "both present header diagnostics describe a stop as present");
+        CHECK(!line || (DisableAtRestore == ((cases[i].WakeDisabled ? CASE_PCI_INT_DISABLE : 0) ^
                                            (cases[i].Corrupt & CASE_PCI_INT_DISABLE)) &&
                        (HeaderCommand & CASE_PCI_INT_DISABLE) == 0),
               "D0 accepts bit 10 read-back changes and leaves the bit for the core on LINE");
+        if (cases[i].ConnectFails) {
+            CHECK(CoreEnter(CoreRundown), "poll after a failed reconnect owns the lifecycle gate");
+            PowerPollAll();
+            CHECK(DeferredCalls == 1 && !CaseExt.Interrupt && !CaseExt.IntCtl && !CaseExt.IntArmed &&
+                  !IrqEnabled && !RestoreCalls && !CaseExt.IntRestoreOwed && !Disconnects,
+                  "failed reconnect continues polling with the gate closed and no LINE request");
+            CoreLeave();
+        }
     }
+    check_window_off_command();
 }
 
 static void test_missing_start_header(void)
@@ -872,13 +1682,30 @@ static void test_missing_start_header(void)
         CHECK(CaseExt.PciKnown && !CaseExt.StartHeaderValid,
               "invalid and short snapshots leave the PCI function known");
         HeaderReads = 0;
-        CHECK(HeaderOk(&CaseExt, FALSE) && MissingHeaderLogs == 0,
+        CHECK(HeaderCheck(&CaseExt, FALSE) == EHCI_HEADER_GOOD && MissingHeaderLogs == 0,
               "ordinary resume and restart skip a missing or invalid snapshot");
-        CHECK(!HeaderOk(&CaseExt, TRUE) && MissingHeaderLogs == 1,
-              "returning the line requires a valid start snapshot");
-        CHECK(!HeaderReads && !HeaderWrites, "missing snapshots cause no PCI inspection or repair");
+        (void)HeaderCheck(&CaseExt, TRUE);
+        CHECK(WindowIsClosed == shortRead,
+              "returning the line without a snapshot closes a present function's window");
+        CHECK(HeaderReads == 2 && HeaderWrites == shortRead && WindowOffWrites == shortRead &&
+              MissingHeaderLogs == shortRead,
+              "a missing snapshot uses identity and only disables decode on our function");
         CoreLeave();
     }
+
+    ResetWatchdog();
+    CHECK(CoreEnter(CoreRundown), "restart header validation owns the lifecycle gate");
+    CaseHost.State = RDCU_EHCI_HS_RELEASED;
+    CaseExt.Interrupt = NULL;
+    CaseExt.IntArmed = 0;
+    CaseExt.SleepStopped = TRUE;
+    HeaderBar += 0x1000UL;
+    RefuseBarWrite = TRUE;
+    CHECK(WakeHandle(&CaseExt, RDCU_EHCI_WAKE_START) && CaseExt.PowerFailed &&
+          !CaseExt.SleepStopped && !ResumeCalls && !StopCalls && !RestartCalls &&
+          !MaskCalls && !CoreClosed && !StartReleases && !KeptForever && WindowOffWrites == 1,
+          "a present header failure on restart disables decode without touching the core");
+    CoreLeave();
 }
 
 static void test_dx_line_policy(void)
@@ -912,7 +1739,7 @@ static void test_dx_line_policy(void)
     IntDropForDx(&CaseExt);
     CHECK(!CaseExt.IntArmed && CaseExt.IntPolled && CaseExt.Interrupt == &CaseInterrupt,
           "Dx closes even a retained polled handler after its containment retry");
-    CHECK(IntReturnFromDx(&CaseExt) && CaseExt.IntArmed && CaseExt.IntPolled && !RestoreCalls,
+    CHECK(IntReturnFromDx(&CaseExt) == EHCI_HEADER_GOOD && CaseExt.IntArmed && CaseExt.IntPolled && !RestoreCalls,
           "D0 rearms the retained handler and preserves polling");
     MaskAnswer = RDCU_OK;
     (void)IntWatchAll();

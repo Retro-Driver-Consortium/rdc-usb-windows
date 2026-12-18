@@ -36,6 +36,7 @@ import report_removal_dirty
 import run_stress
 from run_e0 import screens
 import setup_guest
+import stall_console
 import titlerefs
 
 LEGS = {leg['id']: leg for leg in json.loads((HERE / 'suite.json').read_text())['legs']}
@@ -63,6 +64,263 @@ def text(root, name, content):
 def wire(line):
     return b'\xfe' + bytes(nibble for byte in line + b'\n'
                           for nibble in (0x80 | (byte >> 4), 0x80 | (byte & 15))) + b'\xff'
+
+
+def vga_page(*lines, rows=25, attr=7):
+    data = bytearray(b' \x07' * (rows * 80))
+    for row, line in enumerate(lines):
+        for col, char in enumerate(line.encode('cp437')):
+            offset = (row * 80 + col) * 2
+            data[offset:offset + 2] = bytes((char, attr))
+    return bytes(data)
+
+
+def hmp_words(address, data, word_size=8):
+    return ''.join(
+        f'{address + start:016x}: ' + ' '.join(
+            f'0x{int.from_bytes(data[i:i + word_size], "little"):0{word_size * 2}x}'
+            for i in range(start, min(len(data), start + 32), word_size)) + '\r\n'
+        for start in range(0, len(data), 32))
+
+
+class StallConsoleTests(unittest.TestCase):
+    question = 'Abort, Retry, Fail?'
+
+    def test_hmp_bytes_and_text_page_follow_geometry(self):
+        for rows in (25, 50):
+            data = vga_page('A' + chr(0x00e9), *([''] * (rows - 2)), self.question, rows=rows)
+            screen = SimpleNamespace(w=720, h=400)
+            head = hmp_words(0x484, bytes([rows - 1]), word_size=1)
+            dump = hmp_words(0xb8000, data)
+            with patch.object(q, 'hmp', side_effect=[head, dump]) as hmp:
+                page = stall_console.read_page(1, screen)
+                hmp.assert_has_calls([call(1, 'xp /1bx 0x484', timeout=4),
+                                      call(1, f'xp /{rows * 20}gx 0xb8000', timeout=4)])
+            self.assertEqual('A' + chr(0x00e9) + '\n' * (rows - 1) + self.question, page[0])
+            self.assertEqual(data[1::2], page[1])
+            for bad in (dump.splitlines()[0], dump.replace('00000000000b8000:', '00000000000b7000:'),
+                        dump.replace('0x', 'garbage', 1)):
+                with self.assertRaises(ValueError):
+                    stall_console.xp_bytes(bad, 0xb8000, len(data), 8)
+        with patch.object(q, 'hmp') as hmp:
+            for w, h in ((640, 480), (640, 400), (800, 600)):
+                self.assertIsNone(stall_console.read_page(1, SimpleNamespace(w=w, h=h)))
+            hmp.assert_not_called()
+
+    def test_classification_checks_last_line_and_blue_layout(self):
+        cases = [
+            (None, 'graphics'),
+            (vga_page(), 'blank'),
+            (vga_page('General failure reading drive F', self.question), 'dos-question'),
+            (vga_page('Abort, Retry, Ignore, Fail?'), 'dos-question'),
+            (vga_page(self.question + ' r'), 'text'),
+            (vga_page(self.question, 'C:\\>'), 'text'),
+            (vga_page('   Windows', 'Press any key to continue', attr=0x1f), 'windows-blue'),
+            (vga_page('Disk Write Error', 'Press any key to continue', attr=0x1f), 'disk-write-error'),
+            (vga_page('Windows', 'A fatal exception 0E has occurred',
+                      'Press any key to terminate the current application.', attr=0x1f),
+             'fatal-exception'),
+            (vga_page('Windows', 'Error reading from drive F:', 'Press any key to continue', attr=0x1f),
+             'storage-error'),
+            (vga_page('Windows', 'Press any key to continue'), 'text'),
+            (vga_page('Press any key to continue', attr=0x1f), 'text'),
+            (vga_page('Windows', 'Press ENTER for OK or ESC to Cancel', attr=0x1f), 'text'),
+        ]
+        for raw, kind in cases:
+            with self.subTest(kind=kind, raw=raw[:80] if raw else None):
+                page = stall_console.decode_page(raw) if raw is not None else None
+                self.assertEqual(kind, stall_console.classify(page))
+
+    def test_only_new_dos_echo_or_disappeared_windows_message_verifies_delivery(self):
+        before = self.question + 'r\n' + self.question
+        self.assertTrue(stall_console.delivered(before, self.question + 'r\n' + self.question + 'r\n'
+                                               + self.question, 'r'))
+        self.assertTrue(stall_console.delivered(before, self.question + 'f\nSTALL COPY ENDED', 'f'))
+        for after in (before, 'completed', self.question + 'f', stall_console.GRAPHICS, None):
+            self.assertFalse(stall_console.delivered(before, after, 'r'))
+        blue = 'Windows\nPress any key to continue'
+        self.assertFalse(stall_console.delivered(blue, 'other text\n' + blue, 'ret'))
+        self.assertFalse(stall_console.delivered(blue, None, 'ret'))
+        self.assertFalse(stall_console.delivered('Disk Write Error\n' + blue, 'Disk Write Error', 'ret'))
+        self.assertTrue(stall_console.delivered(blue, stall_console.GRAPHICS, 'ret'))
+
+    def test_release_looks_guard_keys_and_use_fail_after_five_delivered_retries(self):
+        receipt = Mock()
+        console = stall_console.Console(1, 'watch.ppm', Path('screens'), receipt)
+        prompt = stall_console.decode_page(vga_page(self.question))
+        blue = stall_console.decode_page(vga_page('Windows', 'Press any key to continue', attr=0x1f))
+        send = Mock()
+        screen = SimpleNamespace(w=720, h=400)
+        with (patch.object(console, 'sample') as sample,
+              patch.object(stall_console.time, 'sleep'),
+              patch.object(stall_console, 'read_page') as reread,
+              patch.object(q, 'grab', return_value=screen),
+              patch.multiple(keyguard, _q=q, _armed={}, _log=[], _stop_page=None),
+              patch.object(q, 'send_chord', keyguard._guarded(send, 'send_chord'))):
+            sample.return_value = prompt
+            console.look(0, released=False)
+            send.assert_not_called()
+            reread.assert_not_called()
+            self.assertEqual('held', receipt.call_args.kwargs['phase'])
+
+            # The send boundary saw different text. Even a QMP call must be withheld.
+            reread.return_value = blue
+            console.look(1, released=True)
+            send.assert_not_called()
+            self.assertFalse(receipt.call_args.kwargs['delivered'])
+            self.assertEqual(0, console.retries)
+
+            reread.return_value = prompt
+            console.look(2, released=True)
+            send.assert_called_once_with(1, 'r')
+            self.assertFalse(receipt.call_args.kwargs['delivered'])
+            self.assertEqual(0, console.retries)
+
+            for index, key in enumerate(('r', 'r', 'r', 'r', 'r', 'f'), 3):
+                sample.side_effect = [prompt, (self.question + ' ' + key, b'')]
+                console.look(index, released=True)
+                self.assertEqual(key, receipt.call_args.kwargs['key'])
+                self.assertTrue(receipt.call_args.kwargs['delivered'])
+                self.assertEqual(self.question, receipt.call_args.kwargs['before'])
+                self.assertEqual(self.question + ' ' + key, receipt.call_args.kwargs['after'])
+            self.assertEqual(5, console.retries)
+            sample.side_effect = [prompt]
+            console.look(9, released=True)
+            self.assertIsNone(receipt.call_args.kwargs['key'])
+
+            reread.return_value = blue
+            sample.side_effect = [blue, None]
+            console.look(10, released=True)
+            self.assertTrue(receipt.call_args.kwargs['delivered'])
+            for index, page in enumerate((None, ('', b''), ('just text', b'\x07' * 9)), 11):
+                sample.side_effect = [page]
+                console.look(index, released=True)
+                self.assertIsNone(receipt.call_args.kwargs['key'])
+            self.assertEqual([call(1, 'r')] * 6 + [call(1, 'f'), call(1, 'ret')], send.call_args_list)
+            self.assertEqual(14, receipt.call_count)
+
+    def test_throttle_key_uses_the_live_full_screen_wait_line(self):
+        receipt = Mock()
+        console = stall_console.Console(1, 'watch.ppm', Path('screens'), receipt)
+        waiting = stall_console.decode_page(vga_page(stall_console.READY, stall_console.WAITING))
+        screen = SimpleNamespace(w=720, h=400)
+        send = Mock()
+        release = stall_console.decode_page(vga_page(stall_console.RELEASE))
+        with (patch.object(stall_console, 'read_page', side_effect=[None, waiting, waiting, release]),
+              patch.object(q, 'grab', return_value=screen),
+              patch.multiple(keyguard, _q=q, _armed={}, _log=[], _stop_page=None),
+              patch.object(q, 'send_chord', keyguard._guarded(send, 'send_chord'))):
+            console.batch_key(3)
+            send.assert_not_called()
+            self.assertFalse(receipt.call_args.kwargs['sent'])
+            console.batch_key(4)
+            send.assert_called_once_with(1, 'g')
+            self.assertTrue(receipt.call_args.kwargs['sent'])
+            console.batch_key(5, release=True)
+            self.assertFalse(receipt.call_args.kwargs['sent'])
+            console.batch_key(6, release=True)
+            self.assertEqual([call(1, 'g'), call(1, 'u')], send.call_args_list)
+            self.assertEqual('stall-release-key', receipt.call_args.args[0])
+            self.assertTrue(receipt.call_args.kwargs['sent'])
+
+    def test_windows_error_seen_after_dos_answer_is_kept(self):
+        receipt = Mock()
+        console = stall_console.Console(1, 'watch.ppm', Path('screens'), receipt)
+        prompt = stall_console.decode_page(vga_page(self.question))
+        error = stall_console.decode_page(vga_page('Disk Write Error', 'Press any key to continue', attr=0x1f))
+        with (patch.object(console, 'sample', side_effect=[prompt, error, None]),
+              patch.object(console, 'key'), patch.object(stall_console.time, 'sleep')):
+            console.look(1, released=True)
+        self.assertEqual('disk-write-error', receipt.call_args.kwargs['after_classification'])
+        self.assertEqual(error[0], receipt.call_args.kwargs['after'])
+
+    def test_look_stores_png_and_decoded_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            screen = q.Screen(720, 400, bytes(720 * 400 * 3))
+            console = stall_console.Console(1, str(root / 'watch.ppm'), root, Mock())
+            with (patch.object(q, 'grab', side_effect=[OSError('transient'), screen]) as grab,
+                  patch.object(stall_console.time, 'sleep'),
+                  patch.object(stall_console, 'read_page', return_value=(self.question, b''))):
+                console.look(4, released=False)
+            self.assertEqual(2, grab.call_count)
+            self.assertIsNone(console.evidence.call_args.kwargs['error'])
+            self.assertEqual(self.question + '\n', (root / 'stall-text-1.txt').read_text(encoding='utf-8'))
+            self.assertEqual((720, 400), tuple(getattr(q.read_rig_png(root / 'stall-text-1.png'), a)
+                                               for a in ('w', 'h')))
+
+    def test_console_proof_requires_active_caption_and_full_screen_ready_line(self):
+        batch = keyguard_png('98-stall-batch.png')
+        pixels = bytearray(batch.rgb)
+        offset = (200 * batch.w + 100) * 3
+        pixels[offset:offset + 3] = b'\xff\xff\xff'
+        batch_with_text = q.Screen(batch.w, batch.h, bytes(pixels))
+        wrong = keyguard_png('98-rc8-setup-console.png')
+        full = SimpleNamespace(w=720, h=400)
+        ready = stall_console.decode_page(vga_page(stall_console.READY))
+        receipt, send = Mock(), Mock()
+        console = stall_console.Console(1, 'watch.ppm', Path('screens'), receipt)
+        with (patch.object(stall_console.time, 'sleep'),
+              patch.multiple(keyguard, _q=q, _screens=screens, REFS=titlerefs.REFS, _armed={}, _log=[],
+                             _stop_page=None),
+              patch.object(q, 'grab') as grab,
+              patch.object(console, 'sample') as sample,
+              patch.object(stall_console, 'read_page', return_value=ready),
+              patch.object(q, 'send_chord', keyguard._guarded(send, 'send_chord'))):
+            for observed, at_send, page, expected_keys in (
+                (wrong, wrong, ready, []),
+                (batch, wrong, ready, []),
+                (batch, batch, None, [call(1, 'alt-ret')]),
+                (batch_with_text, batch_with_text, ready, [call(1, 'alt-ret'), call(1, 'x')]),
+                (keyguard_png('98-stall-batch-at-45.png'), batch, ready, [call(1, 'alt-ret'), call(1, 'x')]),
+            ):
+                with self.subTest(observed=observed, expected=expected_keys):
+                    grab.side_effect = None
+                    grab.return_value = wrong
+                    if observed is not wrong:
+                        grab.side_effect = [observed, at_send, full]
+                    sample.return_value = page
+                    self.assertEqual(len(expected_keys) == 2, console.prove(2))
+                    self.assertEqual(expected_keys, send.call_args_list)
+                    self.assertEqual(len(expected_keys) == 2, receipt.call_args.kwargs['sent'])
+                    send.reset_mock()
+
+    def test_reader_requires_guest_x_receipt_before_throttling_either_disk(self):
+        for lid, dev in (('98se-uas-stall', 'UAS'), ('98se-bot-stall', 'BOTSTALL')):
+            reading = run_stress.Reading.__new__(run_stress.Reading)
+            reading.a = SimpleNamespace(old=True, leg_row=LEGS[lid])
+            reading.qmp, reading.root, reading.evidence = 1, Path('run'), Mock()
+            flow = Mock()
+            reading.stall = flow.throttle
+            watcher = SimpleNamespace(scratch='watch.ppm')
+            with patch.object(stall_console, 'Console') as factory:
+                console = factory.return_value
+                console.prove.return_value = True
+                console.batch_key = flow.batch_key
+                state = {}
+                reading.handle('E0 SD ASK STALL CONSOLE', state, watcher, serial_index=2)
+                with self.assertRaisesRegex(RuntimeError, 'proof failed'):
+                    reading.handle(f'E0 SD ASK STALL {dev}', state, watcher)
+                reading.stall.assert_not_called()
+                reading.handle('E0 SD STALL CONSOLE KEY x', state, watcher)
+                flow.throttle.side_effect = RuntimeError('query-block did not confirm')
+                with self.assertRaisesRegex(RuntimeError, 'query-block'):
+                    reading.handle(f'E0 SD ASK STALL {dev}', state, watcher, serial_index=4)
+                flow.batch_key.assert_not_called()
+                flow.reset_mock()
+                flow.throttle.side_effect = None
+                reading.handle(f'E0 SD ASK STALL {dev}', state, watcher, serial_index=4)
+                reading.handle('E0 SD ASK STALL LOOK', state, watcher, serial_index=5)
+                reading.handle('E0 SD ASK STALL CHECK', state, watcher, serial_index=6)
+                reading.handle('E0 SD ASK STALL RELEASE', state, watcher, serial_index=6)
+                reading.handle(f'E0 SD ASK UNSTALL {dev}', state, watcher, serial_index=6)
+                reading.handle('E0 SD ASK STALL CHECK', state, watcher, serial_index=7)
+                reading.handle('E0 SD ASK STALL RELEASE', state, watcher, serial_index=8)
+                self.assertEqual([call.throttle(dev, True, serial_index=4), call.batch_key(4),
+                                  call.throttle(dev, False, serial_index=6), call.batch_key(8, release=True)],
+                                 flow.mock_calls)
+                self.assertEqual([call(5, released=False), call(6, released=False), call(7, released=True)],
+                                 console.look.call_args_list)
 
 
 class RelayTests(unittest.TestCase):
@@ -708,12 +966,597 @@ def emit(root, case):
 
 
 class StressTests(unittest.TestCase):
+    def test_stall_plans_stage_and_attach_the_requested_transport(self):
+        uas = LEGS['98se-uas-stall']
+        bot = LEGS['98se-bot-stall']
+        for k in ('os', 'controller', 'machine', 'bases', 'max_minutes', 'allowed_flakes'):
+            self.assertEqual(uas[k], bot[k])
+        self.assertTrue(bot['explicit_only'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            text(root, 'site.json', json.dumps(dict(bases=directory, qemu_qhub2='qemu-system-x86_64.exe')))
+            for leg, dev, transport, event in (
+                (uas, 'UAS', 'uas', 'usb_uas_command'),
+                (bot, 'BOTSTALL', 'bot', 'usb_msd_cmd_submit'),
+            ):
+                lid = leg['id']
+                self.assertFalse(leg['required'])
+                self.assertEqual([lid], leg['args'])
+                self.assertEqual(150, leg['max_minutes'])
+                self.assertEqual([transport + '-copy', 'stall-timeout', 'no-freeze', 'clean-shutdown'],
+                                 leg['required_checks'])
+                argv = ['run_stress.py', lid, '--stage', directory, '--work', str(root / 'run'),
+                        '--machine', 'local', '--port', '9000', '--dry-run']
+                with patch.dict(os.environ), patch.object(sys, 'argv', argv), patch('builtins.print') as shown:
+                    self.assertEqual(0, run_stress.main())
+                plan = json.loads(shown.call_args.args[0])
+                command = plan['qemu']
+                self.assertIn('timestamp=on', command)
+                self.assertEqual('timestamp=on', command[command.index('-msg') + 1])
+                self.assertIn(event, command)
+                if dev == 'BOTSTALL':
+                    self.assertIn('usb_msd_cmd_cancel', command)
+                self.assertIn('scsi_req_parsed_lba', command)
+                self.assertTrue(command[command.index('-D') + 1].endswith(f'{transport}-trace-stress.log'))
+                nodes = [json.loads(command[i + 1])['node-name'] for i, arg in enumerate(command) if arg == '-blockdev']
+                self.assertEqual([dev.lower()], nodes)
+
+                reading = runner(root, lid)
+                reading.a.sleg = 'xhci'
+                reading.a.guest = '98se'
+                reading.spec = plan['devices']
+                reading.a.load, reading.a.uas, reading.a.old = False, dev == 'UAS', True
+                self.assertEqual([dev], guest_stage.stress_disks(reading.a))
+                self.assertEqual(['xhci', '3', '6', '98se', 'candidate', 'stall-' + transport, 'capture-driver-log'],
+                                 guest_stage.sd_config(reading.a))
+                self.assertEqual(1900, run_stress.step_limit(reading.a, 3))
+                self.assertEqual(900, run_stress.step_limit(reading.a, 2))
+                self.assertEqual(1500, run_stress.step_limit(SimpleNamespace(leg_row={}), 3))
+                ident = dev.lower()
+                disk, child = plan['devices'][dev]
+                self.assertEqual(f'usb-{transport}', disk.split(',')[0])
+                self.assertIn(',port=1.3,serial=SD' + dev, disk)
+                self.assertEqual(f'scsi-hd,id={ident}disk,bus={ident}.0,drive={ident}', child)
+                reading.hmp = Mock()
+                with patch.object(q, 'hmp', return_value=f'Device 0.0, Port 1.3, Speed 5000 Mb/s, ID: {ident}'):
+                    reading.add(dev)
+                self.assertEqual([call('device_add ' + disk), call('device_add ' + child),
+                                  call(f'qom-set /machine/peripheral/{ident} attached true')],
+                                 reading.hmp.call_args_list)
+                def block(rate):
+                    return [dict(qdev=ident + 'disk', inserted=dict(
+                        bps_rd=rate, bps=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=0))]
+
+                if dev == 'BOTSTALL':
+                    reading.plugged.add('S1')
+                    with self.assertRaisesRegex(RuntimeError, 'one attached USB disk'):
+                        reading.stall(dev, True)
+                    reading.plugged.remove('S1')
+                with (patch.object(q, 'patient'),
+                      patch.object(q, 'qmp', side_effect=[{}, block(0), {}, block(1500), {}, block(0)]) as qmp,
+                      patch.object(run_stress.time, 'sleep')):
+                    with self.assertRaisesRegex(RuntimeError, 'query-block did not confirm'):
+                        reading.stall(dev, True)
+                    reading.stall(dev, True)
+                    reading.stall(dev, False)
+                    throttle = [c.args[2] for c in qmp.call_args_list if c.args[1] == 'block_set_io_throttle']
+                    self.assertEqual([(ident + 'disk', 1500)] * 2 + [(ident + 'disk', 0)],
+                                     [(row['id'], row['bps_rd']) for row in throttle])
+
+    def test_stall_stage_uses_identical_disk_contents_and_console_batches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            helper = root / 'helper.exe'
+            helper.touch()
+            contents = []
+            for lid in ('98se-uas-stall', '98se-bot-stall'):
+                medium = root / lid
+                medium.mkdir()
+                args = SimpleNamespace(sleg='xhci', load=False, guest='98se', leg=lid, variant=None, old=True,
+                                       scratch=root, leg_row=LEGS[lid], settings=dict(
+                                           tools=dict(treeleg=str(helper), dbgview=str(helper))))
+                reading = SimpleNamespace(a=args, qimg='unused', medium=medium, sticks={})
+                with patch.object(guest_stage.load_disk, 'create') as create:
+                    guest_stage.stage_stress(reading)
+                create.assert_called_once()
+                dev = guest_stage.stall_device(LEGS[lid])
+                self.assertEqual({dev: root / (dev.lower() + '.qcow2')}, reading.sticks)
+                payload = create.call_args.args[2]
+                self.assertEqual({'SDSTALL.ID', 'FROMSTK.BIN', 'STALLRD.BIN'}, payload.keys())
+                self.assertEqual(192 << 10, len(payload['STALLRD.BIN']))
+                self.assertEqual(payload['SDSTALL.ID'], (medium / 'E0DATA' / 'SDSTALL.ID').read_bytes())
+                contents.append(payload)
+                stall = (medium / 'SDSTALL.BAT').read_text().splitlines()
+                self.assertEqual(['@echo off', 'ctty con', 'echo STALL CONSOLE READY',
+                                  'choice /c:tx /n /t:t,30'], stall[:4])
+                self.assertIn(r'ren C:\E0\STALL.KTM STALL.KEY', stall)
+                choice = 'choice /c:tg /n /t:t,90 >nul'
+                wait = stall.index(choice)
+                self.assertEqual(2, stall.count(choice))
+                self.assertEqual('echo STALL WAITING FOR THROTTLE', stall[wait - 1])
+                self.assertEqual('if errorlevel 2 goto read', stall[wait + 2])
+                self.assertIn(r'echo timeout>C:\E0\START.TMP', stall)
+                self.assertFalse(any('STALL.GO' in line for line in stall))
+                start = stall.index(r'copy %1:\STALLRD.BIN C:\E0\STALLRD.BIN')
+                self.assertEqual([r'echo g>C:\E0\START.TMP', r'ren C:\E0\START.TMP STALL.RUN'],
+                                 stall[start - 2:start])
+                self.assertEqual(r'if not exist C:\E0\STALLRD.BIN goto failed', stall[start + 1])
+                release_wait = stall.index('echo STALL COPY ENDED')
+                self.assertEqual(['echo STALL COPY ENDED', 'echo STALL WAITING FOR RELEASE',
+                                  r'ren C:\E0\STALL.TMP STALL.DON',
+                                  *(['choice /c:tu /n /t:t,90 >nul', 'if errorlevel 3 goto end',
+                                     'if errorlevel 2 goto released'] * 3),
+                                  'goto end', ':released', r'echo u>C:\E0\REL.TMP',
+                                  r'ren C:\E0\REL.TMP STALL.REL', ':end'], stall[release_wait:])
+                probe = (medium / 'SDPROBE.BAT').read_text()
+                self.assertLess(probe.index(r'if not exist %1:\%2 goto gone'), probe.index(':attach'))
+                self.assertLess(probe.index(r'echo gone>C:\E0\PROBER.GON'), probe.index(':attach'))
+                self.assertLess(probe.index(':attach'), probe.index(r'echo found>C:\E0\PROBER.UP'))
+                self.assertIn(r'dir %SDLETTER%:\%2 >>C:\E0\PROBE%3.OUT', probe)
+                self.assertIn(r'copy %SDLETTER%:\%2 C:\E0\PROBE%3.ID >>C:\E0\PROBE%3.OUT', probe)
+                self.assertIn(r'ren C:\E0\PROBE%3.TMP PROBE%3.DON', probe)
+                self.assertFalse((medium / 'UASLOAD.EXE').exists())
+            self.assertEqual(contents[0], contents[1])
+
+    def test_bot_stall_preflight_requires_front_end_and_bridge_package_files(self):
+        leg = LEGS['98se-bot-stall']
+        args = SimpleNamespace(sys=None, ehci_sys=None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bot_files = ['98-me/rdcumsc.sys', '98-me/rdcumsc.inf', '98-me/rdcumsio.pdr', '98-me/rdcumsio.inf']
+            for name in ['SETUP.EXE', 'TOOLS/RDCUINST/RDCUINST.EXE', 'TOOLS/RDCUTREE/RDCUTR32.EXE',
+                         '98-me/rdcuxhci.sys', '98-me/rdcuxhci.inf', *bot_files]:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'candidate')
+            result = {'steps': {}}
+            run_stress.preflight(root, leg, args, result)
+            self.assertTrue(set(bot_files) <= result['steps']['payload'].keys())
+            for name in bot_files:
+                path = root / name
+                path.write_bytes(b'')
+                with self.assertRaisesRegex(ValueError, name):
+                    run_stress.preflight(root, leg, args, result)
+                path.write_bytes(b'candidate')
+
+    def test_stall_judge_checks_copy_binding_and_receipts_for_both_legs(self):
+        for lid, dev, kind in (('98se-uas-stall', 'UAS', 'uas'), ('98se-bot-stall', 'BOTSTALL', 'bot')):
+            with self.subTest(leg=lid), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                leg = emit(root, dict(leg=lid))
+                original = [r for r in judge.rows(root / 'host-evidence.jsonl') if r['event'] == 'shutdown']
+                binding = ([r'BOT BOUND rdcumsc USB\VID_46F4\SDBOTSTALL', 'BOT BRIDGE MATCH rdcumsio.pdr']
+                           if dev == 'BOTSTALL' else [r'UAS BOUND rdcuas USB\VID_46F4\SDUAS',
+                                                      'UAS BRIDGE MATCH rdcuasio.pdr'])
+                ack = ['ASK STALL RELEASE', 'STALL RELEASE KEY u']
+                head = ['CONTROLLER MATCH rdcuxhci', 'STEP 3 BEGIN ' + kind + '-copy', 'ASK PLUG ' + dev,
+                        *binding, f'COMPARE {kind.upper()} 3145728 2097152 OK', 'ASK STALL CONSOLE',
+                        'STALL CONSOLE KEY x', 'STALL IDLE BEGIN', 'E0 HB 2000 12:00:02', 'STALL IDLE END',
+                        f'ASK STALL {dev}',
+                        'STALL LOAD BEGIN', 'STALL ENDED 120s', 'ASK STALL LOOK', f'ASK UNSTALL {dev}', *ack]
+                tail = ['STALL OUTCOME complete', 'STALL RECOVERY BEGIN', 'COMPARE STALL 3145728 2097152 OK',
+                        'STALL RECOVERY END', 'STALL RECOVERED direct', 'RESULT 3 PASS sample', 'STEP 3 END', 'ALLDONE']
+                question = StallConsoleTests.question
+                lba = guest_stage.STALL_READ_LBA
+                if kind == 'uas':
+                    submit = 'usb_uas_command dev 4, tag 0x9, lun 0, lun64 0x00000000-0x00000000'
+                    reset = 'usb_uas_reset dev 4'
+                    complete = 'usb_uas_scsi_complete dev 4, tag 0x9, status 0x0, residue 0'
+                else:
+                    submit = 'usb_msd_cmd_submit lun 0, tag 0x9, flags 0x00000080, len 10, data-len 4096'
+                    reset = 'usb_msd_reset'
+                    complete = 'usb_msd_cmd_complete status 0, tag 0x9'
+                parsed = f'scsi_req_parsed_lba target 0 lun 0 tag 9 command 40 lba {lba}'
+
+                def trace_line(secs, event):
+                    return f'2000-01-01T00:00:{secs:02}.000000Z {event}\n'
+
+                good_trace = trace_line(6, submit) + trace_line(6, parsed) + trace_line(21, reset)
+
+                def elapsed(index):
+                    return index * 2 + (45 if index >= head.index('STALL IDLE END') else 0)
+
+                def replay(lines, actions=(), *, console=True, held='text', missing=None, extra=(), install=True,
+                           shutdown=True, trace=good_trace, late_release=False, sample_fault=None, idle=True,
+                           registry=False):
+                    def when(index):
+                        if not idle or 'STALL IDLE END' not in lines:
+                            return index * 2
+                        end = lines.index('STALL IDLE END')
+                        if index >= end:
+                            return index * 2 + 45
+                        return index * 2 + (22 if index == end - 1 and lines[index].startswith('E0 HB ') else 0)
+
+                    def row(event, **fields):
+                        return dict(event=event, boot='stress', **fields)
+
+                    def save_sample(name, value, fault=None):
+                        path = 'screens/' + name
+                        image = root / (path + '.png')
+                        image.unlink(missing_ok=True)
+                        if fault != 'png':
+                            q.write_png(image, q.Screen(1, 1, bytes(3)))
+                        (root / (path + '.txt')).unlink(missing_ok=True)
+                        if fault != 'txt':
+                            text(root, path + '.txt', ('wrong' if fault == 'text' else value) + '\n')
+                        return path + '.png'
+
+                    host = original + [row('plug', device=dev, line='Device 0.0, Port 1.3, Speed 5000 Mb/s')]
+                    for event, command in (('stall', 'STALL'), ('stall-start', 'STALL'), ('unstall', 'UNSTALL')):
+                        ask = 'ASK ' + command + ' ' + dev
+                        if ask in lines:
+                            index = lines.index(ask)
+                            at = when(index) + (10 if late_release and event == 'unstall' else 1)
+                            fields = {'sent': True} if event == 'stall-start' else dict(
+                                device=dev, unix_s=946684800 + (5 if event == 'stall' else 55), elapsed_s=at)
+                            host.append(row(event, serial_index=index, **fields))
+                    if 'ASK STALL RELEASE' in lines:
+                        host.append(row('stall-release-key', sent=True, serial_index=lines.index('ASK STALL RELEASE')))
+                    if 'ASK STALL CONSOLE' in lines:
+                        host.append(row('stall-console', sent=console, serial_index=lines.index('ASK STALL CONSOLE')))
+                    for index, line in enumerate(lines):
+                        if line == 'ASK STALL LOOK':
+                            before = question if held == 'dos-question' else '[graphics]' if held == 'graphics' else ''
+                            host.append(row('stall-key', phase='held', classification=held, serial_index=index,
+                                            key=None, delivered=False, before=before,
+                                            screenshot=save_sample('stall-text-1', before, sample_fault),
+                                            error='VGA read failed' if held == 'unreadable' else None))
+                    checks = (i for i, line in enumerate(lines) if line == 'ASK STALL CHECK')
+                    for look, (index, action) in enumerate(zip(checks, actions), 2):
+                        fields = (dict(classification='dos-question', key=action[0], delivered=action[1],
+                                       before=question, after=question + action[0])
+                                  if isinstance(action, tuple) else dict(action))
+                        fields['screenshot'] = save_sample(f'stall-text-{look}', fields['before'])
+                        if isinstance(after := fields.get('after'), str):
+                            fields['after_screenshot'] = save_sample(
+                                f'stall-text-{look}-after-1', after, 'text' if sample_fault == 'after-text' else None)
+                        host.append(row('stall-key', phase='released', serial_index=index, **fields))
+                    host.extend(extra)
+                    if registry:
+                        next(r for r in host if r['event'] == 'shutdown' and r['boot'] == 'stress')[
+                            'qmp_shutdown'] = dict(event='SHUTDOWN', data=dict(reason='guest-shutdown'))
+                    if missing:
+                        host = [r for r in host if r['event'] != missing]
+                    text(root, 'host-evidence.jsonl', ''.join(json.dumps(r) + '\n' for r in host))
+                    receipts = [line if line.startswith('E0 HB ') else 'E0 SD ' + line for line in lines]
+                    if shutdown:
+                        receipts.append('E0 POWEROFF')
+                    timed = [(when(i), line) for i, line in enumerate(receipts)]
+                    if registry:
+                        timed.insert(1, (1, r'devnode' + '\t' +
+                                         r'HKEY_LOCAL_MACHINE\Enum\USB\RDCUXHCI_HUB30&VID_0409&PID_55AD'
+                                         r'\314159-0000:00:03.0-1'))
+                    text(root, 'serial-stress.log', '\n'.join(line for _, line in timed) + '\n')
+                    text(root, 'helper-stress.timed.tsv', ''.join(f'{at}\t{line}\n' for at, line in timed))
+                    text(root, 'serial-install.log', (FIXTURES / 'serial-install.txt').read_text() if install else '')
+                    text(root, 'serial-setup.log', (judge.LEGACY_HELPER_RECEIPT if shutdown and not registry else judge.HELPER_RECEIPT)
+                         + '\nE0 SETUP OK 9x\n')
+                    text(root, 'debugcon-stress.log', 'rdcumsis: unit 0: IOS timeout\n')
+                    text(root, f'{kind}-trace-stress.log', trace)
+                    return judge.judge_leg(leg, root, CANDIDATE, None)
+
+                outcome = replay(head + tail, registry=True)
+                self.assertEqual('PASS', outcome['verdict'], outcome)
+                self.assertIn('no DOS question observed, 0 delivered Retries', outcome['stall_detail'])
+                self.assertIn('direct comparison', outcome['reason'])
+                self.assertEqual('INCOMPLETE', replay(head[:-len(ack)] + tail)['verdict'])
+                pending = ['STALL HELD 120s' if line == 'STALL ENDED 120s' else line for line in head[:-len(ack)]]
+                self.assertEqual('PASS', replay(pending + ack + tail)['verdict'])
+                self.assertEqual('INCOMPLETE', replay(pending + tail)['verdict'])
+                self.assertEqual('INCOMPLETE', replay(pending + ack + tail, missing='stall-release-key')['verdict'])
+                replug = head + tail[:2] + [f'ASK UNPLUG {dev}', f'ASK PLUG {dev}', *binding] + tail[2:]
+                replug = [line.replace('STALL RECOVERED direct', 'STALL RECOVERED replug') for line in replug]
+                detach_at = replug.index(f'ASK UNPLUG {dev}')
+                attach_at = replug.index(f'ASK PLUG {dev}', detach_at + 1)
+                detached = dict(boot='stress', event='unplug', device=dev,
+                                serial_index=detach_at, elapsed_s=elapsed(detach_at) + 1)
+                attached = dict(boot='stress', event='plug', device=dev,
+                                serial_index=attach_at, elapsed_s=elapsed(attach_at) + 1,
+                                line='Device 0.0, Port 1.3, Speed 5000 Mb/s')
+                self.assertEqual('PASS', replay(replug, extra=[detached, attached])['verdict'])
+                for receipts in ([], [detached], [attached], [attached, detached],
+                                 [detached, dict(attached, serial_index=2)],
+                                 [detached, dict(attached, line=attached['line'].replace('5000', '480'))],
+                                 [detached, dict(attached, elapsed_s=elapsed(attach_at + 1))],
+                                 [detached, dict(attached, elapsed_s=elapsed(attach_at) + 3)]):
+                    self.assertEqual('INCOMPLETE', replay(replug, extra=receipts)['verdict'])
+                for index in range(attach_at + 1, attach_at + 4):
+                    self.assertEqual('INCOMPLETE', replay(replug[:index] + replug[index + 1:],
+                                                         extra=[detached, attached])['verdict'])
+                self.assertEqual('INCOMPLETE', replay(
+                    head + [line.replace('direct', 'replug') for line in tail])['verdict'])
+
+                driver = 'UAS DRIVER LOG 00000028\t65.0\trdcumsis: unit 0: IOP answered 1e'
+                for invalid in (
+                    '',
+                    good_trace.replace(f'lba {lba}', 'lba 63'),
+                    good_trace.replace('command 40', 'command 42'),
+                    good_trace.replace('tag 9 command', 'tag 8 command'),
+                    good_trace.replace('00:00:06', '00:00:04'),
+                    good_trace.replace('00:00:21', '00:00:20'),
+                    good_trace.replace('00:00:21', '00:00:56'),
+                    trace_line(6, submit) + trace_line(6, parsed) + trace_line(20, complete) + trace_line(21, reset),
+                ):
+                    outcome = replay(head + tail + [driver], trace=invalid)
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                if kind == 'uas':
+                    outcome = replay(head + tail, trace=good_trace.replace(reset, 'usb_uas_reset dev 5'))
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                    other = trace_line(20, complete.replace('dev 4', 'dev 5'))
+                    trace = trace_line(6, submit) + trace_line(6, parsed) + other + trace_line(21, reset)
+                    self.assertEqual('PASS', replay(head + tail, trace=trace)['verdict'])
+                for lines, options in (
+                    ([line for line in head if line != 'STALL IDLE END'] + tail, {}),
+                    (head + tail, dict(idle=False)),
+                    (head + tail, dict(late_release=True)),
+                    (head + tail, dict(held='graphics')),
+                    (head + tail, dict(held='unreadable')),
+                    *((head + tail, dict(sample_fault=fault)) for fault in ('png', 'txt', 'text')),
+                ):
+                    outcome = replay(lines, **options)
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                for after in ('STALL IDLE END', 'STALL LOAD BEGIN', 'ASK STALL LOOK'):
+                    i = head.index(after) + 1
+                    lines = head[:i] + ['E0 HB 2000 12:00:02'] + head[i:] + tail
+                    outcome = replay(lines)
+                    self.assertEqual('PASS', outcome['verdict'], outcome)
+
+                open_recovery = head + tail[:2]
+                early = open_recovery + ['E0 HB 2000 12:00:02', 'E0 HB 4000 12:00:04']
+                overall = dict(boot='stress', event='stall-step-timeout', step=3, elapsed_s=elapsed(len(early)))
+                outcome = replay(early, extra=[overall], shutdown=False)
+                self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                self.assertIn('rig error: Stress step 3 timed out', outcome['reason'])
+                open_recovery += [f'E0 HB {seconds * 1000} 12:00:00'
+                                  for seconds in range(2, guest_stage.STALL_COMPARE_LIMIT + 1, 2)]
+                deadline = dict(overall, event='stall-recovery-timeout', elapsed_s=elapsed(len(open_recovery) - 1))
+                outcome = replay(open_recovery, extra=[deadline], shutdown=False)
+                self.assertEqual('FAIL', outcome['verdict'], outcome)
+                self.assertIn('recovery I/O did not return', outcome['reason'])
+                for lines, options in (
+                    (early, dict(extra=[dict(overall, event='stall-recovery-timeout')])),
+                    (open_recovery, dict(extra=[])),
+                    (open_recovery, dict(extra=[dict(deadline, elapsed_s=deadline['elapsed_s'] + 30)])),
+                    ([line for line in open_recovery if line != 'STALL RECOVERY BEGIN'], dict(extra=[deadline])),
+                    (open_recovery + ['STALL RECOVERY END'], dict(extra=[dict(deadline, elapsed_s=deadline['elapsed_s'] + 2)])),
+                    (open_recovery, dict(extra=[deadline], install=False)),
+                    (open_recovery, dict(extra=[deadline], missing='unstall')),
+                    (open_recovery, dict(extra=[deadline], trace='')),
+                    ([line for line in open_recovery if line != binding[0]], dict(extra=[deadline])),
+                ):
+                    outcome = replay(lines, shutdown=False, **options)
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+
+                with_retry = head + ['ASK STALL CHECK'] + tail
+                outcome = replay(with_retry, [('r', True)], held='dos-question')
+                self.assertEqual('PASS', outcome['verdict'], outcome)
+                self.assertIn('DOS question shown, 1 delivered Retries', outcome['stall_detail'])
+                if kind == 'uas':
+                    before = ('\nSTALL CONSOLE READY\nX\nSTALL WAITING FOR THROTTLE\n\n'
+                              'General failure reading drive F\nAbort, Retry, Fail?')
+                    retry = dict(classification='dos-question', key='r', delivered=True, before=before,
+                                 after=before + 'r\n        1 file(s) copied', after_classification='text')
+                    reading = pending + ['ASK STALL CHECK'] + ack + tail + [
+                        'STALL DRIVER LOG 43 00000041\t121.52313232\t'
+                        'rdcumsis: IOP 163 callback IOR/SRB 1e00']
+                    outcome = replay(reading, [retry], held='dos-question', registry=True)
+                    self.assertEqual('PASS', outcome['verdict'], outcome)
+                    self.assertIn('1 delivered Retries, driver logged 1e', outcome['stall_detail'])
+                for lines, actions, options in (
+                    (head + tail, [], dict(console=False)),
+                    (head + tail, [], dict(missing='stall-key')),
+                    (head + tail, [], dict(held='dos-question')),
+                    ([line for line in head if line != 'STALL CONSOLE KEY x'] + tail, [], {}),
+                    (with_retry, [('r', False)], {}),
+                ):
+                    outcome = replay(lines, actions, **options)
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                    self.assertIn('rig error:', outcome['reason'])
+                    self.assertIsNone(outcome['checks'][kind + '-copy'])
+                for proof in (*binding, 'COMPARE STALL 3145728 2097152 OK'):
+                    outcome = replay([line for line in head + tail if line != proof])
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                for event in ('stall', 'unstall', 'stall-start'):
+                    self.assertEqual('INCOMPLETE', replay(head + tail, missing=event)['verdict'])
+                self.assertEqual('INCOMPLETE', replay(
+                    [line for line in head + tail if line != 'STALL LOAD BEGIN'])['verdict'])
+                self.assertEqual('INCOMPLETE', replay(
+                    with_retry, [('r', True)], sample_fault='after-text')['verdict'])
+
+                false_delivery = dict(classification='dos-question', key='r', delivered=True, before=question)
+                for after in (None, '[graphics]', 'STALL COPY ENDED', question):
+                    outcome = replay(with_retry, [dict(false_delivery, after=after)])
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                for kind_name, message in (('disk-write-error', 'Disk Write Error'),
+                                           ('fatal-exception', 'A fatal exception has occurred'),
+                                           ('storage-error', 'Error writing to drive F')):
+                    blue = dict(classification=kind_name, key='ret', delivered=True,
+                                before=f'Windows\n{message}\nPress any key to continue', after='[graphics]')
+                    outcome = replay(with_retry, [blue])
+                    self.assertEqual('FAIL', outcome['verdict'], outcome)
+                    self.assertIn(kind_name, outcome['stall_detail'])
+                    self.assertIn(message, outcome['stall_detail'])
+                    outcome = replay(with_retry, [blue], sample_fault='after-text')
+                    self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                    for lines, install in (
+                        (with_retry, False),
+                        (with_retry[1:], True),
+                        ([line for line in with_retry if line != binding[0]], True),
+                    ):
+                        outcome = replay(lines, [blue], install=install)
+                        self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                        self.assertIn(message, outcome['reason'])
+                q.write_png(root / 'screens' / 'popup.png', frame('shake2-disk-write'))
+                popup = dict(event='disk-error', boot='stress', step=3, screenshot='screens/popup.png')
+                self.assertEqual('FAIL', replay(head + tail, extra=[popup])['verdict'])
+                outcome = replay(head + tail, extra=[popup], install=False)
+                self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+                self.assertIn('Disk Write Error', outcome['reason'])
+                generic = dict(blue, classification='windows-blue', before='Windows\nPress any key to continue')
+                self.assertEqual('PASS', replay(with_retry, [generic])['verdict'])
+                self.assertEqual('INCOMPLETE', replay(with_retry, [dict(generic, after=None)])['verdict'])
+
+                recovered = dict(event='helper-stall-recovered', boot='stress', step=3, classification='FREEZE')
+                outcome = replay(head + tail, missing='stall-key', extra=[recovered])
+                self.assertEqual('FAIL', outcome['verdict'], outcome)
+                self.assertIn('STALL-RECOVERED', outcome['reason'])
+                failure = ['STALL OUTCOME timeout', 'STALL PROBE direct no answer 90s', f'ASK UNPLUG {dev}',
+                           'STALL PROBE old marker gone', f'ASK PLUG {dev}', 'STALL PROBE marker returned',
+                           'STALL PROBE replug ok 12s', 'RESULT 3 FAIL sample', 'STEP 3 END', 'ALLDONE']
+                partial_probe = pending + failure[:2]
+                outcome = replay(partial_probe, shutdown=False, extra=[popup])
+                self.assertEqual('FAIL', outcome['verdict'], outcome)
+                self.assertIn('Disk Write Error', outcome['reason'])
+                combined = pending + failure
+                unlink = combined.index(f'ASK UNPLUG {dev}')
+                attach = combined.index(f'ASK PLUG {dev}', unlink + 1)
+                removed = dict(boot='stress', event='unplug', device=dev, serial_index=unlink, elapsed_s=elapsed(unlink) + 1)
+                added = dict(boot='stress', event='plug', device=dev, serial_index=attach, elapsed_s=elapsed(attach) + 1)
+                outcome = replay(combined, extra=[removed, added])
+                self.assertEqual('FAIL', outcome['verdict'], outcome)
+                self.assertIn('probe replug ok 12s', outcome['stall_detail'])
+                self.assertNotIn('replug unproven', outcome['stall_detail'])
+                for extra in ([], [added, removed], [removed, dict(added, elapsed_s=elapsed(attach + 3))]):
+                    outcome = replay(combined, extra=extra)
+                    self.assertEqual('FAIL', outcome['verdict'], outcome)
+                    self.assertIn('replug unproven', outcome['stall_detail'])
+                self.assertIn('replug unproven', replay(
+                    [line for line in combined if line != 'STALL PROBE old marker gone'],
+                    extra=[removed, added])['stall_detail'])
+                self.assertEqual('INCOMPLETE', replay(combined, install=False)['verdict'])
+                self.assertEqual('INCOMPLETE', replay(combined, missing='unstall')['verdict'])
+                for receipt in binding:
+                    self.assertEqual('INCOMPLETE', replay([line for line in combined if line != receipt])['verdict'])
+                if dev == 'BOTSTALL':
+                    prefix = head[:3]
+                    suffix = ['STEP 3 END', 'ALLDONE']
+                    for receipt in ('RIG STALL BOT fixture did not enumerate',
+                                    'RIG STALL BOT fixture binding unreadable'):
+                        self.assertEqual('INCOMPLETE', replay(prefix + [receipt] + suffix)['verdict'])
+                    for receipt in ('BOT bound to usbstor.sys',
+                                    'BOT candidate rdcumsc.sys differs from package',
+                                    'BOT candidate rdcumsio.pdr differs from package'):
+                        outcome = replay(prefix + ['RESULT 3 FAIL ' + receipt] + suffix)
+                        self.assertEqual('FAIL', outcome['verdict'], outcome)
+                        self.assertIn(receipt, outcome['reason'])
+                # A returned file or PASS from the worker cannot erase a delivered Fail.
+                outcome = replay(head + ['ASK STALL CHECK'] * 6 + tail, [('r', True)] * 5 + [('f', True)])
+                self.assertEqual('FAIL', outcome['verdict'], outcome)
+                self.assertIn('5 delivered Retries, Fail key delivered', outcome['stall_detail'])
+                outcome = replay(pending + ['ASK STALL CHECK'] + failure, [('r', False)])
+                self.assertEqual('INCOMPLETE', outcome['verdict'], outcome)
+
+    def test_stall_trace_replays_the_98se_bot_cancel(self):
+        # Saved Bulk-Only stress-retry trace around the cancel of tag 0x1c8.
+        trace = (
+            '2026-12-17T20:56:44.628417Z usb_msd_data_out 512/512\n'
+            '2026-12-17T20:56:44.629348Z usb_msd_cmd_complete status 0, tag 0x1c7\n'
+            '2026-12-17T20:56:44.632433Z usb_msd_send_status status 0, tag 0x1c7, len 13\n'
+            '2026-12-17T20:56:44.694416Z usb_msd_cmd_submit lun 0, tag 0x1c8, flags 0x00000080, len 10, data-len 61440\n'
+            '2026-12-17T20:56:44.694416Z scsi_req_parsed_lba target 0 lun 0 tag 456 command 40 lba 12519\n'
+            '2026-12-17T20:56:44.695415Z usb_msd_data_in 32768/61440 (scsi 0)\n'
+            '2026-12-17T20:56:44.695415Z usb_msd_packet_async \n'
+            '2026-12-17T20:57:22.843853Z usb_msd_cmd_cancel tag 0x1c8\n'
+            '2026-12-17T20:57:22.914380Z usb_msd_cmd_submit lun 0, tag 0x1c9, flags 0x00000000, len 6, data-len 0\n'
+            '2026-12-17T20:57:22.914380Z scsi_req_parsed_lba target 0 lun 0 tag 457 command 0 lba 0\n'
+        )
+        on = dict(event='stall', device='BOTSTALL', unix_s=1797541001.7164583)
+        off = dict(event='unstall', device='BOTSTALL', unix_s=1797541185.5808433)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def replay(value, released=off):
+                text(root, 'bot-trace-stress-retry.log', value)
+                return judge.stall_timeout(root, 'stress-retry', [on, released], 'BOTSTALL')
+
+            self.assertTrue(replay(trace))
+            self.assertFalse(replay(trace.replace('cancel tag 0x1c8', 'cancel tag 0x1c7')))
+            self.assertFalse(replay(trace.replace('20:57:22.843853', '20:56:59.694415')))
+            self.assertFalse(replay(trace, dict(off, unix_s=1797541042)))
+            cancel = '2026-12-17T20:57:22.843853Z usb_msd_cmd_cancel tag 0x1c8'
+            complete = '2026-12-17T20:57:21.000000Z usb_msd_cmd_complete status 0, tag 0x1c8'
+            self.assertFalse(replay(trace.replace(cancel, complete + '\n' + cancel)))
+
+    def test_stall_runner_uses_the_first_of_the_two_deadlines(self):
+        for limit, event, when, message in (
+            (3, 'stall-step-timeout', 3.25, 'Stress step 3 timed out'),
+            (8, 'stall-recovery-timeout', 4.0, 'Stall recovery timed out'),
+        ):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as directory:
+                reading = runner(Path(directory), '98se-uas-stall')
+                reading.a.guest, reading.a.old = '98se', True
+                clock = Clock()
+                watcher = SimpleNamespace(scratch='unused.ppm', look=lambda: False, restart_requested=False)
+
+                def receipts(clock):
+                    lines = ['E0 SD START', 'E0 SD STEP 3 BEGIN uas-copy', 'E0 SD ASK STALL CONSOLE',
+                             'E0 SD STALL CONSOLE KEY x', 'E0 SD ASK UNSTALL UAS',
+                             'E0 SD STALL OUTCOME complete', 'E0 SD STALL RECOVERY BEGIN']
+                    for seconds in range(1, int(clock.now() - 1000) + 1):
+                        lines.append(f'E0 HB {seconds * 1000} 12:00:{seconds:02}')
+                    return lines
+
+                with (scripted_reader(receipts, clock), patch.object(reading, 'start', return_value=Proc()),
+                      patch.object(reading, 'watcher', return_value=watcher), patch.object(reading, 'stall'),
+                      patch.object(reading, 'disk_error', return_value=False), patch.object(reading, 'shot', return_value=None),
+                      patch.object(reading, 'last_look'), patch.object(q, 'stop_qemu'),
+                      patch.object(stall_console, 'Console'),
+                      patch.object(guest_stage, 'STALL_COMPARE_LIMIT', 4),
+                      patch.object(run_stress, 'ShutdownEvents'), patch.object(run_stress, 'step_limit', return_value=limit),
+                      patch.object(run_stress.time, 'monotonic', clock.now), patch.object(run_stress.time, 'sleep', clock.sleep)):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        reading.capture('stress')
+                deadline = judge.rows(reading.receipts)[-1]
+                self.assertEqual((event, 'stress', 3, when),
+                                 (deadline['event'], deadline['boot'], deadline['step'], deadline['elapsed_s']))
+
+    def test_screen_watcher_resumes_at_every_terminal_stall_outcome(self):
+        for outcome in ('complete', 'failed', 'timeout'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                reading = runner(Path(directory), '98se-uas-stall')
+                reading.a.guest, reading.a.old = '98se', True
+                clock = Clock()
+                watcher = SimpleNamespace(scratch='unused.ppm', look=lambda: False, restart_requested=False)
+                popup = frame('shake2-disk-write')
+
+                def receipts(clock):
+                    lines = ['E0 SD START', 'E0 SD STEP 3 BEGIN uas-copy', 'E0 SD ASK STALL CONSOLE']
+                    if clock.now() >= 1001:
+                        lines += [f'E0 SD STALL OUTCOME {outcome}', 'E0 SD STALL PROBE direct begin']
+                    return lines
+
+                with (scripted_reader(receipts, clock), patch.object(reading, 'start', return_value=Proc()),
+                      patch.object(reading, 'watcher', return_value=watcher), patch.object(reading, 'last_look'),
+                      patch.object(reading, 'shot', return_value=None), patch.object(q, 'stop_qemu'),
+                      patch.object(q, 'grab', return_value=popup), patch.object(run_stress.cdm_watch, 'ocr'),
+                      patch.object(stall_console, 'Console'), patch.object(run_stress, 'ShutdownEvents'),
+                      patch.object(run_stress, 'step_limit', return_value=3),
+                      patch.object(run_stress.time, 'monotonic', clock.now),
+                      patch.object(run_stress.time, 'sleep', clock.sleep)):
+                    self.assertFalse(reading.capture('stress'))
+                error = judge.rows(reading.receipts)[-1]
+                self.assertEqual(('disk-error', 3, 1.0), (error['event'], error['step'], error['elapsed_s']))
+
+    def test_stall_restores_qmp_after_throttle_failure(self):
+        reading = SimpleNamespace(plugged={'UAS'}, qmp=1234, a=SimpleNamespace(leg_row=LEGS['98se-uas-stall']))
+        for on in (True, False):
+            with self.subTest(on=on):
+                with (patch.object(q, '_plain_qmp', side_effect=RuntimeError('throttle')),
+                      patch.object(q, 'qmp', q._plain_qmp)):
+                    with self.assertRaisesRegex(RuntimeError, 'throttle'):
+                        run_stress.Reading.stall(reading, 'UAS', on)
+                    self.assertIs(q.qmp, q._plain_qmp)
+
     @unittest.skipUnless(shutil.which('cscript'), 'Windows scripting host required')
     def test_guest_worker_selftest(self):
         proc = subprocess.run(['cscript', '//nologo', str(HERE / 'guest' / 'SDRUN.VBS'), 'SELFTEST'],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
         self.assertIn('SDRUN SELFTEST passed', proc.stdout, proc.stdout + proc.stderr)
+        for receipt in ('interrupted', 'InTeRrUpTeD'):
+            self.assertIn(f'PULL RECEIPT {receipt}\nPULL INTERRUPTED UAS\n', proc.stdout)
+        self.assertIn('PULL RECEIPT completed\nRESULT 9 FAIL forced detach did not interrupt I/O\n',
+                      proc.stdout)
 
     def test_forced_removal_report_runs_in_isolated_python(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -956,6 +1799,11 @@ class StressTests(unittest.TestCase):
                 return judge.judge_leg(leg, root, CANDIDATE, None)['checks']['uas-load']
 
             self.assertIs(replay(order), True)
+            without_wake = judge.judge_leg(leg, root, CANDIDATE, None)
+            with host.open('a', encoding='ascii') as file:
+                file.write(json.dumps(dict(event='screen-wake', boot='stress', step=8,
+                                           command='8-eject-UAS', w=720, h=400, count=1)) + '\n')
+            self.assertEqual(without_wake, judge.judge_leg(leg, root, CANDIDATE, None))
             self.assertIs(replay(order, popup=True), False)
             self.assertIsNone(replay(order, confirmed=False))
             self.assertIsNone(replay(order, detached=False))
@@ -1799,8 +2647,10 @@ class StressTests(unittest.TestCase):
             ocr.assert_not_called()
             send.assert_not_called()
             self.assertEqual({}, state['sent'])
-            self.assertEqual(('dialog-unmatched',), host.call_args.args)
-            self.assertTrue((Path(directory) / Path(host.call_args.kwargs['screenshot']).name).is_file())
+            self.assertEqual([('dialog-unmatched',), ('keys-no-dialog',)],
+                             [entry.args for entry in host.call_args_list])
+            for entry in host.call_args_list:
+                self.assertTrue((Path(directory) / Path(entry.kwargs['screenshot']).name).is_file())
 
     def test_match_is_saved_even_when_already_answered(self):
         captured = frame('restart-confirm-frame')
@@ -1820,21 +2670,18 @@ class StressTests(unittest.TestCase):
                 self.assertEqual('restart-confirm', host.call_args.kwargs['name'])
                 self.assertTrue((Path(directory) / Path(host.call_args.kwargs['screenshot']).name).is_file())
 
-    def test_unmatched_dialogs_are_capped_per_step_and_ignore_text_mode(self):
+    def test_unmatched_dialogs_are_capped_per_step(self):
         reading = run_stress.Reading.__new__(run_stress.Reading)
         reading.a = SimpleNamespace(guest='98se', old=True, sleg='xhci')
         reading.qmp, reading.tag, reading.shots = 9000, 'stress', '.'
         state = {}
         watcher = SimpleNamespace(scratch='unused.ppm', walk=None)
-        text_mode = q.Screen(720, 400, bytes(720 * 400 * 3))
         frames = [q.Screen(1, 1, bytes([i, 0, 0])) for i in range(24)]
         with (patch.object(reading, 'cd_drive'), patch.object(q, 'write_png') as save,
               patch.object(dialogs, 'identify', return_value=None) as identify,
               patch.object(reading, 'evidence') as host):
             reading.handle('E0 SD STEP 4 BEGIN safe-remove', state, watcher)
             reading.handle('E0 SD ASK KEYS 4', state, watcher)
-            self.assertEqual((None, None), reading.read_dialog(state, watcher, text_mode))
-            identify.assert_not_called()
             for screen in frames:
                 reading.read_dialog(state, watcher, screen)
             reading.read_dialog(state, watcher, frames[0])
@@ -1850,6 +2697,73 @@ class StressTests(unittest.TestCase):
             reading.read_dialog(state, watcher, frames[0])
             self.assertEqual(22, save.call_count)
             self.assertEqual(1, sum(call.args == ('dialog-unmatched-skipped',) for call in host.call_args_list))
+
+    def test_keys_wake_only_black_text_screens(self):
+        reading = run_stress.Reading.__new__(run_stress.Reading)
+        reading.a = SimpleNamespace(guest='98se', sleg='xhci')
+        reading.qmp = 9000
+        watcher = SimpleNamespace(scratch='unused.ppm')
+        state = dict(keys='8-eject-UAS', step=8, sent={}, dialog_frames={},
+                     unmatched_dialogs=run_stress.UNMATCHED_DIALOG_LIMIT)
+        black = q.Screen(720, 400, bytes(720 * 400 * 3))
+        blue = frame('shake2-disk-write')
+        graphical = q.Screen(640, 480, bytes(640 * 480 * 3))
+        self.assertTrue(screens.blue_message(blue))
+
+        with (patch.object(q, 'grab', side_effect=[blue, graphical, black, graphical, black, black, black]) as grab,
+              patch.object(q, 'hmp') as hmp, patch.object(run_stress.time, 'sleep') as sleep,
+              patch.object(run_stress.time, 'monotonic') as now,
+              patch.object(dialogs, 'identify', return_value=None) as identify,
+              patch.object(reading, 'keep_keys_wait') as wait,
+              patch.object(reading, 'evidence') as host,
+              patch.object(keyguard, 'arm_verified') as arm, patch.object(q, 'send_chord') as send):
+            for at, attempts, grabs in ((0, 0, 1), (0, 0, 2), (0, 1, 4), (19.9, 1, 5), (20, 2, 7)):
+                now.return_value = at
+                reading.press(state, watcher)
+                self.assertEqual(attempts, hmp.call_count)
+                self.assertEqual(grabs, grab.call_count)
+        self.assertEqual([call(9000, 'mouse_move 5 5')] * 2, hmp.call_args_list)
+        self.assertEqual([call(3)] * 2, sleep.call_args_list)
+        self.assertEqual([graphical] * 2, [entry.args[1] for entry in identify.call_args_list])
+        wait.assert_called_with(state, black, text_mode=True)
+        self.assertEqual([call('screen-wake', step=8, command='8-eject-UAS', w=720, h=400, count=count)
+                          for count in (1, 2)], host.call_args_list)
+        arm.assert_not_called()
+        send.assert_not_called()
+
+    def test_keys_wait_throttles_unmatched_and_text_mode_screens(self):
+        reading = run_stress.Reading.__new__(run_stress.Reading)
+        reading.a = SimpleNamespace(guest='98se', sleg='xhci')
+        reading.qmp, reading.tag = 9000, 'stress'
+        watcher = SimpleNamespace(scratch='unused.ppm')
+        state = dict(keys='8-eject-UAS', step=8, sent={}, dialog_frames={},
+                     unmatched_dialogs=run_stress.UNMATCHED_DIALOG_LIMIT)
+        graphical = q.Screen(640, 480, bytes(640 * 480 * 3))
+        text_mode = q.Screen(720, 400, bytes(720 * 400 * 3 - 1) + b'\xff')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reading.shots = root / 'screens'
+            reading.shots.mkdir()
+            reading.receipts = root / 'host-evidence.jsonl'
+            with (patch.object(q, 'grab', side_effect=[graphical, text_mode, text_mode, graphical, graphical, None]),
+                  patch.object(dialogs, 'identify', return_value=None) as identify,
+                  patch.object(run_stress.time, 'monotonic', side_effect=[0, 59, 60, 119, 120]),
+                  patch.object(keyguard, 'arm_verified') as arm, patch.object(q, 'send_chord') as send):
+                for _ in range(6):
+                    reading.press(state, watcher)
+            arm.assert_not_called()
+            send.assert_not_called()
+            self.assertEqual({}, state['sent'])
+            self.assertEqual([graphical] * 3, [entry.args[1] for entry in identify.call_args_list])
+            expected = []
+            for index, screen in enumerate((graphical, text_mode, graphical), 1):
+                shot = f'screens/keys-wait-8-stress-{index}.png'
+                expected.append(dict(event='keys-no-dialog', boot='stress', step=8, command='8-eject-UAS',
+                                     w=screen.w, h=screen.h, text_mode=screen is text_mode, screenshot=shot))
+                saved = read_png((root / shot).read_bytes(), q.Screen)
+                self.assertEqual(screen.digest(), saved.digest())
+            self.assertEqual(expected, judge.rows(reading.receipts))
+            self.assertEqual(3, len(list(reading.shots.glob('*.png'))))
 
     def test_treeleg_diagnostics_are_forwarded_to_host_evidence(self):
         reading = run_stress.Reading.__new__(run_stress.Reading)
@@ -1904,9 +2818,7 @@ class StressTests(unittest.TestCase):
         evidence.assert_called_once_with('unplug', device='S1', serial_index=53)
 
     def test_keyguard_cases(self):
-        command = [sys.executable, '-B', '-I', '-c',
-                   'import sys; sys.path[:0] = sys.argv[1:]; import keyguard_cases',
-                   str(HERE), str(HERE.parent), str(FIXTURES / 'keyguard')]
+        command = [sys.executable, '-B', '-I', str(HERE / 'keyguard_cases.py')]
         proc = subprocess.run(command, text=True, capture_output=True, timeout=90)
         self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
         self.assertIn('KEYGUARD SELFTEST PASS (0 failures)', proc.stdout)
@@ -2183,6 +3095,7 @@ class StressTests(unittest.TestCase):
     def test_uas_speed_retries(self):
         reading = run_stress.Reading.__new__(run_stress.Reading)
         reading.qmp = 9000
+        reading.a = SimpleNamespace(sleg='xhci')
         reading.spec = run_stress.devices('xhci')
         reading.plugged = set()
         with (patch.object(reading, 'hmp') as hmp, patch.object(reading, 'evidence') as host,
@@ -3371,7 +4284,7 @@ class XpDumpTests(unittest.TestCase):
                                            port=9000, dry_run=True)
                     run_stress.configure(args, leg)
                     self.assertEqual(args.guest, leg['os'])
-                    self.assertEqual(args.old, leg['os'] == '98se')
+                    self.assertEqual(args.old, leg['os'] in ('98se', 'me'))
                     self.assertEqual(args.accel, 'tcg' if args.old else policy['accelerators'][leg['machine']])
 
     def test_unknown_placement_and_missing_policy_are_rig_errors(self):

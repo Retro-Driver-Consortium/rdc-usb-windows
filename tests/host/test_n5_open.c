@@ -1,17 +1,37 @@
 /* Exercise the NDIS 5 startup worker and receive upcalls with a fake CM.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <setjmp.h>
 #include <string.h>
 #include "../wdm/net/ndis5/rdcunet.h"
+#include "../wdm/net/ndis5/rdcu_n5_fe.h"
 #include "test_harness.h"
 
 #define NET_NEXT(p) ((p)->Next)
 #define NET_DONE_STATUS(p) ((p)->Status)
+#define NDIS_ATTRIBUTE_DESERIALIZE 0x00000020UL
+#define NDIS_STATUS_RESOURCES 0xC000009AUL
+#define NDIS_SET_PACKET_STATUS(p, status) ((p)->Status = (status))
+#define NDIS_GET_PACKET_STATUS(p) ((p)->Status)
+#define NDIS_SET_PACKET_HEADER_SIZE(p, len) ((p)->HeaderSize = (len))
+#define NdisRecalculatePacketCounts(p) ((void)(p))
+
+#define RX_POOL 8
+#define RX_FRAGMENTS 3
 
 static NET_ADAPTER adapter;
+static NDIS_PACKET rxPackets[RX_POOL];
+static NDIS_BUFFER rxBuffers[RX_POOL];
+static UCHAR rxData[RX_POOL][NET_SMALL_MAX];
+static PNDIS_PACKET lastPacket;
+static NDIS_STATUS lastStatus;
+static ULONG copyResources, copies;
+static UCHAR protocolData[RX_FRAGMENTS][NET_SMALL_MAX];
+static UINT protocolLength[RX_FRAGMENTS];
+static jmp_buf receiveWait;
 static XHCI_CM_NET_CALLBACKS callbacks;
-static UCHAR ring[1024];
-static UCHAR assembly[1024];
+static UCHAR ring[4096];
+static UCHAR assembly[4096];
 static UCHAR ethernet[60];
 static LONG openResult;
 static ULONG opens, closes, timeouts, errors, retryWaits;
@@ -40,6 +60,8 @@ VOID netEarlyTrace(const char *label, ULONG value)
         CHECK_EQ(retryMarkers, lateMarkers, "attempt precedes late status");
     }
 }
+#else
+#define netEarlyTrace(label, value) ((void)0)
 #endif
 
 static VOID NdisAcquireSpinLock(NDIS_SPIN_LOCK *lock)
@@ -108,6 +130,10 @@ static VOID netWait(PVOID object)
 {
     ULONG attempt;
 
+    if (object == &adapter.RxDrained) {
+        CHECK(0, "Halt entered the receive wait with packets still out");
+        longjmp(receiveWait, 1);
+    }
     CHECK(object == &adapter.WorkExited && !lockDepth, "Halt joins worker unlocked");
     CHECK(adapter.Halting && adapter.WorkStop, "stop published before join");
     if (finishOnJoin) {
@@ -198,13 +224,57 @@ static VOID netSendUp(PNET_ADAPTER a, PNDIS_PACKET p, NDIS_STATUS status)
     (void)status;
 }
 
-static VOID netDeliver(PNET_ADAPTER a, const UCHAR *frame, ULONG len)
+static VOID NdisQueryPacket(PNDIS_PACKET packet, UINT *physical, UINT *count,
+                            PNDIS_BUFFER *buffer, UINT *length)
 {
-    CHECK(!lockDepth && insideTimer == a->Defer, "receive delivered from its expected context");
-    CHECK_EQ(media, 1, "media connect precedes frame delivery");
-    CHECK(len == sizeof(ethernet) && !memcmp(ethernet, frame, len),
-          "received Ethernet frame matches the CM input");
+    CHECK(!physical && !count && !length, "only the receive buffer is queried");
+    *buffer = packet->Buffer;
+}
+
+static VOID NdisQueryBuffer(PNDIS_BUFFER buffer, PVOID *data, UINT *length)
+{
+    *data = buffer->Data;
+    *length = buffer->Length;
+}
+
+static VOID NdisAdjustBufferLength(PNDIS_BUFFER buffer, UINT length)
+{
+    buffer->Length = length;
+}
+
+static VOID NdisMIndicateReceivePacket(NDIS_HANDLE handle, PPNDIS_PACKET packets,
+                                       UINT count)
+{
+    PNDIS_BUFFER buffer = packets[0]->Buffer;
+
+    CHECK(handle == adapter.Handle && count == 1, "one receive for the adapter");
+    CHECK(!lockDepth && insideTimer == adapter.Defer, "receive indicated from its expected context");
+    CHECK_EQ(media, 1, "media connect precedes frame indication");
+    CHECK_EQ(packets[0]->HeaderSize, NET_ETH_HDR, "Ethernet header length");
+    lastPacket = packets[0];
+    lastStatus = NDIS_GET_PACKET_STATUS(lastPacket);
     ++frames;
+
+    /* Serialized NDIS gives SUCCESS back implicitly in this model and
+     * never calls NetReturnPacket. A protocol can copy on RESOURCES. */
+    if (copyResources && lastStatus == NDIS_STATUS_RESOURCES) {
+        CHECK(copies < RX_FRAGMENTS && buffer->Length <= NET_SMALL_MAX,
+              "protocol copy fits");
+        if (copies < RX_FRAGMENTS && buffer->Length <= NET_SMALL_MAX) {
+            protocolLength[copies] = buffer->Length;
+            memcpy(protocolData[copies], buffer->Data, buffer->Length);
+            ++copies;
+        }
+    } else if (!copyResources) {
+        CHECK(buffer->Length == sizeof(ethernet) &&
+              !memcmp(ethernet, buffer->Data, sizeof(ethernet)),
+              "indicated Ethernet frame matches the input in order");
+    }
+    /* The XP DDK receive guide: NDIS leaves SUCCESS in the packet after a
+     * serialized RESOURCES indication, so only the supplied status counts. */
+    if (adapter.Serialized && lastStatus == NDIS_STATUS_RESOURCES) {
+        NDIS_SET_PACKET_STATUS(packets[0], NDIS_STATUS_SUCCESS);
+    }
 }
 
 VOID NetServe(PNET_ADAPTER a)
@@ -275,10 +345,35 @@ static VOID NTAPI fakeLog(PVOID ctx, const char *label, ULONG value)
     }
 }
 
+static const char *vmmBuild;
+
+static ULONG RdcuN5VmmVersion(void)
+{
+    return 0x040AUL;
+}
+
+static VOID RdcuRead9xVersion(RDCU_N5_VERSION *version, ULONG vmmVersion)
+{
+    CHECK_EQ(vmmVersion, 0x040AUL, "read uses the VMM version");
+    if (vmmBuild != NULL) {
+        CHECK(RdcuN5ParseVersion(vmmBuild, version), "parse fake VMM build");
+    }
+}
+
 #include "test_n5_open.inc"
+
+static void testInitializeBuild(const char *build, ULONG copy, ULONG serialized)
+{
+    vmmBuild = build;
+    testInitializeModes(&adapter);
+    CHECK_EQ(adapter.CopyReceives, copy, "netInitialize receive copy mode");
+    CHECK_EQ(adapter.Serialized, serialized, "netInitialize serialized mode");
+}
 
 static void init(ULONG serialized)
 {
+    ULONG i;
+
     memset(&adapter, 0, sizeof(adapter));
     memset(&callbacks, 0, sizeof(callbacks));
     adapter.Cm.Header.Context = &adapter;
@@ -286,8 +381,19 @@ static void init(ULONG serialized)
     adapter.Cm.Close = fakeClose;
     adapter.Cm.Log = fakeLog;
     adapter.CmHeld = 1;
-    adapter.MaxFrame = 1514;
+    adapter.Handle = &adapter;
+    adapter.MaxFrame = NET_SMALL_MAX;
+    adapter.RxPackets = adapter.RxFreeCount = RX_POOL;
+    for (i = 0; i < RX_POOL; ++i) {
+        rxBuffers[i].Data = rxData[i];
+        rxBuffers[i].Length = adapter.MaxFrame;
+        rxPackets[i].Buffer = &rxBuffers[i];
+        adapter.RxAll[i] = adapter.RxFree[i] = &rxPackets[i];
+    }
+    lastPacket = NULL;
+    copyResources = copies = 0;
     adapter.Serialized = serialized;
+    adapter.CopyReceives = serialized;
     adapter.Defer = 1; /* 98 FE and SE both defer receives. */
     NetUpqInit(&adapter.Upq, ring, sizeof(ring));
     NetRxInit(&adapter.Rx, assembly, sizeof(assembly));
@@ -306,6 +412,153 @@ static void timer(void)
     insideTimer = 1;
     netUpcalls(NULL, &adapter, NULL, NULL);
     insideTimer = 0;
+}
+
+static void haltAfterReceive(void)
+{
+    /* Stop the host run from hanging on the old receive ownership bug. */
+    if (setjmp(receiveWait) == 0) {
+        netHalt(&adapter);
+    }
+    CHECK(freed, "Halt freed the adapter after draining receives");
+}
+
+static void checkRxPool(void)
+{
+    CHECK_EQ(adapter.RxOut, 0, "no receive packet outstanding");
+    CHECK_EQ(adapter.RxFreeCount, RX_POOL, "whole receive pool free");
+#if NET_DIAG
+    CHECK_EQ(adapter.DgBad, 0, "receive diagnostics found no ownership errors");
+#endif
+}
+
+static void queueFrame(const UCHAR *frame, ULONG length)
+{
+    UCHAR usb4[4096];
+    ULONG size = NetTxHeader(usb4, length, 0, 1, 0);
+
+    memcpy(usb4 + size - length, frame, length);
+    NetCbReceive(&adapter, usb4, size, 0);
+}
+
+static void beginReceive(ULONG serialized)
+{
+    init(serialized);
+    NetCbLinkChange(&adapter, TRUE);
+}
+
+static void testSerializedReceive(void)
+{
+    ULONG i;
+
+    beginReceive(1);
+    for (i = 0; i < RX_POOL + 4; ++i) {
+        memset(ethernet, (int)i, sizeof(ethernet));
+        queueFrame(ethernet, sizeof(ethernet));
+        CHECK_EQ(frames, i, "serialized receive deferred until the timer");
+        timer();
+        CHECK_EQ(frames, i + 1, "each serialized frame indicated once");
+        CHECK_EQ(lastStatus, NDIS_STATUS_RESOURCES, "serialized receive uses RESOURCES");
+        checkRxPool();
+    }
+    haltAfterReceive();
+}
+
+static void testDeserializedReceive(void)
+{
+    PNDIS_PACKET held[RX_POOL];
+    ULONG i;
+    ULONG high = RX_POOL - RX_POOL / 4;
+
+    beginReceive(0);
+    for (i = 0; i < high; ++i) {
+        memset(ethernet, (int)i, sizeof(ethernet));
+        queueFrame(ethernet, sizeof(ethernet));
+        timer();
+        CHECK_EQ(frames, i + 1, "each high-pool frame indicated once");
+        CHECK_EQ(lastStatus, NDIS_STATUS_SUCCESS, "deserialized high pool uses SUCCESS");
+        CHECK_EQ(adapter.RxOut, i + 1, "SUCCESS remains out until NDIS returns it");
+        held[i] = lastPacket;
+    }
+    queueFrame(ethernet, sizeof(ethernet));
+    timer();
+    CHECK_EQ(frames, high + 1, "low-pool frame indicated once");
+    CHECK_EQ(lastStatus, NDIS_STATUS_RESOURCES, "deserialized low pool uses RESOURCES");
+    CHECK_EQ(adapter.RxOut, high, "only the SUCCESS packets remain outstanding");
+    CHECK_EQ(adapter.RxFreeCount, RX_POOL - high, "RESOURCES packet reclaimed");
+    for (i = 0; i < high; ++i) {
+        NetReturnPacket(&adapter, held[i]);
+        CHECK_EQ(adapter.RxOut, high - i - 1, "NDIS returns one outstanding packet");
+    }
+    checkRxPool();
+    haltAfterReceive();
+}
+
+static void testDeserializedCopyReceive(void)
+{
+    init(0);
+    testInitializeBuild(NULL, 1, 0);
+    NetCbLinkChange(&adapter, TRUE);
+    copyResources = 1;
+    queueFrame(ethernet, sizeof(ethernet));
+    CHECK_EQ(frames, 0, "fallback receive deferred until the timer");
+    timer();
+    CHECK_EQ(frames, 1, "fallback frame indicated once");
+    CHECK_EQ(lastStatus, NDIS_STATUS_RESOURCES, "fallback high pool uses RESOURCES");
+    CHECK_EQ(copies, 1, "protocol copied the fallback frame");
+    CHECK(protocolLength[0] == sizeof(ethernet) &&
+          !memcmp(protocolData[0], ethernet, sizeof(ethernet)),
+          "protocol copy matches the fallback frame");
+    checkRxPool();
+    haltAfterReceive();
+}
+
+static void testSerializedSplit(void)
+{
+    enum { IP_HEADER = 20, HEADERS = NET_ETH_HDR + IP_HEADER,
+           PIECE = (NET_SMALL_MAX - HEADERS) & ~7, PAYLOAD = 2 * PIECE + 97 };
+    UCHAR frame[HEADERS + PAYLOAD];
+    UCHAR *ip = frame + NET_ETH_HDR;
+    ULONG i;
+    ULONG sum;
+
+    beginReceive(1);
+    copyResources = 1;
+    memset(frame, 0, sizeof(frame));
+    frame[12] = 0x08;
+    ip[0] = 0x45;
+    ip[2] = (IP_HEADER + PAYLOAD) >> 8;
+    ip[3] = (UCHAR)((IP_HEADER + PAYLOAD) & 0xff);
+    ip[8] = 64;
+    ip[9] = 17; /* UDP takes the IPv4 fragment path. */
+    sum = ~NetSum16(ip, IP_HEADER, 0) & 0xffff;
+    ip[10] = (UCHAR)(sum >> 8);
+    ip[11] = (UCHAR)sum;
+    for (i = 0; i < PAYLOAD; ++i) {
+        frame[HEADERS + i] = (UCHAR)(i / PIECE + i);
+    }
+
+    queueFrame(frame, sizeof(frame));
+    CHECK_EQ(frames, 0, "split frame deferred until the timer");
+    timer();
+    CHECK_EQ(frames, RX_FRAGMENTS, "all fragments indicated once");
+    CHECK_EQ(copies, RX_FRAGMENTS, "protocol copied each RESOURCES fragment");
+    for (i = 0; i < copies; ++i) {
+        ULONG offset = i * PIECE;
+        ULONG length = i + 1 < RX_FRAGMENTS ? PIECE : PAYLOAD - offset;
+        const UCHAR *data = protocolData[i];
+        const UCHAR *header = data + NET_ETH_HDR;
+        ULONG fragment = ((ULONG)header[6] << 8) | header[7];
+
+        CHECK_EQ(protocolLength[i], HEADERS + length, "fragment length");
+        CHECK(!memcmp(data, frame, NET_ETH_HDR), "fragment Ethernet header");
+        CHECK_EQ(fragment, offset / 8 + (i + 1 < RX_FRAGMENTS ? 0x2000 : 0),
+                 "fragment offset and more-fragments flag in order");
+        CHECK(!memcmp(data + HEADERS, frame + HEADERS + offset, length),
+              "protocol copied the fragment payload in order");
+    }
+    checkRxPool();
+    haltAfterReceive();
 }
 
 static void beginDeferred(void)
@@ -363,7 +616,10 @@ static void testSuccess(ULONG serialized)
     CHECK_EQ(retryMarkers, 2, "QEMU records both retries");
     CHECK_EQ(lastLate, (ULONG)XHCI_CM_NET_OK, "QEMU records late success");
 #endif
-    netHalt(&adapter);
+    if (!serialized && lastPacket != NULL) {
+        NetReturnPacket(&adapter, lastPacket);
+    }
+    haltAfterReceive();
     CHECK_EQ(closes, 1, "Halt closes the late open");
 }
 
@@ -530,6 +786,12 @@ static void testPowerAndOtherErrors(void)
 int main(void)
 {
     RdcuHostNoDialogs();
+    testInitializeBuild("4.10.1998", 1, 1);
+    testInitializeBuild("4.10.2222", 0, 0);
+    testSerializedReceive();
+    testDeserializedReceive();
+    testDeserializedCopyReceive();
+    testSerializedSplit();
     testSuccess(1);
     testSuccess(0);
     testExhaustion();

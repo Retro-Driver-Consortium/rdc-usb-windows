@@ -61,11 +61,13 @@ def package(stage, work, result):
 
 
 def preflight(root, leg, args, result):
-    family = '98-me' if leg['os'] == '98se' else 'nt-x86'
+    family = '98-me' if leg['os'] in ('98se', 'me') else 'nt-x86'
     controller = 'rdcu' + leg['controller']
     needed = ['SETUP.EXE', 'TOOLS/RDCUINST/RDCUINST.EXE', 'TOOLS/RDCUTREE/RDCUTR32.EXE',
               f'{family}/{controller}.sys', f'{family}/{controller}.inf']
-    if leg['controller'] == 'xhci':
+    if leg.get('bulk_only'):
+        needed += [f'{family}/{name}' for name in ('rdcumsc.inf', 'rdcumsc.sys', 'rdcumsio.inf', 'rdcumsio.pdr')]
+    elif leg['controller'] == 'xhci' or leg.get('uas_surprise') or leg.get('storage_stall'):
         needed += [f'{family}/rdcuas.{suffix}' for suffix in ('inf', 'sys')]
         if family == '98-me':
             needed += [f'{family}/rdcuasio.{suffix}' for suffix in ('inf', 'pdr')]

@@ -19,6 +19,8 @@ with the candidate's disk bridge.
 | xp-ehci | XP SP3, local WHPX | usb-ehci and the USB2 hub |
 | 98se-load-clean | 98 SE, TCG | Required UAS and Bulk-Only benchmark with Safely Remove before UAS detach |
 | 98se-load | 98 SE, TCG | Required UAS and Bulk-Only load with forced UAS detach and recovery |
+| 98se-uas-stall | 98 SE, TCG | Optional SuperSpeed UAS stall and recovery |
+| 98se-bot-stall | 98 SE, TCG | Optional SuperSpeed Bulk-Only control, selected explicitly |
 | xp-load | XP SP3, local WHPX | Required UAS and Bulk-Only benchmark |
 | xp-ehci-dump | XP SP3, local WHPX | Optional xp-ehci with a kept crash dump |
 | xp-ehci-verifier | XP SP3, local WHPX | Optional xp-ehci-dump with Driver Verifier |
@@ -28,6 +30,21 @@ Use `--place xp-xhci=box2,xp-ehci=box2,xp-load=box2` to run the three XP
 legs on box2 under WHPX. Use `--place 98se-xhci=box2` to run the 98 SE
 leg there under TCG. See the [shared gate site
 settings](../gate/README.md#site-settings).
+
+Run the pair with `--legs 98se-uas-stall,98se-bot-stall`. Both prove
+keyboard input in the full-screen DOS batch before the 45 s idle. The
+host starts the copy by key only after QEMU confirms the read throttle.
+The judge requires QEMU's device trace to show a read of the test file that
+was held at least 15 s and ended in a device reset (UAS) or a cancelled
+command (Bulk-Only). Missing proof leaves the leg incomplete.
+The host saves VGA text and PNGs before and after prompt answers. DOS
+answers require a new echo and Windows messages must disappear. Disk
+errors and fatal exceptions remain failure evidence after dismissal.
+After a failed copy, a bounded probe checks the disk directly. If replug
+is needed, the probe waits for the old marker to vanish before it checks
+for the marker's return. The judge checks the host's detach and attach
+receipts. The Bulk-Only control checks the bound driver and compares
+rdcumsc.sys and RDCUMSIO.PDR with the package.
 
 Hot-plug uses six cycles in all, two on each of the two hub paths and
 the root path. The copy checks compare 3 MiB written and read back and
@@ -77,9 +94,10 @@ letter before sending QEMU `device_del`. The site must provide
 `tools.treeleg` for this leg alongside `tools.uasload`.
 
 After the timed load and first comparison, `98se-load` starts another
-100 MiB pass and forces removal while I/O is active. The worker must
-return from the interrupted I/O, the disk must mount again with the
-candidate UAS driver, and a fresh copy and comparison must pass. The
+100 MiB pass and forces removal while I/O is active. The worker logs
+the completion receipt as a `PULL RECEIPT` line and checks that it says
+`interrupted`. The disk must then mount again with the candidate UAS
+driver, and a fresh copy and comparison must pass. The
 recovered disk stays attached through shutdown. A hang, stop or failed
 recovery blocks the release. A recognized Disk Write Error between QEMU's
 confirmed forced detach and the replug is recorded and can be dismissed

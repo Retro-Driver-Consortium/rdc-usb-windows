@@ -1,6 +1,6 @@
 # vxd/pfw
 
-`RDCUPFW.VXD`, a static VxD of Windows 95, 98 SE and ME: at `Sys_Critical_Init`, before the configuration manager reads the PCI bridges, it closes every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB, logs any xHCI controller whose register BAR lies above 4 GB, and, where `RdcUsbPfwNhiLine` is on, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port. It arrived from the xHCI98 3.6.0.0 snapshot, its `src/pfw` (`XHCIPFW.VXD`), by `scripts/arrival-wdm` (design record 0017, section 3.5; roadmap task 9.9). `ARRIVAL.tsv` records the source files carried from xHCI98.
+`RDCUPFW.VXD`, a static VxD of Windows 95, 98 SE and ME: at `Sys_Critical_Init`, before the configuration manager reads the PCI bridges, it closes every PCI-to-PCI bridge's prefetchable window lying wholly above 4 GB, logs any xHCI controller whose register BAR lies above 4 GB, and, on 98 SE and ME where `RdcUsbPfwNhiLine` is on, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port. At start it writes the mailbox address into its device block on all three systems and skips the interrupt-line pass on Windows 95. It arrived from the xHCI98 3.6.0.0 snapshot, its `src/pfw` (`XHCIPFW.VXD`), by `scripts/arrival-wdm` (design record 0017, section 3.5; roadmap task 9.9). `ARRIVAL.tsv` records the source files carried from xHCI98.
 
 | File | What it is |
 |---|---|

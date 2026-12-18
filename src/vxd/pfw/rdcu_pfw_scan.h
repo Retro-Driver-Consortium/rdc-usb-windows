@@ -124,6 +124,7 @@ typedef struct PFW_XHCI_REC {
 #define PFW_RES_LINE_OFF    0x100UL /* the switch 0                      */
 #define PFW_RES_LINE_NOREAD 0x200UL /* the switch not read: lines left   */
 #define PFW_RES_LINE_BAD    0x400UL /* a line refused                    */
+#define PFW_RES_LINE_95     0x800UL /* Windows 95: no pass               */
 
 /* The switch's setting in force. */
 #define PFW_SW_OFF          0
@@ -229,6 +230,7 @@ PFW_U32 PfwSwitchSetting(PFW_U32 openRc, PFW_U32 queryRc, PFW_U32 type,
  * NHI's. */
 int PfwIsNhi(PFW_U32 id, PFW_U32 classReg);
 /* Steps 2 to 6 over every bus, with r->Switch.Setting in force. */
-void PfwLines(PFW_RESULT *r);
+int PfwLineSystem(PFW_U32 vmmVersion);
+void PfwLines(PFW_RESULT *r, PFW_U32 vmmVersion);
 
 #endif

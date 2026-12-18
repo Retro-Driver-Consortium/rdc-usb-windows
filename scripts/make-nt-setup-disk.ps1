@@ -186,6 +186,8 @@ if ($Image -ne "") {
     if ($BootFamily -ne "") {
         $mode += @("-BootFamily", $BootFamily, "-Root", $Root)
         if ($diskFile -ne "") { $mode += "-BootLocal" }
+    } else {
+        $mode += "-LegacyNtDisk"
     }
     & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "make-f6-floppy.ps1") -Package $Out -Out $Image @mode
     if ($LASTEXITCODE -ne 0) { Fail "the floppy image was not written (make-f6-floppy.ps1)" }

@@ -21,6 +21,10 @@ void __declspec(naked) PfwControl(void);
 #endif
 
 extern PFW_DDB RDCUPFW_DDB;
+#ifndef RDCU95_HOST_TEST
+/* Both the control object and the .def use the DDB's undecorated name. */
+#pragma aux RDCUPFW_DDB "*";
+#endif
 extern PFW_RESULT PfwRes;
 extern unsigned long PfwLogRc;      /* the registry write's outcome */
 extern const char PfwStamp[];

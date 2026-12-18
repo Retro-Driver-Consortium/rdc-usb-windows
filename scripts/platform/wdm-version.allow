@@ -21,7 +21,7 @@ src/wdm/net/ndis5/rdcu_n5_data.c | (1,0x10) | 1 | which | direct upcalls on NT w
 src/wdm/net/ndis5/rdcu_n5_main.c | (1,0x10) | 2 | which | NT with WDM 1.10 or later uses a thread reference; the event join pairs with the chained end
 src/wdm/rdcu_hcd_ctl.c | (1,0x10) | 1 | platform | the log's note of the levels (design record 0025, section 6)
 src/wdm/rdcu_hcd_ctl.c | (1,0x20) | 3 | which | 2000 told from XP; the log's note of the levels
-src/wdm/rdcu_hcd_ctl.c | (6,0) | 6 | which | Vista and later; the log's note of the levels; the shared page's note
+src/wdm/rdcu_hcd_ctl.c | (6,0) | 5 | which | Vista and later; the log's note of the levels; the shared page's note
 src/wdm/rdcu_hcd_door.c | (6,0) | 2 | which | Vista and later: no alias, WMI
 src/wdm/rdcu_hcd_msg4.c | (6,0) | 1 | which | Vista and later, after the platform answer (design record 0009, section 13)
 src/wdm/rdcu_hcd_msi86.c | (6,0) | 1 | which | Vista and later: the system's own MSI

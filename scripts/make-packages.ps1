@@ -13,12 +13,12 @@
 #   98-me\    rdcuxhci.inf, rdcuxhci.sys, rdcuehci.inf, rdcuehci.sys (x86):
 #             Windows 98 SE and ME
 #   nt-x86\   rdcuxhci.inf, rdcuxhci.sys, rdcuhlpr.sys, rdcuehci.inf,
-#             rdcuehci.sys (x86):
+#             rdcuehci.sys, txtsetup.oem (x86):
 #             32-bit Windows 2000 to 10; the EHCI driver is for the systems
 #             of design record 0015, section 2.1, and its INF matches
 #             nothing on 32-bit Vista and later (section 6.2)
-#   nt-x64\   rdcuxhci.inf, rdcuxhci.sys (amd64): XP x64, Server 2003 x64 and
-#             64-bit Vista to 10
+#   nt-x64\   rdcuxhci.inf, rdcuxhci.sys, txtsetup.oem (amd64): XP x64,
+#             Server 2003 x64 and 64-bit Vista to 10
 #   95\ and nt3-4\   Windows 95 (95\) and NT 3.1 to 4.0 (nt3-4\) under
 #             rdc-winwdm, beside 98-me\, nt-x86\ and nt-x64\ (design record
 #             0053, section 11; roadmap questions 1258 to 1263; maintainers:
@@ -146,12 +146,13 @@
 #             carries it, rewritten, before a download carries RDCUQUAL; until
 #             then the folder is left out and said so (question 1183).
 #
-# Base downloads include the separate BOOT tree (record 0002, section 9.8).
+# Full base downloads include the separate BOOT tree (record 0002, section 9.8).
 # -BootInputs names README.TXT, CONVERT launcher and workers, W9X SETUP.EXE
 # and RDCUMSBV.VXD, OWN.JSON, and the pinned WDMHOST.SYS and release notice.
 # Packaging takes RDCUMSBV.INF from src/vxd/msbv and builds the tree afresh
 # for each base download. -NoFloppy makes developer partial downloads
-# with a distinct zip name. -CdI386 makes local X86 media under out\local.
+# with a distinct zip name. Both NT families still carry txtsetup.oem.
+# -CdI386 makes local X86 media under out\local.
 #
 # A family holds what its systems install and nothing for another, as
 # xHCI98's 98-me\, nt-x86\ and nt-x64\ do: 98 SE and ME read no helper and
@@ -203,7 +204,11 @@
 #
 # The download tree out\dl\base\<flavour>\ copies out\pkg\<flavour>\
 # and includes the separate BOOT tree in complete full-scope builds.
-# -CheckDownloads verifies the tree, SHA256.TXT and ZIP against the
+# Ordinary F6 images and their .sha256 files go in out\dl\f6\<flavour>
+# using the release asset names. The images use the final nt-x86 and nt-x64
+# folders of the tree in out\dl\base\<flavour>.
+# -CheckDownloads checks the F6 images against the tree and checks
+# the tree, SHA256.TXT and ZIP against the
 # package and refuses EXTDRV.
 #
 # The build
@@ -215,9 +220,10 @@
 # -ReleaseZip -Payload <signed payload> -Readme <readme.txt> -ZipOut <new
 # folder> -ReleaseDate <yyyy-MM-dd> [-Version <v>] [-ReleaseScope 98-up|noboot|full]
 # makes the release download, rdc-usb-windows-<version>.zip, directly: the
-# payload, the readme, the licenses and the list of other USB driver packages
-# at the root, with a SHA256.TXT that lists them all (scripts\repack-release.py
-# writes it). -CheckReleaseZip reads that archive back: its inventory and
+# payload, and at the root readme.txt, the licenses, INTEGRATE.TXT from
+# 0.1.5.0 and SETTINGS.TXT from 0.1.9.0. The list of other USB driver
+# packages is at the root through 0.1.8.0. SHA256.TXT lists all the files
+# (scripts\repack-release.py writes it). -CheckReleaseZip checks inventory and
 # hashes, and the version and release date of readme.txt and of the shipped
 # programs (scripts\check-version.ps1 -ReleaseFiles). A missing readme or a
 # stale version or release date fails it. The release cut makes its download
@@ -255,13 +261,15 @@ param(
     [string]$ScopedInstallerOut = "",
     # Accepted for shared 98-up invocations. Packaging ignores this output.
     [string]$ScopedBootconvOut = "",
-    # -ReleaseZip makes rdc-usb-windows-<version>.zip (with its .sha256) in
-    # -ZipOut from the staged, signed payload in -Payload and the release
-    # readme -Readme, then reads the archive back as -CheckReleaseZip does.
+    # -ReleaseZip makes rdc-usb-windows-<version>.zip and, from 0.1.9.0,
+    # the two F6 images, each with its .sha256, in -ZipOut from the
+    # staged, signed payload in -Payload and the release
+    # readme -Readme, then reads the archive back against the source guide.
     # -CheckReleaseZip alone reads the archive in -ZipOut. -ReleaseDate is
     # yyyy-MM-dd; -Version defaults to the source header's.
     [switch]$ReleaseZip,
     [switch]$CheckReleaseZip,
+    [switch]$AllowUnsigned,
     [string]$Payload = "",
     [string]$Readme = "",
     [string]$ZipOut = "",
@@ -306,49 +314,94 @@ if ($ReleaseZip -or $CheckReleaseZip) {
         if ($ver -cne $headerVersion) { Write-Err "-Version $ver differs from the source header's $headerVersion"; return 1 }
         $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
         $zipDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ZipOut)
+        $catalogArgs = @()
+        if ($AllowUnsigned) { $catalogArgs += "--allow-unsigned" }
+        $name = "rdc-usb-windows-$ver.zip"
+        function Confirm-ReleaseZip([string]$downloadDir, [switch]$Candidate) {
+            $zipFile = Join-Path $downloadDir $name
+            if (-not (Test-Path -LiteralPath $zipFile -PathType Leaf)) { Write-Err "${name}: the release zip is missing from $downloadDir"; return 1 }
+            # The sidecar is one "<sha256, lower case>  <name>" line.
+            $sidecar = "$zipFile.sha256"
+            $zipHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf) -or
+                [IO.File]::ReadAllText($sidecar) -cne "$zipHash  $name`r`n") {
+                Write-Err "${name}: $name.sha256 is missing or does not hold the zip's SHA-256"; return 1
+            }
+            # From 0.1.9.0 the root carries SETTINGS.TXT and leaves otherpkgs.txt out.
+            if ([version]$ver -ge [version]"0.1.9.0") {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zr = [IO.Compression.ZipFile]::OpenRead($zipFile)
+                try {
+                    $members = $zr.Entries | ForEach-Object { $_.FullName }
+                } finally {
+                    $zr.Dispose()
+                }
+                if ($members -icontains "otherpkgs.txt") {
+                    Write-Err "${name}: otherpkgs.txt is at the root; the release zip leaves it out from 0.1.9.0"; return 1
+                }
+                if ($members -inotcontains "SETTINGS.TXT") {
+                    Write-Err "${name}: SETTINGS.TXT is not at the root"; return 1
+                }
+            }
+            $temp = Join-Path ([IO.Path]::GetTempPath()) ("rdcu-zipcheck-" + [guid]::NewGuid().ToString("N"))
+            $verifyArgs = @($catalogArgs)
+            if ($Candidate) { $verifyArgs += "--candidate" }
+            try {
+                & $python -I -B (Join-Path $PSScriptRoot "verify-downloads.py") $downloadDir $temp --version $ver --release-scope $ReleaseScope --root $Root @verifyArgs | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release zip failed its inventory and hash check"; return 1 }
+                $base = Join-Path $temp "base"
+                & (Join-Path $PSScriptRoot "check-version.ps1") -ReleaseFiles -Root $Root -DownloadReadme (Join-Path $base "readme.txt") `
+                    -DownloadRoot $base -ReleaseDate $ReleaseDate | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release readme or programs fail the version and date check"; return 1 }
+                if ($ReleaseZip -and [version]$ver -lt [version]"0.1.9.0" -and
+                    -not (Test-Path -LiteralPath (Join-Path $base "otherpkgs.txt") -PathType Leaf)) {
+                    Write-Err "${name}: otherpkgs.txt is not at the root"; return 1
+                }
+                if ($ReleaseZip -and [version]$ver -ge [version]"0.1.5.0" -and
+                    -not (Test-Path -LiteralPath (Join-Path $base "INTEGRATE.TXT") -PathType Leaf)) {
+                    Write-Err "${name}: INTEGRATE.TXT is not at the root"; return 1
+                }
+            } finally {
+                if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+            }
+            return 0
+        }
+
         if ($ReleaseZip) {
             if ($Payload -eq "" -or $Readme -eq "") { Write-Err "-ReleaseZip needs -Payload and -Readme"; return 1 }
             if (-not (Test-Path -LiteralPath $Payload -PathType Container)) { Write-Err "-Payload $Payload is not a folder"; return 1 }
             if (-not (Test-Path -LiteralPath $Readme -PathType Leaf)) { Write-Err "-Readme $Readme is missing"; return 1 }
-            if (-not (Test-Path -LiteralPath (Join-Path $Root "docs/using/otherpkgs.txt") -PathType Leaf)) {
+            if ([version]$ver -lt [version]"0.1.9.0" -and
+                -not (Test-Path -LiteralPath (Join-Path $Root "docs/using/otherpkgs.txt") -PathType Leaf)) {
                 Write-Err "docs/using/otherpkgs.txt is missing from the source tree"; return 1
             }
             if ([version]$ver -ge [version]"0.1.5.0" -and
                 -not (Test-Path -LiteralPath (Join-Path $Root "docs/using/integrate.txt") -PathType Leaf)) {
                 Write-Err "docs/using/integrate.txt is missing from the source tree"; return 1
             }
+            if ([version]$ver -ge [version]"0.1.9.0" -and
+                -not (Test-Path -LiteralPath (Join-Path $Root "docs/using/settings-download.txt") -PathType Leaf)) {
+                Write-Err "docs/using/settings-download.txt is missing from the source tree"; return 1
+            }
             if (Test-Path -LiteralPath $zipDir) { Write-Err "-ZipOut $zipDir exists; give a new folder"; return 1 }
-            & $python -I -B (Join-Path $PSScriptRoot "repack-release.py") pack --base (Resolve-Path -LiteralPath $Payload).Path `
-                --readme (Resolve-Path -LiteralPath $Readme).Path --root $Root --out $zipDir --version $ver --date $ReleaseDate | Out-Host
-            if ($LASTEXITCODE -ne 0) { Write-Err "the release zip could not be made"; return 1 }
-        }
-        $name = "rdc-usb-windows-$ver.zip"
-        $zipFile = Join-Path $zipDir $name
-        if (-not (Test-Path -LiteralPath $zipFile -PathType Leaf)) { Write-Err "${name}: the release zip is missing from $zipDir"; return 1 }
-        # The sidecar is one "<sha256, lower case>  <name>" line.
-        $sidecar = "$zipFile.sha256"
-        $zipHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
-        if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf) -or
-            [IO.File]::ReadAllText($sidecar) -cne "$zipHash  $name`r`n") {
-            Write-Err "${name}: $name.sha256 is missing or does not hold the zip's SHA-256"; return 1
-        }
-        $temp = Join-Path ([IO.Path]::GetTempPath()) ("rdcu-zipcheck-" + [guid]::NewGuid().ToString("N"))
-        try {
-            & $python -I -B (Join-Path $PSScriptRoot "verify-downloads.py") $zipDir $temp --version $ver --release-scope $ReleaseScope | Out-Host
-            if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release zip failed its inventory and hash check"; return 1 }
-            $base = Join-Path $temp "base"
-            & (Join-Path $PSScriptRoot "check-version.ps1") -ReleaseFiles -Root $Root -DownloadReadme (Join-Path $base "readme.txt") `
-                -DownloadRoot $base -ReleaseDate $ReleaseDate | Out-Host
-            if ($LASTEXITCODE -ne 0) { Write-Err "${name}: the release readme or programs fail the version and date check"; return 1 }
-            if ($ReleaseZip -and -not (Test-Path -LiteralPath (Join-Path $base "otherpkgs.txt") -PathType Leaf)) {
-                Write-Err "${name}: otherpkgs.txt is not at the root"; return 1
+
+            # Keep a rejected download out of -ZipOut, including when the
+            # independent download or version check fails after packing.
+            $stage = Join-Path (Split-Path -Parent $zipDir) (".repack-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            try {
+                $downloadDir = Join-Path $stage "downloads"
+                & $python -I -B (Join-Path $PSScriptRoot "repack-release.py") pack --base (Resolve-Path -LiteralPath $Payload).Path `
+                    --readme (Resolve-Path -LiteralPath $Readme).Path --root $Root --out $downloadDir --version $ver --date $ReleaseDate `
+                    --release-scope $ReleaseScope @catalogArgs | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Err "the release zip could not be made"; return 1 }
+                if ((Confirm-ReleaseZip $downloadDir -Candidate) -ne 0) { return 1 }
+                [IO.Directory]::Move($downloadDir, $zipDir)
+            } finally {
+                Remove-Item -LiteralPath $stage -Recurse -Force
             }
-            if ($ReleaseZip -and [version]$ver -ge [version]"0.1.5.0" -and
-                -not (Test-Path -LiteralPath (Join-Path $base "INTEGRATE.TXT") -PathType Leaf)) {
-                Write-Err "${name}: INTEGRATE.TXT is not at the root"; return 1
-            }
-        } finally {
-            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+        } elseif ((Confirm-ReleaseZip $zipDir) -ne 0) {
+            return 1
         }
         Write-Ok "${name}: the zip, its SHA256.TXT, readme $ver released $ReleaseDate checked"
         return 0
@@ -379,11 +432,12 @@ if (Test-Path -LiteralPath (Join-Path $Root 'src/installer/rdcu_inst_core.c') -P
 # <flavour>, scripts\build-ehci.ps1's output: the EHCI driver is x86 alone
 # and goes to the 98-me and nt-x86 folders only, design record 0015,
 # section 7.1; nothing of it is on the F6 floppy, roadmap question 172) or
-# "src:<file>" (src\wdm).
+# "src:<file>" (src\wdm). Stage both OEM files for developer kits;
+# repack-release.py applies the release version's inventory at -ReleaseZip.
 $families = [ordered]@{
     "98-me"  = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
-    "nt-x86" = @{ Arch = "x86";   Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuhlpr.sys" = "out:rdcuhlpr.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
-    "nt-x64" = @{ Arch = "amd64"; Files = [ordered]@{ "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys" } }
+    "nt-x86" = @{ Arch = "x86";   Files = [ordered]@{ "txtsetup.oem" = "src:txtsetup.oem"; "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys"; "rdcuhlpr.sys" = "out:rdcuhlpr.sys"; "rdcuehci.inf" = "ehci:rdcuehci.inf"; "rdcuehci.sys" = "ehci:rdcuehci.sys" } }
+    "nt-x64" = @{ Arch = "amd64"; Files = [ordered]@{ "txtsetup.oem" = "src:txtsetup-amd64.oem"; "rdcuxhci.inf" = "out:rdcuxhci.inf"; "rdcuxhci.sys" = "out:rdcuxhci.sys" } }
 }
 
 $firstEditionInf = "98-me/fe/rdcuxhci.inf"
@@ -958,6 +1012,12 @@ function Get-NamedFiles {
             }
         }
     }
+    $names += Get-OemNamedFiles $Dir
+    return @($names | Sort-Object -Unique)
+}
+
+function Get-OemNamedFiles([string]$Dir) {
+    $names = @()
     $oem = Join-Path $Dir "txtsetup.oem"
     if (Test-Path -LiteralPath $oem) {
         $lines = [System.IO.File]::ReadAllLines($oem)
@@ -1166,6 +1226,12 @@ function Test-DownloadTree {
     }
     $boot = Join-Path $Dir "BOOT"
     try {
+        $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+        $f6Args = @("--package", $Dir, "--root", $Root, "--allow-unsigned")
+        if ($ReleaseScope -eq "full" -and -not $NoFloppy) { $f6Args += @("--release-scope", "full") }
+        & $python -I (Join-Path $PSScriptRoot "check-f6-oem.py") @f6Args | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw "ordinary F6 package check failed" }
+
         if ($ReleaseScope -ne "full") {
             if (Test-Path -LiteralPath $boot) { throw "legacy payload under ${ReleaseScope}: BOOT" }
         }
@@ -1226,7 +1292,8 @@ function Get-DownloadZip {
 
 function Test-BootOnlyName([string]$Path) {
     return $Path -match '(?i)(^|[/\\])(BOOT|SETUP-NT|IMAGES|CONVERT|W9X)([/\\]|$)' -or
-        $Path -match '(?i)(^|[/\\])(rdcu(2k|xp|2003|x64|nt4x?|nt35|nt31|n35x|n31x|-f6-x86|-f6-x64)\.img|txtsetup\.oem|sources\.txt|rdcuboot\.(sys|exe|tag|cat)|wdmhost\.sys|rdcudisk\.sys|rdcumsbv\.(vxd|inf)|(usbd|hidclass|hidparse|usbstor)\.sy_)$' -or
+        $Path -match '(?i)(^|[/\\])([^/\\]+\.img(?:\.sha256)?|rdcuboot[^/\\]*|sources\.txt|wdmhost\.sys|rdcudisk\.sys|rdcumsbv\.(vxd|inf)|(usbd|hidclass|hidparse|usbstor)\.sy_)$' -or
+        $Path -match '(?i)^(?!nt-(?:x86|x64)[/\\]txtsetup\.oem$)(?:.*[/\\])?txtsetup\.oem$' -or
         $Path -match '(?i)^nt-x86[/\\]rdcuxhci\.cat$'
 }
 
@@ -1464,8 +1531,37 @@ function Test-OfferTree([string]$Pkg) {
     }
 }
 
+function Test-FamilyF6([string]$Pkg) {
+    foreach ($family in @("nt-x86", "nt-x64")) {
+        $dir = Join-Path $Pkg $family
+        $oem = Join-Path $dir "txtsetup.oem"
+        $template = Join-Path $Root ("src\wdm\" + $families[$family].Files["txtsetup.oem"].Substring(4))
+        if (-not (Test-Path -LiteralPath $oem -PathType Leaf)) { throw "missing $family/txtsetup.oem" }
+        if (-not (Test-Path -LiteralPath $template -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $oem).Hash -ne (Get-FileHash -LiteralPath $template).Hash) {
+            throw "$family/txtsetup.oem differs from its source template"
+        }
+        # Setup opens the disk by its tag before copying the files in [Files.*].
+        $lines = [IO.File]::ReadAllLines($oem)
+        $disk = @(Get-IniSection $lines "Disks" -Hash | Where-Object { $_ -match '^d1\s*=' })
+        if ($disk.Count -ne 1 -or $disk[0] -notmatch '^d1\s*=\s*"[^"]*"\s*,\s*([^,]+),') {
+            throw "$family/txtsetup.oem has no [Disks] d1 tag"
+        }
+        $tag = (Get-IniValue $Matches[1]).TrimStart('\')
+        if ($tag -notmatch '^[^/\\:]+$' -or -not (Test-Path -LiteralPath (Join-Path $dir $tag) -PathType Leaf)) {
+            throw "$family/txtsetup.oem names missing d1 tag file $tag"
+        }
+        foreach ($name in (Get-OemNamedFiles $dir)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $dir $name) -PathType Leaf)) {
+                throw "$family/txtsetup.oem names missing d1 file $name"
+            }
+        }
+    }
+}
+
 function Test-NormalTree([string]$Pkg) {
     if (-not (Test-Path -LiteralPath $Pkg -PathType Container)) { return }
+    Test-FamilyF6 $Pkg
     # The older systems carry the connection manager in cm.
     if ($ReleaseScope -ne "98-up" -or (Test-Path -LiteralPath (Join-Path $Pkg "95") -PathType Container) -or
         (Test-Path -LiteralPath (Join-Path $Pkg "nt3-4") -PathType Container)) {
@@ -1829,7 +1925,7 @@ function Test-DownloadZip {
                 Fail "${Label}: zip entry timestamp differs from the cut date at midnight: $($entry.FullName)"
                 $ok = $false
             }
-            if (Test-LegacyPayload $entry.FullName) { Fail "$($Label): legacy zip payload under 98-up: $($entry.FullName)"; $ok = $false }
+            if (Test-LegacyPayload $entry.FullName) { Fail "$($Label): legacy zip payload under ${ReleaseScope}: $($entry.FullName)"; $ok = $false }
 
             if ($i -ge $files.Count -or $entry.FullName -cne $files[$i]) {
                 Fail "${Label}: zip entry name or order differs from the tree: $($entry.FullName)"
@@ -1850,6 +1946,25 @@ function Test-DownloadZip {
     } catch { Fail "${Label}: zip cannot be read: $_"; $ok = $false }
     finally { if ($null -ne $archive) { $archive.Dispose() } }
     return $ok
+}
+
+function Test-DownloadImages {
+    param([string]$Dir, [string]$Flavour, [switch]$Build)
+    $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+    $images = Join-Path $Root "out\dl\f6\$Flavour"
+    $options = @("--package", $Dir, "--root", $Root, "--kit-images", $images, "--version", (Get-WindowsVersion $Root), "--allow-unsigned")
+    if ($Build) { $options += @("--make-images", "--powershell", (Get-Process -Id $PID).Path) }
+    # A native diagnostic in a hosted runspace must still reach the download log.
+    $savedErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $python -I (Join-Path $PSScriptRoot "check-f6-oem.py") @options 2>&1 |
+            ForEach-Object { Write-Host "$_" }
+    } finally {
+        $ErrorActionPreference = $savedErrorAction
+    }
+    if ($LASTEXITCODE -ne 0) { Fail "download base ${Flavour}: F6 images failed"; return $false }
+    return $true
 }
 
 function New-Download {
@@ -1887,6 +2002,10 @@ function New-Download {
         Write-DownloadZip $dst $tmp $releaseDay
         if (-not (Test-DownloadZip $dst $tmp $label $releaseDay)) { return }
         Move-Item -LiteralPath $tmp -Destination $zip
+        if (-not (Test-DownloadImages $dst $Flavour -Build)) {
+            Remove-Item -LiteralPath $zip -Force
+            return
+        }
     } catch {
         Fail "${label}: zip could not be made: $_"
         if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
@@ -1908,6 +2027,7 @@ function Test-Downloads {
         if (-not (Test-Path -LiteralPath $dst -PathType Container)) { Fail "$($Label): $dst is not there"; continue }
         $ok = Test-DownloadTree $dst $pkg $label $fl
         if (-not (Test-DownloadZip $dst (Get-DownloadZip $fl) $label $releaseDay)) { $ok = $false }
+        if (-not (Test-DownloadImages $dst $fl)) { $ok = $false }
         if ($ok) { Write-Ok "out\dl\base\$($fl): SHA256.TXT and zip checked, the package's bytes" }
     }
 }

@@ -38,6 +38,7 @@ test-build | src/wdm | RdcUsbQemuTmrDelayMs | docs/using/settings.md | read by t
 test-build | src/wdm | RdcUsbQemuSuspHoldDx | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm | RdcUsbQemuPswModel | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm | RdcUsbQemuRetryScale | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
+test-build | src/wdm | RdcUsbQemuClearBme | docs/using/settings.md | read by the qemu flavour alone, from the machine-wide key (record 0261)
 test-build | src/wdm | RdcUsbQemuStartFailLate | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm | RdcUsbQemuThreadRefCtl | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
 test-build | src/wdm | RdcUsbQemuThreadRefCb | docs/using/settings.md | read by the qemu flavour's test aids alone, compiled into no release build (maintainers: "Exempt the test values")
@@ -128,6 +129,8 @@ self-written | src/wdm | RdcUsbPfwBridges | service | src/wdm/pfw/rdcu_pfw_nt.c 
 self-written | src/wdm | RdcUsbPfwBars | service | src/wdm/pfw/rdcu_pfw_nt.c | docs/using/settings.md | a record of each such BAR at the last start: a record RDCUPFW.SYS writes under its service key's Parameters and never reads
 self-written | src/wdm | RdcUsbPfwXhci | service | src/wdm/pfw/rdcu_pfw_nt.c | docs/using/settings.md | a record of each such xHCI controller at the last start: a record RDCUPFW.SYS writes under its service key's Parameters and never reads
 self-written | src/wdm | RdcUsbPfwVersion | service | src/wdm/pfw/rdcu_pfw_nt.c | docs/using/settings.md | the stamp of the image that ran at the last start: a record RDCUPFW.SYS writes under its service key's Parameters and never reads
+test-build | src/wdm/ehci | RdcUsbQemuCoreFail | docs/using/settings-ehci.md | rigs force the core creation step to fail in the qemu flavour of rdcuehci.sys; no release read
+test-build | src/wdm/ehci | RdcUsbQemuStartFailLate | docs/using/settings-ehci.md | read by the qemu flavour of rdcuehci.sys alone, from the machine-wide key; compiled into no release build (record 0261)
 test-build | src/wdm/ehci | RdcUsbQemuTakeOverHold | docs/using/settings-ehci.md | rigs write the QEMU-only pending take-over hold; no release read (record 0081)
 
 # Native NT QEMU Initialize results (design record 0267).

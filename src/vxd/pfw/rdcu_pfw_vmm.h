@@ -63,6 +63,10 @@ typedef char PFW_DDB_REFERENCE_DATA_OFFSET[
 #define PFW_SYS_CRITICAL_INIT   0x0000UL
 #define PFW_DEVICE_INIT         0x0001UL
 
+/* Get_VMM_Version starts the VMM service table in Windows 95 VMM.H 1235
+ * and Windows 98 VMM.H 1326. */
+#define PFW_SVC_GETVMMVERSION   0x00010000UL
+
 /* VMM's registry services, C-callable with the arguments on the stack and
  * the caller removing them (VMMREG.H 190, 201 and 347, VMM_RegCloseKey,
  * VMM_RegCreateKey and VMM_RegSetValueEx): the VMM device (1, VMM.H 121)
