@@ -117,20 +117,18 @@ For text-mode Setup and the Recovery Console, use the F6 floppy:
 1. Write the image to a floppy disk. For 32-bit Windows, then copy to the root of the floppy the four files from your Windows CD that [the F6 floppy](docs/using/integration.md#the-f6-floppy) lists.
 2. Press F6 at the start of Setup.
 
-The `nt-x86` and `nt-x64` folders of the ZIP also hold `txtsetup.oem` and the files it names, for making your own floppy.
+The 32-bit floppy offers two choices. Both load the same USB 3 controller driver.
 
-For installation media made with nLite, NTLite or DISM, see the [integration guide](docs/using/integration.md).
+- **RDC USB 3 Controller (2000/XP, USB keyboard/mouse, files from CD)**, the default, needs the four CD files on the floppy. A USB keyboard, mouse or stick then keeps working into graphical Setup. Without those files, Windows 2000 stops with a blue screen at the first graphical Setup start, and on XP a USB keyboard does not work until Installing Devices ends.
+- **RDC USB 3 Controller (32-bit Windows 2000/XP)** needs no extra files but covers text-mode Setup only. Use it with a PS/2 keyboard and mouse.
+
+The 64-bit floppy has one choice and needs no extra files.
 
 ## Important registry settings
 
-The easiest way to change a setting is the [RDC USB Tree](docs/using/usb-tree.md): View > Settings... shows the drivers' settings and changes them, and its [command line](docs/using/tree-command-line.md) does the same (`RDCUTR32 /set Name=Value`, `/set /show` to list). Setup's Settings dialog (the Settings... buttons on its Components page and its Thunderbolt and USB4 page, with Advanced... for the rest) sets them at install. Setting names start with `RdcUsb`.
+Change settings in the RDC USB Tree (View > Settings...).
 
-- Each value is a `DWORD` in the driver (software) key of the controller, shown below. On Windows 95 the installation files write it as four bytes of binary, which the drivers read the same way.
-- For the USB 3 driver (`rdcuxhci.sys`) and the connection manager (`rdcucm.sys`), the same value in the machine-wide key `HKLM\System\CurrentControlSet\Services\RdcUsb` wins for every controller. For the USB 2.0 driver (`rdcuehci.sys`) it is the other way round: the controller's own key wins and the machine-wide key is used only where the controller's key holds no number, except `RdcUsbLogVerbosity`, where the machine-wide value wins. The installation files write each driver's values into the controller's own key and never into the machine-wide key; Setup and the Tree's `/set` write the values you change into the machine-wide key.
-- Restart Windows after a change. Disabling and enabling the controller in Device Manager also works for most values; a few are read when a drive is found, so unplug the drive and plug it in again.
-- An update keeps the values you changed: the installation files write a value only where it is missing, and the values Setup saved in the machine-wide key stay, and on Windows 95 and NT 3.1 to 4.0 are applied again. Uninstalling removes the values Setup saved.
-
-On Intel 7-, 8- and 9-series boards the USB 3 driver moves the blue USB 3 ports from the USB 2.0 controller to itself (`RdcUsbIntelPortSwitch`). On Windows 2000 and later it does not move them while Windows Setup runs, or in the Windows session in which the switchover was first turned on, so they can move at a later start. If it keeps waiting after Windows Setup has finished, set `RdcUsbIntelPortSwitchSetup` to `1` and restart. Do not rely on it for a drive Windows starts from on one of those ports.
+Setting names start with `RdcUsb` and are `DWORD` values in the controller's driver key, listed below; the values you change go to the machine-wide key `HKLM\System\CurrentControlSet\Services\RdcUsb` and are kept on update. Restart Windows after a change. 
 
 Where the values are (`NNNN` is the subkey whose `DriverDesc` names the controller):
 
@@ -166,11 +164,12 @@ The most important values:
 | `RdcUsbCmLogVerbosity` | The connection manager's log level, read by the USB Tree | `0` to `2` | `1` |
 | `RdcUsbCmNet` | `1` turns on Thunderbolt and USB4 networking between two computers (`2`: native-client mode on Windows 95, written by Setup); set by Setup's networking choice | `0`, `1`, `2` | `0` |
 
-[USB 3 controller settings](docs/using/settings.md) (every value of `rdcuxhci.sys`, `rdcucm.sys`, the UAS driver and the others), [USB 2.0 controller settings](docs/using/settings-ehci.md), [Thunderbolt and USB4](docs/using/thunderbolt-usb4.md), [USB storage](docs/using/storage.md) and [USB serial ports](docs/using/serial-ports.md) give each value's range, default and effect, and [Using the drivers](docs/using/README.md) lists every document.
 
 ## Windows 95 and Windows NT 3.1 to 4.0
 
-Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported. These systems have no WDM of their own, so this package's drivers run on rdc-winwdm, which provides WDM to them. Install rdc-winwdm 1.5 or later first and restart, then run this package's Setup; where rdc-winwdm is missing, Setup stops before any change and says where to find it. [Installing on Windows 95 and NT 3.1 to 4.0](docs/using/install-winwdm.md)
+Windows 95 (RTM and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 are supported. These systems have no WDM of their own, so this package's drivers run on rdc-winwdm, which provides WDM to them. 
+
+Install rdc-winwdm and restart, then run this package's Setup.
 
 ## The package
 
