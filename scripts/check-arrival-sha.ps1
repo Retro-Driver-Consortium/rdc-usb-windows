@@ -19,7 +19,9 @@
 # exactly one file_here and one sha256_here or naming any column twice, a row
 # with another count of columns, a path that is not from the root of the
 # tree, a file listed twice, and a manifest or listed file reached through a
-# reparse point (a junction or a link), which could lead outside the tree.
+# reparse point (a junction or a link), which could lead outside the tree, and
+# a folder that is a reparse point whose contents cannot be verified (it cannot
+# be opened, or git does not list through it), anywhere in the tree.
 # The containment checks assume a checkout that nothing changes while the
 # script runs: a path is checked when the manifest is read and opened again
 # to hash or write it, so a link put in between is not caught. They are not
@@ -44,6 +46,7 @@ $manifests = Get-ArrivalManifests $Root
 $bad = New-Object System.Collections.Generic.List[string]
 $staleIn = New-Object System.Collections.Generic.List[string]
 $rowsRead = 0
+foreach ($f in (Get-UnverifiableReparsePoints $Root)) { $bad.Add($f) }
 foreach ($man in $manifests) {
     $m = Read-ArrivalManifest $Root $man
     foreach ($f in $m.Faults) { $bad.Add("  $f") }

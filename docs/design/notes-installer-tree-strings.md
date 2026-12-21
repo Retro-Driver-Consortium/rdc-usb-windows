@@ -1201,3 +1201,9 @@ The maintainers approved the wording from [design record 0262](0262-diagnostics-
 rdcuehci.sys, rejected OHCI or EHCI register window (approved as drafted by the maintainers):
 
 `%02x:%02x.%u: its registers at %08x do not answer as %s registers (%08x); not written, not started: the range may be system memory\n`
+
+## Serial port driver
+
+Approved wording for native 9x and hosted Windows 95 (record 0280):
+
+"rdcusrpd.vxd from another installation is present; the serial driver was not updated"

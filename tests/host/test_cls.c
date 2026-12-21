@@ -34,6 +34,7 @@ static INST_ENV sys(int nt, int major, int minor, int arch)
     e.Nt = nt;
     e.Major = (INST_U32)major;
     e.Minor = (INST_U32)minor;
+    e.Build = !nt && major == 4 && minor == 10 ? 2222 : 0;
     e.Arch = arch;
     return e;
 }

@@ -1,0 +1,3 @@
+UPG serial parent port-name {parent} absent
+UPG serial opened {child} COM3
+UPG exit SEROPEN.TXT 0

@@ -90,7 +90,7 @@ SYSTEMS = W95 + [n for n, _, _ in NT] + ['98 FE']
 # rdcuusbd.sys by question 498, item 10; the test driver of task 25.4, item 4).
 OWN = ['rdcuxhci.sys-x86', 'rdcuehci.sys-x86', 'rdcucm.sys-x86',
        'rdcuusbd.sys-x86', 'rdcuwtst.sys-x86']
-CLASS = ['rdcupad', 'rdcuuac1', 'hidclass', 'rdcuclwk', 'rdcumsc']
+CLASS = ['rdcupad', 'rdcuuac1', 'hidclass', 'rdcuclwk', 'rdcumsc', 'rdcuser']
 
 ENTRY = re.compile(r'\{\s*"([^"]+)"|(?<![A-Za-z0-9_])E\(\s*"([^"]+)"'
                    r'|(?<![A-Za-z0-9_])[EX]\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)')
@@ -250,7 +250,7 @@ def main():
 
     order = ['rdcuxhci.sys', 'rdcuehci.sys', 'rdcucm.sys', 'rdcuusbd.sys',
              'rdcuwtst.sys', 'rdcupad.sys', 'rdcuuac1.sys', 'hidclass.sys', 'rdcuclwk.sys',
-             'rdcumsc.sys', 'shim', '98 SE']
+             'rdcumsc.sys', 'rdcuser.sys', 'shim', '98 SE']
     out = []
     for (mod, name) in sorted(need):
         row = {'module': mod, 'name': name,

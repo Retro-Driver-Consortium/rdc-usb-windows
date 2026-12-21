@@ -363,9 +363,10 @@ at the top shows each value as it is: no value reads as 1, the default,
 and a value above 2 is shown as it is, read as 2. Choose a level for a
 driver and click Set; a value out of range is never written. Where
 a machine-wide value is set, Set writes that one, the value in force for
-every device, and leaves the devices' own values as they are. Each driver
-reads its level only when it starts, so the tool then offers to restart
-Windows.
+every device, and leaves the devices' own values as they are. On NT 3.1
+to 4.0, Set creates the machine-wide value for rdcuehci when needed.
+Each driver reads its level only when it starts, so the tool then offers
+to restart Windows.
 
 On Windows 98 SE and ME, and for an administrator, Set writes the values
 at once. On Windows 2000 to 10 without administrator rights the button
@@ -389,7 +390,9 @@ Each tab is shown only where its driver is installed:
   Thunderbolt / USB4   the Thunderbolt and USB4 driver's (rdcucm)
   USB 2.0 and 1.1      the USB 2.0 controller driver's (rdcuehci; on
                        Windows 95 and NT 3.1 to 4.0 it also runs USB 1.1
-                       controllers; not shown on NT 3.1 to 4.0)
+                       controllers)
+  Network adapters     settings for recognized RDC network adapters
+  Class drivers        settings for recognized RDC class drivers
   RDC USB Tree         this tool's own settings, for you alone, each in
                        force at once: Start at login, Warn when a device
                        is removed unexpectedly (2000 and later), Warn
@@ -401,11 +404,10 @@ Each tab is shown only where its driver is installed:
 
 The list shows the common settings; tick "Show advanced settings" for
 the rest, which you should change only if the release notes advise it.
-The advanced settings hold every value the drivers read but the logging
-levels (Logging level...) and RdcUsbCmNet (Setup's Thunderbolt networking
-box), in groups such as one UAS drive, memory, faults and checks,
-controller quirks, Linux's controller quirks, Thunderbolt networking and
-USB4. A UAS drive's two settings apply to the drive chosen
+The advanced settings include RdcUsbCmNet for Thunderbolt and USB4
+networking when Tree finds a connection manager controller. Other
+groups include UAS drives, memory, faults and checks, and controller
+quirks. Use Logging level... for the logging levels. A UAS drive's two settings apply to the drive chosen
 under "Applies to"; a UAS drive's right-click opens them for that drive.
 SETTINGS.TXT, at the root of the download, says what each setting does.
 Each row shows the value now and the value the install writes. Select a
@@ -430,12 +432,23 @@ the value is written where the drivers read it: into the machine-wide
 key, HKLM\System\CurrentControlSet\Services\RdcUsb, where a value is set
 there (it wins for every controller), else into each controller's own
 driver key. One controller's own value can be set only while no
-machine-wide value is set. On the USB 2.0 and 1.1 tab
-each value is written into the controllers' own driver keys alone, which
-rdcuehci reads first; a machine-wide value is only shown where a
-controller's key holds no usable number, and never stops a controller's
-own value from being set. Its values, RdcUsbForceBulkOnly and
-RdcUsbBulkOnlyOwnId included, take effect at the controller's next start.
+machine-wide value is set. On the USB 2.0 and 1.1 tab a usable
+controller value wins over the machine fallback, except for logging.
+On NT 3.1 to 4.0 Tree offers the ordinary EHCI fallback after a complete
+host walk finds no controller bound to rdcuehci. It declines ordinary
+changes where the host can replay installation defaults or the live
+key is unresolved. Logging level writes the machine-wide value on those
+systems. Ordinary EHCI settings take effect at the controller's next
+start. The saved reports show both sources and the effective reading.
+
+On Windows 98, ME and Windows 2000 and later, the Class drivers tab
+offers the usbstor MaximumTransferLength setting for a recognized
+RDC UAS drive. The
+setting is shared by VID/PID. Default removes the override. Replug
+affected drives after a change. The reports list stored HID polling
+candidates. The stand-in reads the first registering minidriver's key
+once and Tree cannot identify the chosen key or applied interval.
+
 RdcUsbDisableControllers there asks first where it would leave alone a
 type of the controllers it is set for: their devices stop working, and
 Windows does not start if it starts from a disk on one of them.

@@ -1,8 +1,12 @@
 # The USB Tree
 
-The RDC USB Tree shows every USB controller in the computer, with its hubs, ports and devices, and every Thunderbolt 3 or USB4 controller driven by the RDC USB Thunderbolt driver, with the devices connected through it. It stops a USB stick or disk, or a device connected through a Thunderbolt or USB4 port, safely, so that you can unplug it; it sits in the notification area beside the clock; and it shows and changes the drivers' settings and logging levels. It approves no Thunderbolt device and updates no firmware. It needs no administrator rights to start.
+The RDC USB Tree shows every USB controller in the computer, with its hubs, ports and devices, and every Thunderbolt 3 or USB4 controller driven by the RDC USB Thunderbolt driver, with the devices connected through it.
 
-The program is `RDCUTR32.EXE` on Windows 98 SE, ME, 2000, XP, Server 2003 x86 and 32-bit Vista to 10, and `RDCUTR64.EXE` on Windows XP x64, Server 2003 x64 and 64-bit Vista to 10. `RDCUTR32.EXE` started on 64-bit Windows starts `RDCUTR64.EXE` from its own folder in its place. On Windows NT 3.5 to 4.0 and Windows 95 it is `RDCUTR32.EXE` too, with what "On Windows NT 3.1 to 4.0 and Windows 95" below says.
+It stops a USB stick or disk, or a device connected through a Thunderbolt or USB4 port, safely, so that you can unplug it. It sits in the notification area beside the clock and shows and changes the drivers' settings and logging levels.
+
+It approves no Thunderbolt device and updates no firmware. It needs no administrator rights to start.
+
+The program is `RDCUTR32.EXE` on Windows 98 SE, ME, 2000, XP, Server 2003 x86 and 32-bit Vista to 10, and `RDCUTR64.EXE` on Windows XP x64, Server 2003 x64 and 64-bit Vista to 10. `RDCUTR32.EXE` started on 64-bit Windows starts `RDCUTR64.EXE` from its own folder in its place. On NT 3.1 the full package supplies `RDCUTR31.EXE`, whose early-system Settings window also runs on NT 3.5. On Windows NT 3.5 to 4.0 and Windows 95 it is `RDCUTR32.EXE` too, with what "On Windows NT 3.1 to 4.0 and Windows 95" below says.
 
 ## The window
 
@@ -29,7 +33,9 @@ A device that can be stopped is marked "[can be stopped]". One that Windows hold
 
 Under an xHCI controller the RDC USB driver runs, there are a "Driver log (rdcuxhci)" item and a "PCI configuration" item. Under a USB 2.0 controller the RDC USB 2.0 driver runs, whatever its type, there is a "Driver log (rdcuehci)" item: that driver's log is one for all its controllers, so its lines are shown under the first of them, and each item shows its own controller's type, PCI ID and state. Under a Thunderbolt or USB4 controller, there are a "Driver log (rdcucm)" item, a "PCI configuration" item and a "Thunderbolt networking" item.
 
-A controller that the RDC USB driver or the RDC USB 2.0 driver has not started, as one Device Manager shows at Code 10, is listed too, as `not started (Code 10)` after its name and driver, with no root hub. Its "Driver log" item, its details and the report show why the last start failed: the step, the status, the register window and the interrupt Windows gave it, and the driver's version, which the driver keeps in the controller's driver key (`RdcUsbStartFailure`, [Settings](settings.md), "What the driver writes itself"). On Windows 98 SE and ME, where Windows keeps the driver on the controller after the failed start, the item also shows the driver's log. On Windows 2000 and later, the record is what is shown when a Plug and Play start fails and Windows removes the driver, while a controller that the RDC USB 2.0 driver could not start in CoreAdd stays started in Windows and its door can serve the driver's shared log. A controller that is disabled is listed the same way, with its own code.
+A controller that the RDC USB driver or the RDC USB 2.0 driver has not started, as one Device Manager shows at Code 10, is listed too, as `not started (Code 10)` after its name and driver, with no root hub. Its "Driver log" item, its details and the report show why the last start failed: the step, the status, the register window and the interrupt Windows gave it, and the driver's version, which the driver keeps in the controller's driver key (`RdcUsbStartFailure`, [Settings](settings.md), "What the driver writes itself").
+
+On Windows 98 SE and ME, where Windows keeps the driver on the controller after the failed start, the item also shows the driver's log. On Windows 2000 and later, Windows removes the driver from a controller whose start failed, and the item shows the record. On Windows 98 SE and ME, a controller whose start the USB 2.0 driver put off until later in the boot, and then could not finish, stays started in Windows, and the item shows the driver's log. A controller that is disabled is listed the same way, with its own code.
 
 "Thunderbolt and USB4" holds each controller driven by `rdcucm`. Its line gives the controller's Device Manager name, the connection manager's state in brackets and its stage, with "(not confirmed: eject unavailable)" or "(not current)" where one of these applies. A controller whose driver has not published its device list says so. With no such controller, the item reads "(no Thunderbolt or USB4 controller driven by rdcucm)".
 
@@ -44,7 +50,11 @@ Under a Thunderbolt or USB4 controller:
 
 For a controller, the details begin "USB host controller (rdcuxhci)", or with the other driver's name in the brackets as its row shows it. Below are the door it was opened through, its root ports, its root hub, for an xHCI controller its "Specification:" line, and a "Device Manager entry" block: Description, Instance ID, Hardware ID, Driver, Driver key, Version, INF file, Matching ID, Provider, Status, Problem code and, where the system records them, Removable and PCI location. The entry ends with the memory and I/O ranges, the IRQ and, on Windows 2000 and later, the bus numbers Windows gave it. A device with a problem code also shows what it asked for.
 
-"Specification:" gives the version of the xHCI specification the controller says it follows, as `xHCI 0.96`, `xHCI 1.00`, `xHCI 1.10` or `xHCI 1.20`, as `rdcuxhci` read it when it started the controller. Where the test build's `RdcUsbQemuHciVersion` made the driver take another version, the line gives both: `xHCI 0.96 (set by RdcUsbQemuHciVersion; the controller reports xHCI 1.00)`. A controller that answers FFFFh is not decoding, and the line says so. The driver gives the version at logging levels 1 and 2; at Off the line says it is not known. For an xHCI controller another driver runs, the line says the version is not known and, when the Tree can read its name, names that driver: the Tree cannot read the controller's registers itself. Save Report carries the same line.
+"Specification:" gives the version of the xHCI specification the controller says it follows, as `xHCI 0.96`, `xHCI 1.00`, `xHCI 1.10` or `xHCI 1.20`, as `rdcuxhci` read it when it started the controller.
+
+Where the test build's `RdcUsbQemuHciVersion` made the driver take another version, the line gives both: `xHCI 0.96 (set by RdcUsbQemuHciVersion; the controller reports xHCI 1.00)`.
+
+A controller that answers FFFFh is not decoding, and the line says so. The driver gives the version at logging levels 1 and 2; at Off the line says it is not known. For an xHCI controller another driver runs, the line says the version is not known and, when the Tree can read its name, names that driver: the Tree cannot read the controller's registers itself. Save Report carries the same line.
 
 For a USB port, the details give its connection state, its speed, what the port supports, the address, VID:PID, class, manufacturer, product, serial number, configuration, maximum power, open pipes and driver key. A storage device under `rdcuxhci` also shows "Transport:", the transport the controller chose for it, and a note where Windows bound the drive to another driver and what to do. A device's details end with its "Device Manager entry" block as for a controller. The device's "Safely Remove:" line says whether it can be stopped here, and "Devices that stop with it:" lists what stops with it.
 
@@ -76,11 +86,30 @@ The tool's icon sits in the notification area, beside the clock.
 - Double-click it to open the window. While the icon is red, the window opens on the device that turned it red.
 - Right-click it for "Open", "Settings...", "About", "Quick save (report + snapshot)" and "Exit".
 
-The icon says when a Thunderbolt or USB4 device is connected, is waiting to be approved, could not be approved or was disconnected, and when a controller stops answering. These are balloons on Windows ME, 2000 and later, and in the icon's tooltip on Windows 98 SE. Sleep, hibernation and a stop of a controller are not reported as the controller not answering; a controller that does not start again after a sleep is. Windows 98 SE has no balloons, so the tool shows a pop-up of its own beside the icon in their place, for each event a balloon reports elsewhere and for the outcome of a removal started from the icon. The pop-up takes no focus; it closes after 10 seconds, or by its close box or a right click; a click on it does what a click on a balloon does; several wait their turn.
+The icon says when a Thunderbolt or USB4 device is connected, is waiting to be approved, could not be approved or was disconnected, and when a controller stops answering. These are balloons on Windows ME, 2000 and later, and in the icon's tooltip on Windows 98 SE.
+
+Sleep, hibernation and a stop of a controller are not reported as the controller not answering; a controller that does not start again after a sleep is.
+
+Windows 98 SE has no balloons, so the tool shows a pop-up of its own beside the icon in their place, for each event a balloon reports elsewhere and for the outcome of a removal started from the icon. The pop-up takes no focus; it closes after 10 seconds, or by its close box or a right click; a click on it does what a click on a balloon does; several wait their turn.
 
 The icon turns red while one of these holds: a controller that stopped answering, a Thunderbolt or USB4 device awaiting approval, a USB 3 device below USB 3 speed, or a High Speed device behind a Full Speed hub. The tooltip names the first.
 
-"Warn when a device can run faster" is on by default on every Windows: Windows' own "can perform faster" notices do not appear under `rdcuxhci.sys`. A USB 3 device that runs slower than it can on a controller `rdcuxhci.sys` drives - on a USB 2.0 port, behind a USB 2.0 hub, fallen back to USB 2.0 in a USB 3 port, or a 10 Gbit/s device at 5 Gbit/s - or a High Speed device at Full Speed behind a Full Speed hub (one not itself behind a High Speed hub), is named in a balloon (the tooltip on Windows 98 SE). The icon turns red until every such device is reconnected at its speed or removed, except a 10 Gbit/s device at 5 Gbit/s, which is counted without turning it red. A hub is never listed itself. A click on the balloon gives each device's port and hub, the speed it runs at and the speed it can, and what to try; a click opens nothing on Windows 2000, whose balloon says to click the icon instead. View and the Settings window turn this notice on and off for you; the installer's box for the same notice sets it for the computer, and your own choice overrides that.
+"Warn when a device can run faster" is on by default on every Windows: Windows' own "can perform faster" notices do not appear under `rdcuxhci.sys`.
+
+The following devices are named in a balloon (the tooltip on Windows 98 SE).
+
+- A USB 3 device that runs slower than it can on a controller `rdcuxhci.sys` drives
+  - on a USB 2.0 port
+  - behind a USB 2.0 hub
+  - fallen back to USB 2.0 in a USB 3 port
+  - or a 10 Gbit/s device at 5 Gbit/s
+- A High Speed device at Full Speed behind a Full Speed hub (one not itself behind a High Speed hub).
+
+The icon turns red until every such device is reconnected at its speed or removed, except a 10 Gbit/s device at 5 Gbit/s, which is counted without turning it red.
+
+A hub is never listed itself.
+
+A click on the balloon gives each device's port and hub, the speed it runs at and the speed it can, and what to try; a click opens nothing on Windows 2000, whose balloon says to click the icon instead. View and the Settings window turn this notice on and off for you; the installer's box for the same notice sets it for the computer, and your own choice overrides that.
 
 By default only the ports `rdcuxhci.sys` runs are watched. "Watch Windows' own USB ports too" in View and the Settings window turns the watch on for Windows' own USB ports; it is off by default. The tool then asks such a device for its BOS descriptor through Windows' hub driver, once per plug, and only when it says USB 2.10 or later; a device that declares SuperSpeed there is listed with "Connect it to a USB 3 port of this computer." Where Windows' hub driver does not give the descriptor, nothing is said. On Windows 98 SE the tool reads no port of Windows' own USB controllers, so the option does nothing there.
 
@@ -133,12 +162,13 @@ The tunnel also stays up when the Thunderbolt driver does not know which of its 
 
 View > Settings... opens the settings window, whose caption is "RDC USB Settings". A right click on a USB controller driven by `rdcuxhci` or `rdcuehci`, on a Thunderbolt or USB4 controller, or on any of their Driver logs also opens it, on that controller's tab, and so does the icon's menu.
 
-The "USB", "Thunderbolt / USB4" and "USB 2.0 and 1.1" tabs are shown only where their driver runs a controller; the "RDC USB Tree" tab is always there:
+The Settings window shows the tabs that have settings for this computer. The "RDC USB Tree" tab is always there.
 
-1. "USB": the RDC USB driver's settings, `rdcuxhci`.
-2. "Thunderbolt / USB4": the Thunderbolt and USB4 driver's settings, `rdcucm`.
-3. "USB 2.0 and 1.1": the USB 2.0 controller driver's settings, `rdcuehci` (on Windows 95 and NT 3.1 to 4.0 it also runs USB 1.1 controllers; on NT 3.5 to 4.0 the tab is not shown, and on NT 3.1 the Tree does not start, as "On Windows NT 3.1 to 4.0 and Windows 95" below says). Its values are read and written in each of its controllers' own driver keys, where its INFs write them and the driver reads them first; the machine-wide key is read for the Now column where a controller's key holds no usable number, and is not written. Its logging level is set in the Logging level window. On a computer whose only RDC controllers are USB 2.0 and 1.1 ones, this is the one driver tab.
-4. "RDC USB Tree": the tool's own settings, for you alone, each in force at once. These are "Start at login", "Warn when a device is removed unexpectedly" (Windows 2000 and later), "Warn when a device can run faster", "Watch Windows' own USB ports too", "USB drive notices", "Warn when a USB port is put on hold", "Quick-save hotkey:" and "Sound when a quick save ends".
+1. "USB": xHCI, UAS and installed NT boot settings.
+2. "Thunderbolt / USB4": connection manager, VxD port filter and safe-removal mark service settings, where installed.
+3. "USB 2.0 and 1.1" shows `rdcuehci` settings. See [USB 2.0 controller settings](settings-ehci.md) for the key precedence on each system.
+4. "Network adapters": MTU or startup wait settings for recognized RDC adapters. Use "Applies to" to select an adapter.
+5. "RDC USB Tree": the tool's own settings, for you alone, each in force at once. These are "Start at login", "Warn when a device is removed unexpectedly" (Windows 2000 and later), "Warn when a device can run faster", "Watch Windows' own USB ports too", "USB drive notices", "Warn when a USB port is put on hold", "Quick-save hotkey:" and "Sound when a quick save ends".
 
 The driver tabs list the settings in three columns:
 
@@ -152,7 +182,15 @@ The list shows the common settings. Tick "Show advanced settings" for the rest, 
 
 "Find:" narrows the list as you type. A setting is shown when its name, its description or one of its choices holds the text, and while you search the advanced settings are included too; the heading then reads "Showing every setting that matches, advanced ones too." A change hidden by Find is still applied by Apply, and the heading says so.
 
-"Applies to:" chooses the controllers an ordinary driver setting is written to: every one (the default), or one of them, named with its manufacturer, PCI ID and location. The value is written where the drivers read it: into the machine-wide key `HKLM\System\CurrentControlSet\Services\RdcUsb`, where a value is set there and wins for every controller, else into each controller's own driver key. One controller's own value can be set only while no machine-wide value is set. On the "USB 2.0 and 1.1" tab the rule is the driver's own: each value is written into the controllers' driver keys alone, which `rdcuehci` reads first, and a machine-wide value is only shown where a controller's key holds no usable number, so it never stops one controller's value from being set.
+For a controller row, "Applies to:" lists the controllers named by
+manufacturer, PCI ID and location. On NT 3.1 to 4.0 ordinary xHCI and CM
+rows write the machine-wide `HKLM\System\CurrentControlSet\Services\RdcUsb`
+key. On later systems a setting already present in that key also takes
+precedence for xHCI and CM. Other xHCI and CM settings use each controller's
+key. On legacy NT, Tree offers the ordinary EHCI machine fallback after
+a complete walk finds no controller bound to rdcuehci. Tree declines
+an edit if it cannot resolve a hosted controller's driver key or the host
+can replay its defaults. Logging level writes the machine-wide EHCI setting.
 
 These settings are not written by that rule:
 
@@ -174,7 +212,7 @@ View > Logging level... shows how much each of the three drivers records in its 
 
 The levels are the same for every driver: 0 (off), 1 (normal, the default: the log and the counters, and for `rdcuxhci` the port status changes and the port registers in the snapshot) and 2 (diagnostic: adds memory addresses, for a maintainer's report). A value above 2 is read as 2.
 
-`rdcuxhci`'s and `rdcuehci`'s level is the `RdcUsbLogVerbosity` value in each of their USB controllers' driver keys; the Thunderbolt driver's is `RdcUsbCmLogVerbosity` in its controller's driver key. Each driver reads the same value first from `HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide key, and a value there wins for every controller. A machine-wide `RdcUsbLogVerbosity` is read by both USB controller drivers, so setting it for one sets it for the other, and the window says so. `rdcuehci` keeps one level for all its controllers: the one started last sets it. Choose a level for either driver and click Set; a value out of range is never written. Where a machine-wide value is set, Set writes that one and leaves the devices' own values as they are.
+`rdcuxhci`'s and `rdcuehci`'s level is the `RdcUsbLogVerbosity` value in each of their USB controllers' driver keys; the Thunderbolt driver's is `RdcUsbCmLogVerbosity` in its controller's driver key. Each driver reads the same value first from `HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide key, and a value there wins for every controller. A machine-wide `RdcUsbLogVerbosity` is read by both USB controller drivers, so setting it for one sets it for the other, and the window says so. `rdcuehci` keeps one level for all its controllers: the one started last sets it. Choose a level for either driver and click Set; a value out of range is never written. Where a machine-wide value is set, Set writes that one and leaves the devices' own values as they are. On NT 3.1 to 4.0, Set creates the rdcuehci machine-wide logging value when needed.
 
 On Windows 98 SE and ME, and for an administrator, Set writes the values at once. On Windows 2000 to 10 without administrator rights the button reads "Set as administrator..." and asks for them for that one change. If you cancel, nothing is changed.
 
@@ -195,7 +233,18 @@ Each part is on the disk before the next is read, so a controller that does not 
 
 Under each USB device, the device tree also lists the values of its driver key and of the driver keys of the entries Windows made below it, whatever driver each has: the device's functions and interfaces, and the entries their drivers made in turn, up to four levels below the USB device. A hub's own key is listed, and the devices on its ports are listed under their own ports. Every value is listed with its name, type and size, and with its data: numbers in decimal and hex, text as text up to 512 characters, and other data in hex, the first 256 bytes.
 
-The data of a value is left out when its name, case ignored, holds KEY, PASSWORD, PASSWD, PASSPHRASE, PWD, SECRET, CREDENTIAL, PSK, TOKEN, LICENSE, SSID, PIN, PINCODE, WPAPSK, or PIN and CODE with one or more characters that are not letters between them: at the start of a word (or anywhere in a word written in capitals alone), with nothing after it but, in this order and each only if there: an S; digits or other characters that are not letters; one of the words HASH, HASHES, HEX, VALUE, MATERIAL or LIST, with an S or none; and digits or other characters that are not letters. A letter here is an ASCII letter, A to Z or a to z, and a name's words are split at each character that is not a letter and where a small letter is followed by a capital. A name that is, whole, HotKey or ShortcutKey, with an S or none, is shown. The test goes by the name alone: data stored under any other name, or inside other data, is shown. Setup's log is copied as it is, without this leaving out. Read the report before you share it.
+The data of a value is left out when its name, case ignored, holds KEY, PASSWORD, PASSWD, PASSPHRASE, PWD, SECRET, CREDENTIAL, PSK, TOKEN, LICENSE, SSID, PIN, PINCODE, WPAPSK, or PIN and CODE with one or more characters that are not letters between them. The match is at the start of a word (or anywhere in a word written in capitals alone). A letter here is an ASCII letter, A to Z or a to z, and a name's words are split at each character that is not a letter and where a small letter is followed by a capital.
+
+The match can be followed only by these optional suffixes, in this order.
+
+1. An S.
+2. Digits or other characters that are not letters.
+3. One of the words HASH, HASHES, HEX, VALUE, MATERIAL or LIST, with an S or none.
+4. Digits or other characters that are not letters.
+
+A name that is, whole, HotKey or ShortcutKey, with an S or none, is shown.
+
+The filter checks the value name alone. Data stored under any other name, or inside other data, is shown. Setup's log is copied without filtering. Read the report before you share it.
 
 The report is made by a separate run of the tool, so the window stays usable and File > Save Report is grey until it ends. The run stops after 10 minutes, and when Setup asks the tool to close.
 
@@ -219,7 +268,7 @@ For each Thunderbolt or USB4 controller it writes that controller's connection m
 - `NAME.CTn`: the state, as text.
 - `NAME.CBn`: the same state, raw, for the maintainer.
 
-`NAME` is made from the date and time, for example `3141022A` for 14 March at 10:22. An earlier set is never overwritten. The tool also writes the settings beside the snapshot as `RDCUSET.TXT`.
+`NAME` is made from the date and time, for example `3141022A` for 14 March at 10:22. An earlier set is never overwritten. The tool also writes the settings and logging levels beside the snapshot as `RDCUSET.TXT`. Both settings reports include stored internal and test-build inputs with their registry paths.
 
 With no controller driven by `rdcuxhci.sys`, the tool says there is nothing to take a snapshot of.
 
@@ -244,8 +293,10 @@ On these systems the drivers run under rdc-winwdm, which is installed first. The
 
 - **Windows NT 3.51, NT 4.0 and Windows 95.** The window, the report and the snapshot are as on the other systems. The icon is in the notification area on NT 4.0 and Windows 95, with the tool's own pop-ups in place of balloons, as on Windows 98 SE. NT 3.51 has no notification area: the Tree opens its window instead, also when it is started with `/tray`.
 - **Windows NT 3.5.** The window needs NT 3.51 or later: started plainly, the Tree says so. `/report`, `/devices` and the snapshot run.
-- **Windows NT 3.1.** This version of the Tree does not start there.
-- **What is not there.** A device's resources and the restart of a controller. On NT 3.5 to 4.0 also the drivers' rows of the Settings window and their logging levels, since the Tree does not find the drivers' keys there; the report says "Driver key: not read on this version of Windows." for each device. On NT 3.5 to 4.0 a USB stick or disk is offered for stopping where rdc-winwdm's list says which device is a disk; an rdc-winwdm whose list does not say so leaves each listed with "no disk on it". On Windows 95 a stick or disk is offered where its disk is one of the devices rdc-winwdm runs, and listed with "no disk on it" where it is not.
+- **Windows NT 3.1.** Use `RDCUTR31.EXE` from the full package. It uses the early Tree interface.
+- Device resources and controller restart are unavailable. On NT 3.1 to 4.0, Tree resolves hosted PCI location keys from the host tree or the matching live controller inventory. Its reports show unresolved controllers and both EHCI setting sources. Hosted USB child settings require the exact key from the host.
+
+  On NT 3.5 to 4.0 a USB stick or disk is offered for stopping where rdc-winwdm's list says which device is a disk; an rdc-winwdm whose list does not say so leaves each listed with "no disk on it". On Windows 95 a stick or disk is offered where its disk is one of the devices rdc-winwdm runs, and listed with "no disk on it" where it is not.
 
 ## Firmware tables
 
@@ -254,3 +305,17 @@ File > Save Firmware Tables... writes this computer's firmware (ACPI) tables in 
 On Windows 98 SE and ME the RDC USB driver reads the tables from memory when you save them, the DSDT and every SSDT included; `RdcUsbAcpiTables` 0 turns this off. Where the `rdcucm` driver runs, the copies it read at its start are saved too where they differ.
 
 The MSDM and SLIC tables hold this computer's Windows licence data. They are never saved: `TABLES.TXT` lists each by its header alone. The files are your computer's own firmware; send them only if you choose to.
+
+The Class drivers tab lists settings for recognized class bindings, including the shared usbstor cap for a recognized RDC UAS drive on Windows 98, ME and Windows 2000 and later. Settings and the saved reports identify the cap by VID/PID.
+See [Class drivers in USB Tree](settings.md#class-drivers-in-usb-tree)
+for their registry paths.
+
+Both saved reports include the optional UAC1 test driver's stored
+`RdcUsbAudioRealtime`, `RdcUsbAudioVolAboveZero` and
+`RdcUsbAudioFailOnTimeout` values when applicable. Its diagnostic
+records include `RdcUsbAudioFailed`, `RdcUsbAudioM0Stage`,
+`RdcUsbAudioM0Status`, `RdcUsbAudioM0Config`, `RdcUsbAudioM0Parse`,
+`RdcUsbAudioBuild`, `RdcUsbAudioUsbStats`, `RdcUsbAudioUsbStatsIn`,
+`RdcUsbAudioStreams`, `RdcUsbAudioWaits`, `RdcUsbAudioVolMap`,
+`RdcUsbAudioVolMapC` and its pair suffixes, `RdcUsbAudioName`,
+`RdcUsbAudioNameStatus` and `RdcUsbAudioNameDevnode`.

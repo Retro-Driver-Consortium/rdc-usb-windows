@@ -49,7 +49,11 @@ typedef struct _INST_ENV {
                                of this start says is a known build, 2
                                every one a known build (record 32
                                section 12.8.11)                         */
+    unsigned long Build;    /* Windows build, or 0 if unread           */
 } INST_ENV;
+
+#define INST_SERIAL_FOREIGN_IS " from another installation is present; the serial driver was not updated\n"
+#define INST_SERIAL_FOREIGN "rdcusrpd.vxd" INST_SERIAL_FOREIGN_IS
 
 /* ---- strings ---------------------------------------------------------------- */
 
@@ -1515,11 +1519,6 @@ int inst_busy_retry(INST_U32 error, int tries);
  * group, a member that joined later included). */
 int inst_busy_spent(const int *tries, int n);
 
-/* The device list's capacity after cap entries filled it: twice cap, at
- * most max; cap itself when cap is max already or not positive (the
- * list is full: the scan says so and changes nothing). The NT scan
- * starts at INST_DEV_CAP_FIRST and grows to INST_DEV_CAP_NT; 98 SE and
- * ME stay at the first. */
 /* A typed or pasted number (a range setting's box): 1 when text is one
  * or more decimal digits and nothing else, and fits 32 bits (*v the
  * number); 0 otherwise ("12abc", "abc", "", 4294967296). */
@@ -1527,7 +1526,19 @@ int inst_parse_dec(const char *text, INST_U32 *v);
 
 #define INST_DEV_CAP_FIRST      1536
 #define INST_DEV_CAP_NT         16384
+
+/* The device list's capacity after cap entries filled it: twice cap, at
+ * most max; cap itself when cap is max already or not positive. The NT
+ * scan starts at INST_DEV_CAP_FIRST and grows to INST_DEV_CAP_NT; 98 SE
+ * and ME stay at the first. */
 int inst_dev_cap_next(int cap, int max);
+
+/* Make room for entry count (zero-based), of size bytes. Start at first
+ * for a NULL list or nonpositive capacity, then grow up to max. first
+ * and size must be positive. Return 1 when there is room, 0 when full,
+ * or -1 when allocation fails. On 0 or -1, list and capacity are kept. */
+int inst_dev_room(void **list, int *cap, int count, int first, int max,
+                  size_t size);
 
 /* A parent's job and the devices below it (98 SE update over 3.0.0.0 with
  * an external hub: the root hub's reinstall restarted it, its
@@ -3636,8 +3647,15 @@ int inst_dev_canon(const char *hw, size_t hwBytes, const char *compat,
 #define INST_NAME_CLEAR     2   /* FriendlyName removed                     */
 /* A disconnected node's recorded name is retained during an install. */
 int inst_name_visit(int uninstall, int present);
+/* x98State describes the legacy Names value for an adopted xHCI devnode. */
+#define INST_NAME_X98_OFF      0
+#define INST_NAME_X98_ABSENT   1
+#define INST_NAME_X98_READ     2
+#define INST_NAME_X98_UNREAD   3
+#define INST_NAME_X98_ABSENT_EXACT 4
 int inst_name_action(int ours, const char *canon, const char *current,
-                     const char *recorded, int *record);
+                     const char *recorded, int x98State,
+                     const char *x98Recorded, int *record);
 
 /* ---- the upgrade's changed-settings list (design record 0002, section 6.5) ---- */
 

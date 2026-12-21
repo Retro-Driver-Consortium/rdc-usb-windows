@@ -62,6 +62,135 @@ static void value(HKEY key, const char *name, char *data)
     data[strcspn(data, "\r\n\t")] = 0;
 }
 
+static int open_serial_port(const char *name)
+{
+    char path[16];
+    HANDLE handle;
+    if (_strnicmp(name, "COM", 3) || !name[3] || strlen(name) > 6 ||
+        strspn(name + 3, "0123456789") != strlen(name + 3)) return 0;
+    sprintf(path, "\\\\.\\%s", name);
+    handle = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(handle);
+    return 1;
+}
+
+static int device_family(const char *id, const char *family);
+static const char serial_parent[] = "USB\\VID_0403&PID_6001";
+static const char serial_child[] = "RDCUSER\\PORT";
+
+static unsigned nt_serial_port(void)
+{
+    HDEVINFO list;
+    SP_DEVINFO_DATA node;
+    HKEY key;
+    DWORD i, size, kind;
+    LONG error;
+    char id[MAX_PATH], name[MAX_PATH], receipt[2 * MAX_PATH];
+    int parent, opened = 0;
+
+    list = SetupDiGetClassDevsA(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (list == INVALID_HANDLE_VALUE) return 2;
+    node.cbSize = sizeof(node);
+    for (i = 0; SetupDiEnumDeviceInfo(list, i, &node); ++i) {
+        if (!SetupDiGetDeviceInstanceIdA(list, &node, id, sizeof(id), NULL)) continue;
+        parent = device_family(id, serial_parent);
+        if (!parent && !device_family(id, serial_child)) continue;
+        *name = 0;
+        key = SetupDiOpenDevRegKey(list, &node, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (key == INVALID_HANDLE_VALUE) {
+            error = GetLastError();
+            if (error == ERROR_KEY_DOES_NOT_EXIST) error = ERROR_FILE_NOT_FOUND;
+        } else {
+            size = sizeof(name) - 1;
+            error = RegQueryValueExA(key, "PortName", NULL, &kind, (BYTE *)name, &size);
+            if (error == ERROR_SUCCESS) name[size] = 0;
+            RegCloseKey(key);
+        }
+        if (parent) {
+            if (error == ERROR_SUCCESS || error == ERROR_FILE_NOT_FOUND) {
+                sprintf(receipt, "serial parent port-name %s %s", id,
+                        error == ERROR_FILE_NOT_FOUND ? "absent" : "present");
+                say(receipt);
+            }
+        } else if (error == ERROR_SUCCESS && kind == REG_SZ && open_serial_port(name)) {
+            sprintf(receipt, "serial opened %s %s", id, name);
+            say(receipt);
+            opened = 1;
+        }
+    }
+    SetupDiDestroyDeviceInfoList(list);
+    return opened ? 0 : 1;
+}
+
+/* 9x removal requires both the enumerator and the VCOMM registration gone. */
+static unsigned serial_port(int removed)
+{
+    static const char children[] = "Enum\\RDCUSER\\PORT";
+    static const char ports[] = "System\\CurrentControlSet\\Services\\Class\\Ports";
+    char key[MAX_PATH], entry[MAX_PATH], child[MAX_PATH], driver[MAX_PATH];
+    char name[MAX_PATH], path[MAX_PATH], receipt[MAX_PATH];
+    HKEY parent, port, node;
+    LONG error;
+    DWORD i;
+    int opened = 0;
+
+    if (!nine) return removed ? 2 : nt_serial_port();
+    if (removed) {
+        error = RegOpenKeyExA(HKEY_LOCAL_MACHINE, children, 0, KEY_READ, &parent);
+        if (error == ERROR_SUCCESS) {
+            error = RegEnumKeyA(parent, 0, entry, sizeof(entry));
+            RegCloseKey(parent);
+            if (error != ERROR_NO_MORE_ITEMS) return 1;
+        } else if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            return 2;
+        }
+    }
+    sprintf(path, "%s\\SYSTEM\\RDCUSRPD.VXD", windows);
+    if (removed) {
+        if (exists(path)) return 1;
+        error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return 2;
+    } else {
+        destination(receipt, "RDCUSRPD.VXD");
+        if (!CopyFileA(path, receipt, FALSE)) return 2;
+    }
+    error = RegOpenKeyExA(HKEY_LOCAL_MACHINE, ports, 0, KEY_READ, &parent);
+    if (error != ERROR_SUCCESS) {
+        return removed && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? 0 : 2;
+    }
+    for (i = 0; (error = RegEnumKeyA(parent, i, entry, sizeof(entry))) == ERROR_SUCCESS; ++i) {
+        if (RegOpenKeyExA(parent, entry, 0, KEY_READ, &port) != ERROR_SUCCESS) break;
+        value(port, "PortDriver", driver);
+        value(port, "PortName", name);
+        RegCloseKey(port);
+        if (lstrcmpiA(driver, "rdcusrpd.vxd")) continue;
+        if (removed) break;
+        if (!name[0] && strlen(entry) < sizeof(key) - sizeof("Ports\\")) {
+            sprintf(key, "Ports\\%s", entry);
+            if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, children, 0, KEY_READ, &node) == ERROR_SUCCESS) {
+                DWORD j;
+                for (j = 0; RegEnumKeyA(node, j, child, sizeof(child)) == ERROR_SUCCESS; ++j) {
+                    HKEY instance;
+                    if (RegOpenKeyExA(node, child, 0, KEY_READ, &instance) != ERROR_SUCCESS) continue;
+                    value(instance, "Driver", driver);
+                    if (!lstrcmpiA(driver, key)) value(instance, "PortName", name);
+                    RegCloseKey(instance);
+                    if (name[0]) break;
+                }
+                RegCloseKey(node);
+            }
+        }
+        if (open_serial_port(name)) {
+            sprintf(receipt, "serial opened %s", name);
+            say(receipt);
+            opened = 1;
+        }
+    }
+    RegCloseKey(parent);
+    return error == ERROR_NO_MORE_ITEMS && (removed || opened) ? 0 : 1;
+}
+
 static void inf_file(const char *name, char *path)
 {
     *path = 0;
@@ -188,6 +317,7 @@ static int fixture(const char *id)
         "RDCUMS\\GENDISK", "RDCUUAS\\IOSDISK", "USB\\VID_174C&PID_5106"
     };
     unsigned i;
+    if (!nine && (device_family(id, serial_parent) || device_family(id, serial_child))) return 1;
     for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
         if (prefix(id, ids[i])) return 1;
     return 0;
@@ -225,6 +355,8 @@ static int snapshot(char tag)
     char driver[MAX_PATH], inf[MAX_PATH], infpath[MAX_PATH], image[MAX_PATH], ib[16], sb[16];
     char cls[MAX_PATH * 2];
     int ok = 0, is_live;
+    DWORD error;
+    char note[80];
     cfg = LoadLibraryA("cfgmgr32.dll");
     if (!cfg) return 0;
     status = (NODE_STATUS)GetProcAddress(cfg, "CM_Get_DevNode_Status");
@@ -237,7 +369,11 @@ static int snapshot(char tag)
     if (!out) goto done;
     node.cbSize = sizeof(node);
     for (i = 0; SetupDiEnumDeviceInfo(list, i, &node); ++i) {
-        if (!SetupDiGetDeviceInstanceIdA(list, &node, id, sizeof(id), NULL)) break;
+        if (!SetupDiGetDeviceInstanceIdA(list, &node, id, sizeof(id), NULL)) {
+            sprintf(note, "snapshot node %lu id error %lu", i, GetLastError());
+            say(note);
+            break;
+        }
         state = 0;
         problem = 255;
         /* Normal lookup excludes registry-only devnodes. */
@@ -278,7 +414,12 @@ static int snapshot(char tag)
         fprintf(out, "node\t%s\t%d\t%08lX\t%lu\t%s\t%s\t%s\t%s\t%s\n",
                 id, is_live, state, problem, service, infpath, image, ib, sb);
     }
-    ok = GetLastError() == ERROR_NO_MORE_ITEMS;
+    error = GetLastError();
+    ok = error == ERROR_NO_MORE_ITEMS;
+    if (!ok) {
+        sprintf(note, "snapshot stopped at %lu error %lu", i, error);
+        say(note);
+    }
     if (ok) fputs("complete\n", out);
     if (fclose(out)) ok = 0;
 done:
@@ -319,7 +460,11 @@ static int read_disk(const char *role, char tag)
 static int bind_previous(const char *id, const char *inf, int manual)
 {
     HDEVINFO list;
-    SP_DEVINFO_DATA node;
+    SP_DEVINFO_DATA node, serial_node;
+    HDEVINFO serial_list = INVALID_HANDLE_VALUE, target;
+    SP_DEVINFO_DATA *selected;
+    GUID guid;
+    char klass[MAX_PATH], guid_text[40];
     SP_DEVINSTALL_PARAMS_A params;
     SP_DRVINFO_DATA_A driver;
     char instance[512];
@@ -333,24 +478,55 @@ static int bind_previous(const char *id, const char *inf, int manual)
     for (i = 0; SetupDiEnumDeviceInfo(list, i, &node); ++i) {
         if (!SetupDiGetDeviceInstanceIdA(list, &node, instance, sizeof(instance), NULL) ||
             !prefix(instance, id)) continue;
+        selected = &node;
+        target = list;
+        /* The manual serial model cannot rank against FTDI IDs. An
+         * unclassified adapter needs the INF's class for that selection. */
+        if (!nine && manual && device_family(instance, serial_parent)) {
+            if (!SetupDiGetINFClassA(inf, &guid, klass, sizeof(klass), NULL)) {
+                failed = 1;
+                continue;
+            }
+            if (memcmp(&node.ClassGuid, &guid, sizeof(guid))) {
+                sprintf(guid_text, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+                        guid.Data1, guid.Data2, guid.Data3, guid.Data4[0], guid.Data4[1],
+                        guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5],
+                        guid.Data4[6], guid.Data4[7]);
+                serial_list = SetupDiCreateDeviceInfoList(NULL, NULL);
+                serial_node.cbSize = sizeof(serial_node);
+                if (serial_list == INVALID_HANDLE_VALUE ||
+                    !SetupDiSetDeviceRegistryPropertyA(list, &node, SPDRP_CLASSGUID,
+                                                       (BYTE *)guid_text, (DWORD)strlen(guid_text) + 1) ||
+                    !SetupDiOpenDeviceInfoA(serial_list, instance, NULL, 0, &serial_node)) {
+                    sprintf(line, "bind step serial class failed %lu", GetLastError());
+                    say(line);
+                    if (serial_list != INVALID_HANDLE_VALUE)
+                        SetupDiDestroyDeviceInfoList(serial_list);
+                    failed = 1;
+                    continue;
+                }
+                target = serial_list;
+                selected = &serial_node;
+            }
+        }
         ZeroMemory(&params, sizeof(params));
         params.cbSize = sizeof(params);
-        if (!SetupDiGetDeviceInstallParamsA(list, &node, &params)) {
+        if (!SetupDiGetDeviceInstallParamsA(target, selected, &params)) {
             failed = 1;
-            continue;
+            goto next;
         }
         params.Flags |= DI_ENUMSINGLEINF;
         /* XP MIDI's decorated INF offers only the manual model. */
         if (manual) params.FlagsEx |= DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
         strcpy(params.DriverPath, inf);
-        if (!SetupDiSetDeviceInstallParamsA(list, &node, &params) ||
-            !SetupDiBuildDriverInfoList(list, &node, list_type)) {
+        if (!SetupDiSetDeviceInstallParamsA(target, selected, &params) ||
+            !SetupDiBuildDriverInfoList(target, selected, list_type)) {
             failed = 1;
-            continue;
+            goto next;
         }
         ZeroMemory(&driver, sizeof(driver));
         driver.cbSize = sizeof(driver);
-        if (!SetupDiEnumDriverInfoA(list, &node, list_type, 0, &driver)) {
+        if (!SetupDiEnumDriverInfoA(target, selected, list_type, 0, &driver)) {
             sprintf(line, "bind step EnumDriverInfo failed %lu", GetLastError());
             say(line);
             sprintf(line, "bind failed %lu", GetLastError());
@@ -363,18 +539,18 @@ static int bind_previous(const char *id, const char *inf, int manual)
             say(line);
             ZeroMemory(&detail, sizeof(detail));
             detail.cbSize = sizeof(detail);
-            if (SetupDiGetDriverInfoDetailA(list, &node, &driver, &detail, sizeof(detail), NULL) ||
+            if (SetupDiGetDriverInfoDetailA(target, selected, &driver, &detail, sizeof(detail), NULL) ||
                 GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
                 sprintf(line, "bind inf %.180s", detail.InfFileName);
                 say(line);
             }
-            if (!SetupDiSetSelectedDriverA(list, &node, &driver)) {
+            if (!SetupDiSetSelectedDriverA(target, selected, &driver)) {
                 sprintf(line, "bind step SetSelectedDriver failed %lu", GetLastError());
                 say(line);
                 sprintf(line, "bind failed %lu", GetLastError());
                 say(line);
                 failed = 1;
-            } else if (!SetupDiCallClassInstaller(DIF_INSTALLDEVICE, list, &node)) {
+            } else if (!SetupDiCallClassInstaller(DIF_INSTALLDEVICE, target, selected)) {
                 sprintf(line, "bind step DIF_INSTALLDEVICE failed %lu", GetLastError());
                 say(line);
                 sprintf(line, "bind failed %lu", GetLastError());
@@ -383,10 +559,42 @@ static int bind_previous(const char *id, const char *inf, int manual)
             } else
                 ++bound;
         }
-        SetupDiDestroyDriverInfoList(list, &node, list_type);
+        SetupDiDestroyDriverInfoList(target, selected, list_type);
+next:
+        if (target != list) SetupDiDestroyDeviceInfoList(target);
     }
     SetupDiDestroyDeviceInfoList(list);
     return bound != 0 && !failed;
+}
+
+/* The install dialogs Windows XP leaves to the user, also after Setup
+ * has exited. The titles are the English system's. */
+static BOOL CALLBACK install_dialog(HWND window, LPARAM found)
+{
+    static const char *const titles[] = {
+        "Found New Hardware", "Hardware Installation", "Software Installation", "Insert Disk", "Files Needed"
+    };
+    char text[128];
+    unsigned i;
+    if (!IsWindowVisible(window) || !GetClassNameA(window, text, sizeof(text)) ||
+        strcmp(text, "#32770") || !GetWindowTextA(window, text, sizeof(text))) return TRUE;
+    for (i = 0; i < sizeof(titles) / sizeof(titles[0]); ++i)
+        if (!strncmp(text, titles[i], strlen(titles[i]))) *(int *)found = 1;
+    return TRUE;
+}
+
+/* Wait until no install dialog has been open for the quiet time. The
+ * host answers the dialogs. The limit only ends the wait. */
+static void install_idle(unsigned quiet, unsigned limit)
+{
+    unsigned idle = 0, passed;
+    for (passed = 0; passed < limit && idle < quiet; ++passed) {
+        int found = 0;
+        EnumWindows(install_dialog, (LPARAM)&found);
+        idle = found ? 0 : idle + 1;
+        Sleep(1000);
+    }
+    say(idle < quiet ? "install-dialog open" : "install-dialog idle");
 }
 
 static void focus_keyboard(HWND window)
@@ -679,7 +887,9 @@ int main(int argc, char **argv)
             say(message);
         }
         else if (!strcmp(line, "snapshot")) {
-            if (!snapshot(*arg)) break;
+            /* A device can leave while the list is read. Read it again. */
+            for (i = 0; !(code = (DWORD)snapshot(*arg)) && i < 5; ++i) Sleep(10000);
+            if (!code) break;
         } else if (!strcmp(line, "uas-state")) {
             if (!nine || (strcmp(arg, "read") && strcmp(arg, "wait"))) break;
             uas_state(!strcmp(arg, "wait"));
@@ -697,6 +907,10 @@ int main(int argc, char **argv)
             if (!p) break;
             *p++ = 0;
             if (!read_disk(arg, *p)) break;
+        } else if (!strcmp(line, "install-idle")) {
+            p = strchr(arg, ' ');
+            if (!p) break;
+            install_idle((unsigned)atoi(arg), (unsigned)atoi(p + 1));
         } else if (!strcmp(line, "keyboard")) keyboard();
         else if (!strcmp(line, "exec")) {
             command = strchr(arg, ' ');
@@ -707,6 +921,14 @@ int main(int argc, char **argv)
             sprintf(message, "exit %s %lu", arg, code);
             say(message);
             if (code == 999) break;
+        } else if (!strcmp(line, "serial-port")) {
+            if (strcmp(arg, "open") && (!nine || strcmp(arg, "removed"))) break;
+            if (!strcmp(arg, "open")) {
+                sprintf(message, "exit SEROPEN.TXT %u", serial_port(0));
+            } else {
+                sprintf(message, "exit SERGONE.TXT %u", serial_port(1));
+            }
+            say(message);
         } else if (!strcmp(line, "save")) {
             command = strchr(arg, ' ');
             if (!command) break;

@@ -757,6 +757,7 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
     ULONG maxPacket;
     ULONG pipeType;
     ULONG pipeIn;
+    ULONG wideIsoIn;
     ULONG kind;
     HCD_PERF_URB *perf;
 
@@ -765,6 +766,7 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
     maxPacket = 0;
     pipeType = 0;
     pipeIn = 0;
+    wideIsoIn = 0;
     XhciControllerLockAcquire(&hc->Core->Hc, &oldIrql);
     /* 35-T.6: read under the lock the containment sets it under, so a
      * request that passed hcd_urb.c's test as it was set is held too. */
@@ -823,6 +825,9 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         maxPacket = pipe->MaxPacketSize;
         pipeType = pipe->TransferType;
         pipeIn = pipe->Ep.DirectionIn ? 1UL : 0UL;
+        wideIsoIn = hc->StageEnabled && pipeIn &&
+                    pipeType == XHCI_PIPE_XFER_ISOCH &&
+                    pipe->Ep.MaxEsitPayload > RDCU_PAGE_SIZE;
         if (hc->PerfEnabled && pipeType == XHCI_PIPE_XFER_BULK) {
             kind = HcdPerfIuKind(pipeIn, pipe->StreamId, req->Length);
         }
@@ -870,6 +875,7 @@ NTSTATUS HcdIoSubmit(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         u->PipeType = pipeType;
         u->PumpOk = pumpCandidate && pipeType == XHCI_PIPE_XFER_BULK;
         u->PipeIn = pipeIn;
+        u->WideIsoIn = wideIsoIn;
         u->Limit = limit;
         u->X.Xfer.Context = u;
         u->X.Xfer.Complete = hcdUxDone;
@@ -932,6 +938,9 @@ static VOID hcdUxIsoCopyOut(PHCD_URB_XFER u, PUCHAR va)
 
     for (i = 0; i < u->X.Xfer.PacketCount && i < u->PacketRoom; i++) {
         p = &u->X.Xfer.Packets[i];
+        if (u->WideIsoIn && p->Status != RDCU_OK && p->Status != RDCU_E_SHORT) {
+            continue;
+        }
         n = (ULONG)p->Actual;
         if (!RdcuWsvcIsoSpan(u->PieceStart, u->Piece, (RDCU_WSVC_U32)p->Offset,
                              (RDCU_WSVC_U32)n, &off)) {
@@ -954,6 +963,9 @@ static ULONG hcdUxIsoCopied(PHCD_URB_XFER u)
     copied = 0;
     for (i = 0; i < u->X.Xfer.PacketCount && i < u->PacketRoom; i++) {
         p = &u->X.Xfer.Packets[i];
+        if (u->WideIsoIn && p->Status != RDCU_OK && p->Status != RDCU_E_SHORT) {
+            continue;
+        }
         if (RdcuWsvcIsoSpan(u->PieceStart, u->Piece, (RDCU_WSVC_U32)p->Offset,
                             (RDCU_WSVC_U32)p->Actual, &off)) {
             copied += (ULONG)p->Actual;
@@ -1289,6 +1301,28 @@ static VOID hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd)
     hcdUxEnd(u, usbd, u->Split.Done, HCD_UX_END_REFUSED, NULL);
 }
 
+/* Keep the staging copy authoritative even if the HAL can map the whole
+ * piece: an IN flush could copy stale bytes over it. IRQL: <= DISPATCH_LEVEL;
+ * no lock held. */
+static VOID hcdUxMapPiece(PHCD_URB_XFER u)
+{
+    PHCD_CONTROLLER hc;
+    PUCHAR va;
+
+    hc = u->Controller;
+    if (u->WideIsoIn) {
+        hcdUxBounceQueue(u);
+        return;
+    }
+    va = (PUCHAR)MmGetMdlVirtualAddress(u->Mdl) + u->PieceStart;
+    if (ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, u->Piece) > hc->MapRegisters ||
+        ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, u->Piece) > u->PageRoom) {
+        hcdUxBounceQueue(u);
+        return;
+    }
+    HcdDmaUxQueue(hc, u);
+}
+
 /*
  * The URB's next piece (section 6.2): a control, an isochronous or an
  * empty URB is one piece; a bulk or interrupt URB is cut by the split to
@@ -1309,7 +1343,6 @@ static VOID hcdUxPieceStart(PHCD_URB_XFER u)
     KIRQL raised;
     RDCU_WSVC_U32 piece;
     ULONG latched;
-    PUCHAR va;
     int last;
     int r;
 
@@ -1355,13 +1388,7 @@ static VOID hcdUxPieceStart(PHCD_URB_XFER u)
         KeLowerIrql(raised);
         return;
     }
-    va = (PUCHAR)MmGetMdlVirtualAddress(u->Mdl) + u->PieceStart;
-    if (ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, u->Piece) > hc->MapRegisters ||
-        ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, u->Piece) > u->PageRoom) {
-        hcdUxBounceQueue(u);
-        return;
-    }
-    HcdDmaUxQueue(hc, u);
+    hcdUxMapPiece(u);
 }
 
 /* The map's half done (hcd_dma.c): the piece's pages are in its page list

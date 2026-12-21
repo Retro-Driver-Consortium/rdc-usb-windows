@@ -404,6 +404,21 @@ static void test_system(void)
     CHECK_STR(line, "x", "a zero buffer is left alone");
 }
 
+static void test_version(void)
+{
+    static const char *const yes[] = { "1.6", "1.7", "1.10", "2.0", "1.6.1", "10.0" };
+    static const char *const no[] = { "1.5", "1.5.9", "0.9", "", "1", "1.", ".6", "v1.6",
+        "1.6a", "1.6 ", " 1.6", "1.-6", "1.6.", "1.6.beta", "1.6.1x", "11111.0", "1.66666" };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(yes) / sizeof(yes[0])); i++) {
+        CHECK(inst_wwdm_version_from(yes[i], 1UL, 6UL), yes[i]);
+    }
+    for (i = 0; i < (int)(sizeof(no) / sizeof(no[0])); i++) {
+        CHECK(!inst_wwdm_version_from(no[i], 1UL, 6UL), no[i]);
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -414,6 +429,7 @@ int main(void)
     test_verdict();
     test_text();
     test_system();
+    test_version();
     printf("test_wwdm: %d checks, %d failures\n", checks, failures);
     return failures;
     }

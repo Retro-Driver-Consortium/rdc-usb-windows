@@ -1229,7 +1229,8 @@ VOID HcdDmaUxQueue(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
     hcdMapStart(hc, 0);
 }
 
-/* A piece's end: flushed, then its map registers given back; a NULL base
+/* Wide staged isochronous IN bypasses this HAL path (record 0063,
+ * section 14.6). A mapped piece's end flushes and gives back its registers; a NULL base
  * (the register-free adapter) holds none. IRQL: <= DISPATCH_LEVEL (raised
  * for the call); no lock held. */
 VOID HcdDmaUxUnmap(PHCD_CONTROLLER hc, PHCD_URB_XFER u)

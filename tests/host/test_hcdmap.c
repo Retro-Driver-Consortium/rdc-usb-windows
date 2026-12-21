@@ -63,6 +63,7 @@ typedef struct {
     LIST_ENTRY MapQueue;
     KDPC MapDpc, MapDoneDpc;
     LONG MapDpcsInFlight, UxWorkInFlight;
+    ULONG MapRegisters;
     ULONG MapBusy, MapPhase, MapInCall, MapRefusals, MapGrantState;
     ULONG_PTR MapProcessor;
     ULONG MapGrantPump, UasMapPump;
@@ -84,6 +85,8 @@ enum { INLINE, DEFERRED, REMOTE_EARLY, REMOTE_LATE_DPC, REFUSED };
 
 typedef struct {
     LIST_ENTRY MapLink;
+    PHCD_CONTROLLER Controller;
+    ULONG WideIsoIn;
     PVOID Mdl, MapBase;
     ULONG MapCount, Piece, PieceStart, PageRoom, PumpOk;
     ULONG Pages[2];
@@ -113,6 +116,8 @@ static KIRQL Irql;
 static ULONG Cpu, Tick, NtMajor, ProcessorReads, Legacy, CompletionMapPhase;
 static int Vmm, Nt;
 static int Starts, Completions, Repost, PostOnIdle, ChannelHeld, CallActive;
+static int Bounces;
+static UCHAR InBacking[sizeof(Buffer)];
 static int Flushes, Frees, BadMap, Waits, QuarantineNotes, DrainWork;
 static int DoneQueued, KickQueued, Order[12], Result[12];
 static PKDPC RunningDpc, StartedIn[12];
@@ -347,7 +352,8 @@ static PHYSICAL_ADDRESS map_transfer(DMA_ADAPTER *adapter, PVOID mdl,
 
     UNREFERENCED_PARAMETER(adapter);
     CHECK(mdl == Buffer && registers == Buffer && va == Buffer &&
-          *run == sizeof(Buffer) && write, "HAL maps the original extent");
+          *run == sizeof(Buffer), "HAL maps the original extent");
+    UNREFERENCED_PARAMETER(write);
     address.LowPart = 0x1000;
     address.HighPart = BadMap;
     return address;
@@ -357,8 +363,11 @@ static BOOLEAN flush(DMA_ADAPTER *adapter, PVOID mdl, PVOID registers,
                      PVOID va, ULONG bytes, BOOLEAN write)
 {
     UNREFERENCED_PARAMETER(adapter);
-    CHECK(mdl == Buffer && registers == Buffer && va == Buffer && write &&
+    CHECK(mdl == Buffer && registers == Buffer && va == Buffer &&
           bytes == (BadMap ? 0 : sizeof(Buffer)), "flush mapped extent");
+    if (!write) {
+        memcpy(va, InBacking, bytes);
+    }
     Flushes++;
     return 1;
 }
@@ -374,6 +383,12 @@ static VOID free_registers(DMA_ADAPTER *adapter, PVOID registers, ULONG count)
 static const DMA_OPERATIONS Operations = { allocate, map_transfer, flush, free_registers };
 static DMA_ADAPTER Dma = { &Operations };
 
+static VOID hcdUxBounceQueue(PHCD_URB_XFER u)
+{
+    CHECK(u->MapBase == NULL, "explicit bounce holds no HAL registers");
+    Bounces++;
+}
+
 #include "test_hcdmap.inc"
 
 static VOID reset(ULONG enabled)
@@ -386,6 +401,8 @@ static VOID reset(ULONG enabled)
     Hc.Common.Self = &Device;
     Device.DeviceExtension = &Hc;
     Hc.Dma = &Dma;
+    Hc.MapRegisters = 2;
+    Bounces = 0;
     Hc.Core = &Core;
     Hc.MapQueue.Flink = Hc.MapQueue.Blink = &Hc.MapQueue;
     Hc.MapDpc.Run = hcdMapDpc;
@@ -393,6 +410,7 @@ static VOID reset(ULONG enabled)
     Hc.PerfEnabled = 1;
     Hc.UasMapPump = enabled;
     for (i = 0; i < (int)(sizeof(Pieces) / sizeof(Pieces[0])); i++) {
+        Pieces[i].Controller = &Hc;
         Pieces[i].Id = i;
         Pieces[i].PumpOk = enabled;
         Pieces[i].Mdl = Buffer;
@@ -732,6 +750,32 @@ static VOID test_dispatch(VOID)
     }
 }
 
+static VOID test_wide_iso_route(VOID)
+{
+    PHCD_URB_XFER u = &Pieces[0];
+
+    reset(0);
+    memset(Buffer, 0x5a, sizeof(Buffer));
+    memset(InBacking, 0xa5, sizeof(InBacking));
+    u->WideIsoIn = 1;
+    u->X.Xfer.Direction = RDCU_DIR_IN;
+    hcdUxMapPiece(u);
+    CHECK(Bounces == 1 && Starts == 0 && u->MapBase == NULL,
+          "wide staged IN bypasses the HAL even when the map fits");
+    HcdDmaUxUnmap(&Hc, u);
+    CHECK(Flushes == 0 && Frees == 0 && Buffer[0] == 0x5a,
+          "no HAL copy-back can overwrite the staged view");
+
+    reset(0);
+    u->X.Xfer.Direction = RDCU_DIR_IN;
+    hcdUxMapPiece(u);
+    HcdDmaMapDrain(&Hc);
+    CHECK(Bounces == 0 && Starts == 1 && Completions == 1 && Result[0] == 1,
+          "unstaged IN takes the HAL map");
+    CHECK(Flushes == 1 && Frees == 1 && Buffer[0] == 0xa5,
+          "unstaged IN gets the fake HAL copy-back");
+}
+
 int main(VOID)
 {
     RdcuHostNoDialogs();
@@ -740,6 +784,7 @@ int main(VOID)
     test_post_on_idle();
     test_transitions();
     test_dispatch();
+    test_wide_iso_route();
     test_deferred();
     test_processor_proof();
     test_quarantine();

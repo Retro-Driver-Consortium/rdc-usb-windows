@@ -1923,6 +1923,18 @@ static void test_engine_removals(const char *eng)
     char *g = body_of(eng, "staticvoidupg_log(constchar*line)");
     char *r = body_of(eng, "staticintupg_entries_read(void)");
 
+    char *names = body_of(eng, "staticintupg_name_one(constchar*id,"
+                               "constJRN_ENTRY*e)");
+
+    CHECK(s != NULL && before(s, "upg_names();",
+                              "inst_left_run(&upgLeftIo,&upgPlan,0,&lr);"),
+          "the checked upgrade reconciles names before removing old records");
+    CHECK(names != NULL &&
+          before(names, "inst_eq(e->Former,UPG_SVC_THEIRS)&&"
+                        "inst_eq(e->New,UPG_SVC_OURS)",
+                        "is_controller(d)&&names_ours(d)){names_one("),
+          "the name migration visits adopted xHCI controllers and skips NHIs");
+
     CHECK(x != NULL && before(x, "if(envNow.Nt&&",
                                  "inst_upg_legacy_node(id,name)") &&
           strstr(x, "(inst_eq(b,name)||strcmp(b,\"-\")==0)") != NULL,
@@ -1991,6 +2003,7 @@ static void test_engine_removals(const char *eng)
     CHECK(g != NULL && strstr(g, "if(upgFinLog!=NULL&&front.Log!="
                                  "upg_fin_line){upgFinLog(line);}") != NULL,
           "a line said once in the finishing program's log");
+    free(names);
     free(x);
     free(a);
     free(s);
@@ -2912,6 +2925,59 @@ static void test_finish_wiring(const char *eng)
     free(l);
 }
 
+static void test_dev_room(void)
+{
+    static const int capacity[] = { 2, 2, 4, 4, 8, 8, 8, 8, 9 };
+    void *list = NULL;
+    void *full;
+    int cap = 0;
+    int i;
+    int r;
+
+    for (i = 0; i < 9; i++) {
+        r = inst_dev_room(&list, &cap, i, 2, 9, sizeof(int));
+        CHECK(r == 1 && list != NULL && cap == capacity[i],
+              "device list starts at the first capacity and doubles up to max");
+        if (r != 1 || list == NULL || cap <= i) {
+            free(list);
+            return;
+        }
+        ((int *)list)[i] = i + 1;
+    }
+    full = list;
+    r = inst_dev_room(&list, &cap, 9, 2, 9, sizeof(int));
+    CHECK(r == 0 && list == full && cap == 9,
+          "a full device list keeps its allocation and capacity");
+    if (list != NULL && cap == 9) {
+        for (i = 0; i < 9; i++) {
+            CHECK(((int *)list)[i] == i + 1, "growth keeps earlier entries");
+        }
+    }
+    free(list);
+
+    list = NULL;
+    cap = 0;
+    r = inst_dev_room(&list, &cap, 0, 2, 9, (size_t)-1);
+    CHECK(r == -1 && list == NULL && cap == 0,
+          "an allocation too large to represent leaves the list unchanged");
+    free(list);
+
+    /* A list already made that cannot grow: kept as it was. */
+    list = malloc(2);
+    cap = 2;
+    full = list;
+    r = inst_dev_room(&list, &cap, 2, 2, 9, (size_t)-1 / 3);
+    CHECK(list != NULL && r == -1 && list == full && cap == 2,
+          "a made list that cannot grow keeps its allocation and capacity");
+    free(list);
+
+    list = NULL;
+    cap = 0;
+    CHECK(inst_dev_room(&list, &cap, 0, 0, 9, sizeof(int)) == -1 &&
+          list == NULL && cap == 0,
+          "a first capacity that is not positive is refused");
+}
+
 static void test_engine(void)
 {
     char *eng = slurp_squeezed("../installer/rdcu_inst_eng.c");
@@ -2922,6 +2988,34 @@ static void test_engine(void)
     CHECK(eng != NULL, "rdcu_inst_eng.c read");
     if (eng == NULL) {
         return;
+    }
+    {
+        char *walk = body_of(eng, "staticvoidwalk_cm(DWORDdn,intdepth){");
+        char *registry = body_of(eng, "staticvoidregistry_controllers_9x(void){");
+        char *nt = body_of(eng, "staticintscan_nt(void){");
+        char *append = body_of(eng, "staticDEVREC*dev_append(void){");
+        char *nine = body_of(eng, "staticintscan_9x(void){");
+        const char *slot = strstr(eng, "&devs[devCount]");
+
+        CHECK(walk != NULL && strstr(walk, "d=dev_append();") != NULL,
+              "walk_cm reserves a device entry");
+        CHECK(registry != NULL && strstr(registry, "d=dev_append();") != NULL,
+              "registry_controllers_9x reserves a device entry");
+        CHECK(nt != NULL && strstr(nt, "d=dev_append();") != NULL &&
+              strstr(nt, "devNoRoom=0;") != NULL &&
+              strstr(nt, "if(devTruncated&&devNoRoom&&devCap==0){") != NULL,
+              "scan_nt reserves a device entry and says a first list that did not fit");
+        CHECK(nine != NULL && strstr(nine, "devNoRoom=0;") != NULL &&
+              strstr(nine, "if(devTruncated&&devNoRoom){") != NULL,
+              "scan_9x says a list that did not fit in memory apart from a full one");
+        CHECK(append != NULL && strstr(append, "&devs[devCount]") != NULL &&
+              slot != NULL && strstr(slot + 1, "&devs[devCount]") == NULL,
+              "only dev_append addresses the new entry");
+        free(append);
+        free(nine);
+        free(nt);
+        free(registry);
+        free(walk);
     }
     test_finish_wiring(eng);
     test_engine_drv_key(eng);
@@ -4558,6 +4652,7 @@ int main(void)
     test_rollback_sweep();
     test_uas_upgrade();
     test_uas_reinstall();
+    test_dev_room();
     test_engine();
     test_upgrade_stk_keeps();
     test_upgrade_window();

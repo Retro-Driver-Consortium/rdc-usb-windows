@@ -33,6 +33,13 @@ INSTALLER_CLASS_TRUST = {
     "FN_TRUST_MIDI_CAT_SHA256": "usbdrv/midi/nt-x64/rdcumidi.cat",
     "FN_TRUST_AUDIO_CAT_SHA256": "usbdrv/audio/nt-x64/rdcuaud.cat",
 }
+SERIAL_PORT_SOURCE = "serial/98-me/rdcusrpd.vxd"
+SERIAL_PORT_DEST = f"USBDRV/{SERIAL_PORT_SOURCE}"
+OPTIONAL_RELEASE_MAPPINGS = {
+    SERIAL_PORT_SOURCE: SERIAL_PORT_DEST,
+    "serial/nt-x86/rdcuserc.inf": "USBDRV/serial/nt-x86/rdcuserc.inf",
+}
+SERIAL_INF_DEST = "USBDRV/serial/98-me/rdcuser9.inf"
 FD_DOCS = {"README.TXT", "LICENSE", "LICENSE-docs.md", "README.md", "release-notes.md"}
 XHCI_INPUTS = (
     ":(glob)src/wdm/*.[ch]", ":(glob)src/wdm/rdcuxhc*.*",
@@ -116,8 +123,7 @@ def inventory_at(root, fd, pin, refresh=False):
     protected = {}
     recorded = set()
 
-    def row(match):
-        digest, dest, source = match.groups()
+    def row(digest, dest, source):
         require(source in hashes and dest.lower() not in protected,
                 f"{path}: missing or duplicate mapping for {source} -> {dest}")
         recorded.add(source)
@@ -129,10 +135,16 @@ def inventory_at(root, fd, pin, refresh=False):
         protected[dest.lower()] = expected
         return f"{expected}  {dest}  {source}"
 
-    updated = re.sub(r"(?m)^([a-f0-9]{64})  (\S+)  (\S+)$", row, text)
+    updated = re.sub(r"(?m)^([a-f0-9]{64})  (\S+)  (\S+)$",
+                     lambda match: row(*match.groups()), text)
+    # Add new serial companions when the pinned release first supplies them.
+    if refresh:
+        for source, dest in OPTIONAL_RELEASE_MAPPINGS.items():
+            if source in hashes and source not in recorded:
+                updated = updated.rstrip("\n") + "\n" + row(hashes[source][1], dest, source) + "\n"
     require(hashes and len(rows) == len({source for source, _, _ in rows})
             and recorded == hashes.keys(), f"{path}: unmapped release files {sorted(hashes.keys() - recorded)}")
-    require(sum(not line.startswith("#") for line in text.splitlines()) == len(protected),
+    require(sum(not line.startswith("#") for line in updated.splitlines()) == len(protected),
             f"{path}: malformed inventory rows")
     if not refresh:
         require(header[1] == pin, f"{path}: inventory pin {header[1]} differs from {pin}")
@@ -165,6 +177,18 @@ def installer_trust_edits(root, hashes):
         require(destination in hashes, f"{INVENTORY}: missing installer trust input {destination}")
         text = replace_once(text, rf'^(#define {macro} ")[a-f0-9]{{64}}("$)',
                             lambda match: match[1] + hashes[destination] + match[2])
+    for stem, destination in (("FN_SERIAL_PORT", SERIAL_PORT_DEST),
+                              ("FN_SERIAL_INF", SERIAL_INF_DEST)):
+        digest = hashes.get(destination.lower())
+        if digest is None:
+            continue
+        current = re.search(rf'^#define {stem}_SHA256 "([a-f0-9]{{64}})"$', text, re.M)
+        require(current, f"{source}: missing {destination} digest")
+        if current[1] != digest and current[1] != "0" * 64:
+            text = replace_once(text, rf'^(#define {stem}_PREVIOUS_SHA256 ")[a-f0-9]{{64}}("$)',
+                                lambda match: match[1] + current[1] + match[2])
+        text = replace_once(text, rf'^(#define {stem}_SHA256 ")[a-f0-9]{{64}}("$)',
+                            lambda match: match[1] + digest + match[2])
     if text == original:
         return {}
     manifest = root / INSTALLER_ARRIVAL

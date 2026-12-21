@@ -50,8 +50,28 @@ typedef VOID (NTAPI *TEST_WORK_ROUTINE)(PDEVICE_OBJECT, PVOID);
 typedef VOID (NTAPI *TEST_WORK_ROUTINE)(PVOID);
 #endif
 
+#if defined(TEST_BOUNCE_LIFECYCLE)
+#define PAGE_SIZE RDCU_PAGE_SIZE
+#define XHCI_PIPE_XFER_ISOCH 1
+#define HCD_STAGE_WINDOWS 2
+#define HCD_STAGE_WINDOW_PAGES 1
+#define HCD_USBD_CANCELED (-3)
+#define HCD_UX_HELD 4
+#define FALSE 0
+#define KernelMode 0
+#define STATUS_SUCCESS 0
+typedef struct { ULONG Ms; } LARGE_INTEGER;
+#define STATUS_DEVICE_CONFIGURATION_ERROR (-4)
+typedef struct { ULONG CopyMapCapacity; } RDCU_XHCI_STAGE_OPTIONS;
+typedef struct { ULONG Size, Staging; } RDCU_XHCI_STAGE_SNAPSHOT;
+typedef struct { struct { ULONG MaxEsitPayload; } Ep; } HCD_PIPE, *PHCD_PIPE;
+#endif
+
 typedef struct {
     struct { struct { ULONG Unreadable; } Tol; } Hc;
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    ULONG ResumeKeepOn, ResumeKeepBot, CommonBufferPinned;
+#endif
 } TEST_CORE;
 typedef struct {
     struct { PDEVICE_OBJECT Self; } Common;
@@ -62,10 +82,25 @@ typedef struct {
     ULONG PerfEnabled;
     HCD_PERF_STAGES PerfStages;
     LONG UxWorkInFlight, UrbsCompleted;
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    RDCU_XHCI_STAGE_OPTIONS StageOptions;
+    PVOID Ctl, BotWin, StageWin[HCD_STAGE_WINDOWS];
+    ULONG StageWinBusy[HCD_STAGE_WINDOWS], StageNt, StageEnabled, MapRegisters;
+    LONG BotWinBusy, UxBounced, MapDpcsInFlight;
+    KSPIN_LOCK MapLock;
+    ULONG MapBusy, MapPhase;
+    struct { LONG Refused; } Perf;
+#endif
 } HCD_CONTROLLER, *PHCD_CONTROLLER;
 typedef struct { LONG Refs; } HCD_USB_DEVICE, *PHCD_USB_DEVICE;
 typedef struct { LONG UrbsPending; } HCD_DEVICE_PDO, *PHCD_DEVICE_PDO;
-typedef struct { LONG Urbs; } TEST_SLOT;
+typedef struct {
+    LONG Urbs;
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    RDCU_WSVC_CALL_GATE Gate;
+    LIST_ENTRY Held;
+#endif
+} TEST_SLOT;
 typedef struct _HCD_URB_XFER {
     HCD_WORK_ITEM Work;
     ULONG Signature, State, BounceBytes, Isoch, OwnMdl, PieceStart;
@@ -78,7 +113,14 @@ typedef struct _HCD_URB_XFER {
     PUCHAR Bounce;
     LIST_ENTRY Link;
     RDCU_WSVC_XFER_LIFE Life;
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    ULONG WideIsoIn, Latched, Control, Length, Limit, Piece, PageRoom, PieceBounced;
+    RDCU_DEVADDR BouncePa, Pages[2];
+    LIST_ENTRY MapLink;
+    struct { RDCU_XFER Xfer; } X;
+#else
     struct { struct { RDCU_STATUS Status; } Xfer; } X;
+#endif
 } HCD_URB_XFER, *PHCD_URB_XFER;
 #define HCD_IO_UX_MEASURED(u) ((u)->Controller->PerfEnabled)
 static HCD_PERF_URB Timing;
@@ -104,10 +146,21 @@ static int Locked, AllocationFails;
 static ULONG Checks, Failures, Traces, Allocations, Frees, Queues;
 static ULONG DmaFrees, TransferFrees, Completions, Refusals;
 
+#if defined(TEST_BOUNCE_LIFECYCLE)
+static ULONG Lifecycle, EffectiveStaging, CoreSubmits, HalQueues, DmaAllocations;
+static int DmaFails, RunningWorker;
+static ULONG DrainWaits;
+static UCHAR BouncePage[PAGE_SIZE];
+#endif
+
 static void SetQueued(WORK_ENTRY *item)
 {
     CHECK(item != NULL && !QueuedItem && !Locked);
+    #if defined(TEST_BOUNCE_LIFECYCLE)
+    CHECK(Host.UxWorkInFlight == (RunningWorker ? 2 : 1));
+#else
     CHECK(Host.UxWorkInFlight == 1);
+#endif
     Queues++;
     QueuedItem = item;
 }
@@ -156,7 +209,11 @@ static void ExQueueWorkItem(WORK_QUEUE_ITEM *item, ULONG queue)
 
 static void KeAcquireSpinLock(KSPIN_LOCK *lock, KIRQL *old)
 {
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    CHECK((lock == &Host.XferLock || lock == &Host.MapLock) && !Locked);
+#else
     CHECK(lock == &Host.XferLock && !Locked);
+#endif
     Locked = 1;
     *old = Irql;
     Irql = DISPATCH_LEVEL;
@@ -164,7 +221,11 @@ static void KeAcquireSpinLock(KSPIN_LOCK *lock, KIRQL *old)
 
 static void KeReleaseSpinLock(KSPIN_LOCK *lock, KIRQL old)
 {
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    CHECK((lock == &Host.XferLock || lock == &Host.MapLock) && Locked);
+#else
     CHECK(lock == &Host.XferLock && Locked);
+#endif
     Locked = 0;
     Irql = old;
 }
@@ -192,7 +253,15 @@ static void HcdPoolFree(PVOID ptr)
 
 void RdcuSvcDmaFree(RDCU_HOST *host, PVOID ptr, RDCU_SIZE bytes)
 {
-    CHECK(host == (RDCU_HOST *)&Host && ptr == Buffer && bytes == sizeof(Buffer));
+    CHECK(host == (RDCU_HOST *)&Host);
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    if (Lifecycle) {
+        CHECK(ptr == BouncePage && bytes == sizeof(BouncePage));
+    } else
+#endif
+    {
+        CHECK(ptr == Buffer && bytes == sizeof(Buffer));
+    }
     CHECK(Irql == PASSIVE_LEVEL && !Locked && !TransferFrees);
     DmaFrees++;
 }
@@ -227,7 +296,17 @@ static TEST_SLOT *HcdSlotHost(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev)
 
 static void hcdUxCancelOff(PIRP irp) { CHECK(irp == &Irp); }
 static void HcdPoolMdlFree(PVOID mdl) { (void)mdl; CHECK(0); }
-static void HcdIoIsoRefused(PURB urb, LONG usbd) { (void)urb; (void)usbd; CHECK(0); }
+static void HcdIoIsoRefused(PURB urb, LONG usbd)
+{
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    CHECK(Lifecycle && urb == &Urb &&
+          (usbd == HCD_USBD_NO_MEMORY || usbd == HCD_USBD_CANCELED));
+#else
+    (void)urb;
+    (void)usbd;
+    CHECK(0);
+#endif
+}
 static ULONG XhciPipeNtStatus(ULONG usbd) { return usbd; }
 static void IoCompleteRequest(PIRP irp, ULONG priority)
 {
@@ -246,7 +325,14 @@ static ULONG HcdIoPark(PHCD_DEVICE_PDO pdo, PIRP irp, PURB urb, PVOID handle,
 
 static ULONG HcdIoRefuseLater(PHCD_DEVICE_PDO pdo, PIRP irp, PURB urb, LONG usbd)
 {
-    CHECK(pdo == &Pdo && irp == &Irp && urb == &Urb && usbd == HCD_USBD_NO_MEMORY);
+    CHECK(pdo == &Pdo && irp == &Irp && urb == &Urb);
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    if (Lifecycle && usbd == HCD_USBD_CANCELED) {
+        Refusals++;
+        return 0;
+    }
+#endif
+    CHECK(usbd == HCD_USBD_NO_MEMORY);
     Refusals++;
     return 0;
 }
@@ -278,6 +364,94 @@ static void HcdTscStamp(XHCI_XSTAT_STAMP *s)
     s->Hi = s->Cpu = 0;
 }
 
+#if defined(TEST_BOUNCE_LIFECYCLE)
+static void KeRaiseIrql(KIRQL level, KIRQL *old)
+{
+    *old = Irql;
+    Irql = level;
+}
+
+static void KeLowerIrql(KIRQL old) { Irql = old; }
+static LONG InterlockedExchange(PLONG p, LONG value)
+{
+    LONG old = *p;
+    *p = value;
+    return old;
+}
+
+static void InsertTailList(PLIST_ENTRY head, PLIST_ENTRY entry)
+{
+    entry->Flink = head;
+    entry->Blink = head->Blink;
+    head->Blink->Flink = entry;
+    head->Blink = entry;
+}
+
+static RDCU_STATUS RdcuXhciStageConfigure(PVOID ctl, RDCU_XHCI_STAGE_OPTIONS *options)
+{
+    CHECK(ctl == &Host && options == &Host.StageOptions && Irql == PASSIVE_LEVEL);
+    return RDCU_OK;
+}
+
+static RDCU_STATUS RdcuXhciStageSnapshot(PVOID ctl, RDCU_XHCI_STAGE_SNAPSHOT *stage)
+{
+    CHECK(ctl == &Host && stage->Size == sizeof(*stage));
+    stage->Staging = EffectiveStaging;
+    return RDCU_OK;
+}
+
+static void XhciLogNote(PVOID core, const char *label, ULONG value)
+{
+    CHECK(core == &Core.Hc && !strcmp(label, "stage.switch") && value == EffectiveStaging);
+}
+
+static int RdcuPlatIsNt(void) { return 1; }
+
+static PVOID HcdPoolWindowMdl(ULONG bytes)
+{
+    CHECK(bytes == PAGE_SIZE);
+    return NULL;
+}
+
+PVOID RdcuSvcDmaAlloc(RDCU_HOST *host, RDCU_SIZE bytes, RDCU_SIZE align,
+                            RDCU_SIZE span, RDCU_DEVADDR *pa)
+{
+    CHECK(Lifecycle && host == (RDCU_HOST *)&Host && Irql == PASSIVE_LEVEL);
+    CHECK(bytes == PAGE_SIZE && align == PAGE_SIZE && span == PAGE_SIZE);
+    DmaAllocations++;
+    *pa = 0x100000UL;
+    return DmaFails ? NULL : BouncePage;
+}
+
+static PUCHAR HcdStageMdlVa(PHCD_CONTROLLER hc, PVOID mdl)
+{
+    (void)hc;
+    (void)mdl;
+    CHECK(0);
+    return NULL;
+}
+
+static void hcdUxBounceBytes(PHCD_CONTROLLER hc, ULONG in, ULONG bytes)
+{
+    (void)hc;
+    (void)in;
+    (void)bytes;
+    CHECK(0);
+}
+
+static void HcdDmaUxQueue(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
+{
+    CHECK(hc == &Host && u == &Transfer && Irql == DISPATCH_LEVEL);
+    HalQueues++;
+}
+
+#define MmGetMdlVirtualAddress(mdl) (mdl)
+#define ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, bytes) ((void)(va), (void)(bytes), 1UL)
+
+static void hcdUxDrop(PHCD_URB_XFER u);
+
+#include "xhci_work_iso.h"
+#else
 /* Reaching this worker is the end of the queue test. DMA disposal uses the
  * actual driver worker extracted below. */
 static HCD_WORK_ROUTINE(hcdUxBounceWork)
@@ -286,6 +460,8 @@ static HCD_WORK_ROUTINE(hcdUxBounceWork)
     CHECK(context == &Transfer);
     (VOID)InterlockedDecrement(&Host.UxWorkInFlight);
 }
+
+#endif
 
 #if defined(XHCI_WORK_FREE)
 #define XHCI_DBG_TEXT(message)
@@ -329,17 +505,30 @@ static void hcdUxPieceRefused(PHCD_URB_XFER u, LONG usbd)
 
 static void RunWorker(void)
 {
-    CHECK(QueuedItem && QueuedRoutine && QueuedContext == &Transfer);
-    if (!QueuedItem || !QueuedRoutine) return;
+    TEST_WORK_ROUTINE routine = QueuedRoutine;
+    PVOID context = QueuedContext;
+
+    CHECK(QueuedItem && routine && context == &Transfer);
+    if (!QueuedItem || !routine) return;
     QueuedItem = NULL;
-    Irql = PASSIVE_LEVEL;
-#if defined(_M_AMD64)
-    QueuedRoutine(&Fdo, QueuedContext);
-#else
-    QueuedRoutine(QueuedContext);
-#endif
     QueuedRoutine = NULL;
     QueuedContext = NULL;
+    Irql = PASSIVE_LEVEL;
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    RunningWorker = 1;
+    if (!Lifecycle && routine == hcdUxBounceWork) {
+        Transfer.Bounce = Buffer;
+        Transfer.BounceBytes = sizeof(Buffer);
+    }
+#endif
+#if defined(_M_AMD64)
+    routine(&Fdo, context);
+#else
+    routine(context);
+#endif
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    RunningWorker = 0;
+#endif
 }
 
 static void Reset(void)
@@ -349,6 +538,19 @@ static void Reset(void)
     memset(&Mapping, 0, sizeof(Mapping));
     memset(&Other, 0, sizeof(Other));
     memset(Items, 0, sizeof(Items));
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    memset(&Slot, 0, sizeof(Slot));
+    Slot.Held.Flink = Slot.Held.Blink = &Slot.Held;
+    Host.Ctl = &Host;
+    Host.MapRegisters = 1;
+    Transfer.Mdl = Buffer;
+    Transfer.Length = Transfer.Piece = sizeof(Buffer);
+    Transfer.PageRoom = 2;
+    Transfer.X.Xfer.Direction = RDCU_DIR_IN;
+    Lifecycle = EffectiveStaging = CoreSubmits = HalQueues = DmaAllocations = 0;
+    DmaFails = RunningWorker = 0;
+    DrainWaits = 0;
+#endif
     Host.Core = &Core;
     Host.Common.Self = &Fdo;
     Host.Xfers.Flink = Host.Xfers.Blink = &Host.Xfers;
@@ -533,6 +735,92 @@ static void CheckKeptWork(KIRQL endIrql)
 }
 #endif
 
+#if defined(TEST_BOUNCE_LIFECYCLE)
+static void HcdRelativeMs(LARGE_INTEGER *due, ULONG ms) { due->Ms = ms; }
+
+static NTSTATUS KeDelayExecutionThread(int mode, int alertable, LARGE_INTEGER *due)
+{
+    CHECK(mode == KernelMode && !alertable && due->Ms == 1);
+    CHECK(Irql == PASSIVE_LEVEL && !Locked && QueuedItem);
+    DrainWaits++;
+    if (DrainWaits > 2 || !QueuedItem) {
+        CHECK(0);
+        Host.UxWorkInFlight = 0;
+        return -1;
+    }
+    RunWorker();
+    return 0;
+}
+
+#include "xhci_work_drain.h"
+
+static void DispatchIso(ULONG in, ULONG payload)
+{
+    HCD_PIPE pipe;
+
+    pipe.Ep.MaxEsitPayload = payload;
+    Transfer.Isoch = 1;
+    Irql = DISPATCH_LEVEL;
+    classify_iso(&Transfer, &pipe, in, XHCI_PIPE_XFER_ISOCH);
+    hcdUxMapPiece(&Transfer);
+}
+
+static void CheckBounceLifecycle(void)
+{
+    ULONG outcome;
+
+    for (outcome = 0; outcome < 3; outcome++) {
+        Reset();
+        Lifecycle = 1;
+        Irql = PASSIVE_LEVEL;
+        CHECK(HcdStageOpen(&Host) == STATUS_SUCCESS && !Host.StageEnabled);
+        DispatchIso(1, PAGE_SIZE + 1);
+        CHECK(HalQueues == 1 && !Queues && !DmaAllocations);
+
+        /* Reopen this controller's resources with staging enabled. */
+        EffectiveStaging = 1;
+        Irql = PASSIVE_LEVEL;
+        CHECK(HcdStageOpen(&Host) == STATUS_SUCCESS && Host.StageEnabled);
+        DispatchIso(0, PAGE_SIZE + 1);
+        DispatchIso(1, PAGE_SIZE);
+        CHECK(HalQueues == 3 && !Queues);
+        DispatchIso(1, PAGE_SIZE + 1);
+        CHECK(HalQueues == 3 && Queues == 1 && Host.UxWorkInFlight == 1);
+        CHECK(!DmaAllocations && !Completions && !Refusals);
+        DmaFails = outcome == 1;
+        Transfer.Latched = outcome == 2;
+        RunWorker();
+        CHECK(DmaAllocations == 1 && HalQueues == 3);
+        if (outcome == 0) {
+            CHECK(CoreSubmits == 1 && !Refusals && !Completions);
+            CHECK(Transfer.PieceBounced && Transfer.X.Xfer.PageCount == 1 &&
+                  Transfer.X.Xfer.Pages == Transfer.Pages &&
+                  Transfer.Pages[0] == 0x100000UL && !Transfer.X.Xfer.PageOffset);
+            Irql = DISPATCH_LEVEL;
+            hcdUxEnd(&Transfer, 0, 0, HCD_UX_END_DONE, NULL);
+        } else {
+            CHECK(!CoreSubmits && !Completions && Refusals == 1);
+            CHECK(Urb.UrbHeader.Status ==
+                  (outcome == 1 ? HCD_USBD_NO_MEMORY : HCD_USBD_CANCELED));
+        }
+        CHECK(Host.UrbsCompleted == 1 && !Pdo.UrbsPending && !Slot.Urbs);
+        if (!DmaFails) {
+            CHECK(Host.UxWorkInFlight == 1 && !DmaFrees && !TransferFrees);
+            CHECK(Queues == 2 && QueuedRoutine == hcdUxBounceFreeWork);
+        }
+        Irql = PASSIVE_LEVEL;
+        HcdDmaMapDrain(&Host);
+        CHECK(DrainWaits == (ULONG)!DmaFails);
+        CHECK(!Host.UxWorkInFlight && !QueuedItem && !Device.Refs);
+        CHECK(TransferFrees == 1 && DmaFrees == (ULONG)!DmaFails);
+
+        EffectiveStaging = 0;
+        Irql = PASSIVE_LEVEL;
+        CHECK(HcdStageOpen(&Host) == STATUS_SUCCESS && !Host.StageEnabled);
+    }
+}
+#endif
+
 int main(void)
 {
     CheckMapGrants();
@@ -540,6 +828,9 @@ int main(void)
     CheckMeasuredRefusal();
     CheckDeferred();
     CheckInlineFree();
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    CheckBounceLifecycle();
+#endif
 #if defined(_M_AMD64)
     CheckReservationFailure();
     CheckKeptWork(PASSIVE_LEVEL);

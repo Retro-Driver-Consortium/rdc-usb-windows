@@ -12,7 +12,7 @@ The legs of the exit matrix on Windows 98 SE and ME: roadmap task 6.1's readings
 | `im1` | `RdcUsbInterruptMode` 1 | As `im0` |
 | `im2` | `RdcUsbInterruptMode` 2 | As `im0` |
 | `im2p` | mode 2, `RdcUsbPollIdleMs` 200, `RdcUsbPollActiveMs` 4 | As `im0`, with other polling periods |
-| `im4` | `RdcUsbInterruptMode` 4 | As `im0`; these systems run the unsupported test feature as `0` (`docs/using/settings.md`) |
+| `im4` | `RdcUsbInterruptMode` 4 | As `im0`; these systems run mode 4 as `0` (`docs/using/settings.md`) |
 
 Mode 3 is left out: 98 SE and ME have no message-signalled interrupts, so `3` always fails to start there. The "big" legs (staging, event ring) and the other kinds are not served here.
 

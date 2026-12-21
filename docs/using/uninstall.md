@@ -1,6 +1,6 @@
 # Uninstalling, and the ways back
 
-How to remove the package, how to take a controller off it and give it back to another driver, and what stays on the machine afterwards. The uninstall removes only this package's own drivers, tools and records. The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+How to remove the package, how to take a controller off it and give it back to another driver, and what stays on the machine afterwards. The uninstall removes only this package's own drivers, tools and records.
 
 ## From Add/Remove Programs
 
@@ -18,12 +18,15 @@ Setup then starts a copy of itself in a new folder of its own under `TEMP`, its 
 On 32-bit Windows 2000 and XP, run
 `INSTALL.BAT /uninstall` once. If Setup asks you to restart to finish the
 removal automatically, restart Windows. Removal continues when Windows
-starts, before anyone logs on. When Setup verifies that the restart is
-owed only for deletion of both the UAS service and its driver file, it
-goes on with the other drivers before the restart. One restart is enough
+starts, before anyone logs on.
+
+When Setup verifies that the restart is owed only for deletion of both
+the UAS service and its driver file, it goes on with the other drivers
+before the restart. One restart is enough
 when the remaining cleanup needs no restart. The finishing service may
 need a further restart if a device or another part of the removal still
 needs one.
+
 The Add/Remove Programs entry stays while the removal is pending, and its
 Comments value tells you to restart. On XP, look in the entry's support
 information. If Setup asks you to run the uninstall again, restart Windows
@@ -31,9 +34,13 @@ if needed, then run `INSTALL.BAT /uninstall` and follow the steps it gives.
 
 When Setup stops and asks you to run the uninstall again, it keeps its records and the Add/Remove Programs entry for the retry. The entry can read `(incomplete: run again)`. Restart Windows if Setup asked, then run the uninstall again to continue.
 
-On Windows 2000 to 10, a controller the uninstall could not give back does not stop the run: Setup says which controller and what it runs now, goes on and ends with exit code 2 (failed part-way), and can remove its files and the Add/Remove Programs entry with the rest. It keeps the controller's record. Restart Windows, then run the uninstall again. If the Add/Remove Programs entry has gone, run `INSTALL /uninstall` from the package you installed from: it reads the record and tries the controller again.
+On Windows 2000 to 10, a controller the uninstall could not give back does not stop the run: Setup says which controller and what it runs now, goes on and ends with exit code 2 (failed part-way), and can remove its files and the Add/Remove Programs entry with the rest. It keeps the controller's record.
 
-When a function driver such as UAS needs a manual retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`. Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
+Restart Windows, then run the uninstall again. If the Add/Remove Programs entry has gone, run `INSTALL /uninstall` from the package you installed from: it reads the record and tries the controller again.
+
+When a function driver such as UAS needs a manual retry on Windows 2000 to 10, it reports what it kept and continues with cleanup that can proceed independently, including RDC USB Tree, saved settings and other Setup files. It ends with exit code 2 (failed part-way). It keeps the affected driver row and the files and install paths it needs for a retry. The Add/Remove Programs entry reads `(incomplete: run again)`.
+
+Restart Windows if asked, then use that entry or run `INSTALL /console /uninstall` to retry.
 
 Uninstall removes the Have Disk copies that Setup put in the install folder under USBDRV and withdraws its staged drivers. Where Windows still needs a staged driver, Setup reports the files and records it keeps for a retry.
 
@@ -90,9 +97,9 @@ An Intel Thunderbolt controller that the connection manager replaced is given ba
 
 When Windows chooses a different driver for a controller the replacement recorded, Setup puts the recorded driver back from its INF and reads the controller again. Otherwise it says what it found: the controller has no driver now (update it in Device Manager and let Windows search), Windows is still setting it up, or it was not found yet (Windows sets it up at the next restart).
 
-A tunnel port is given back by taking `rdcucm` out of its filter list and reinstalling the port from a driver that is not this package's; the run prints "Giving the port back to Windows' own driver". Where the port is not connected and another filter is on it, plug the dock in and run the uninstall again. Where the port is gone for good, its entry is removed instead, and Windows sets the port up with its own driver when the dock is next plugged in.
+A tunnel port is given back by taking `rdcucm` out of its filter list and reinstalling the port from a driver that is not this package's. The run prints "Giving the port back to Windows' own driver".
 
-The roadmap's rule (task 11.2 of `docs/roadmap.md`): a controller another manufacturer's driver runs is left to that driver unless it is ticked, and is given back to that driver at the uninstall.
+Where the port is not connected and another filter is on it, plug the dock in and run the uninstall again. Where the port is gone for good, its entry is removed instead, and Windows sets the port up with its own driver when the dock is next plugged in.
 
 ## What is left behind
 

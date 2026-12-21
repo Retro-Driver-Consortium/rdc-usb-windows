@@ -132,6 +132,7 @@ def stage_fixtures(core, out, sources):
         "hcdMapPump", "hcdMapStart", "hcdMapDoneDpc", "hcdMapDpc", "HcdDmaMapKick",
         "hcdMapExecute", "HcdDmaUxQueue", "HcdDmaUxUnmap", "HcdDmaMapDrain",
     ))
+    mapping.append(body(io, "hcdUxMapPiece"))
     (test / "test_hcdmap.inc").write_text("\n".join(mapping) + "\n", encoding="ascii")
     candidate = body(sources["rdcu_hcd_urb.c"], "hcdMapPumpCandidate")
     eligibility = one(io, r"^        u->PumpOk = [^\n]+;")

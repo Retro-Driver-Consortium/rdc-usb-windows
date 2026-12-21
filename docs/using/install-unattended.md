@@ -1,6 +1,6 @@
 # The unattended mode and the script installer
 
-The installer runs an install, an update or an uninstall two ways without its pages, both on the one install backend, both ending with the same exit codes and writing the same log ([install-log.md](install-log.md)). The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+The installer runs an install, an update or an uninstall two ways without its pages, both on the one install backend, both ending with the same exit codes and writing the same log ([install-log.md](install-log.md)).
 
 ## The unattended mode
 
@@ -10,9 +10,18 @@ Click **Continue Anyway** for each unsigned driver Windows asks about,
 or set the driver signing policy to **Ignore** before starting Setup.
 Setup never changes that policy.
 
-The Setup window (`RDCUWIZ.EXE`, `RDCUWZ64.EXE`) runs without its pages when its command line holds `/unattended`, or `/yes`, which it takes as the same. It shows no window and no message box: it runs the engine the console installer runs with `/yes` and `/nopause`, so every choice of the pages comes from the switches and from the defaults, every line goes to the log, and it ends with the run's exit code.
+The Setup window (`RDCUWIZ.EXE`, `RDCUWZ64.EXE`) runs without its pages when its command line holds `/unattended`, or `/yes`, which it takes as the same.
 
-`INSTALL /unattended [switches]` starts the window and waits for it, passing its exit code on, so a script runs the install that way, with the console installer's switches for an install, an update or an uninstall. Refused before any change, exit 1: `/console` (`INSTALL.BAT`'s), `/list` and `/set /show` (the script installer's), `/devices` and `/eject` (the USB Tree's), and `/dir` (the console installer run directly).
+It shows no window or message box. It runs the same engine as the console installer with `/yes` and `/nopause`. Switches and defaults supply every choice, every line goes to the log, and the program returns the run's exit code.
+
+`INSTALL /unattended [switches]` starts the window and waits for it, passing its exit code on, so a script runs the install that way, with the console installer's switches for an install, an update or an uninstall.
+
+Unattended Setup refuses these switches before making any change and returns exit code `1`.
+
+- `/console` belongs to `INSTALL.BAT`.
+- `/list` and `/set /show` belong to the script installer.
+- `/devices` and `/eject` belong to the USB Tree.
+- `/dir` belongs to the console installer when run directly.
 
 ## The script installer
 
@@ -42,12 +51,17 @@ applies to NT install and uninstall and Windows 98 SE and ME install.
 
 ## The exit codes
 
-`0` done, no change needed; `1` cancelled or could not continue, nothing changed; `2` failed part-way (see the log); `3` done, a restart is needed; `4` done, steps are left for you; `5` xHCI98 is installed, nothing changed.
+- `0` Finished. No change needed.
+- `1` Cancelled or could not continue. Nothing changed.
+- `2` Failed part-way. See the log.
+- `3` Finished. Restart required.
+- `4` Finished. Steps are left for you.
+- `5` xHCI98 is installed. Nothing changed.
 
 
 ## Boot from USB switches
 
-Boot from USB switches are planned for release 2.
+This release does not include Boot from USB switches.
 Use these forms with builds that carry BOOT.
 
     INSTALL /boot:disk /bootsys:<system> /bootmedia:floppy|folder /bootdst:<path> [/bootcd:<I386-path>] /yes
@@ -67,7 +81,7 @@ for package contents and the steps in Windows Setup.
 
 ### Direct converter
 
-The direct converter is planned for release 2.
+This release does not include the direct converter.
 
 Use the [installed-system conversion steps](boot-usb.md#prepare-the-installed-system)
 on Windows 2000, XP or Server 2003 x86, or on XP x64 or Server 2003 x64.
@@ -75,7 +89,9 @@ Use these command forms with `BOOT\CONVERT\RDCUBOOT.EXE` on x86. On x64,
 the launcher starts the native worker for preview and conversion. Use
 `BOOT\CONVERT\X64\RDCUBOOT.EXE` directly with the same switches for any
 operation, including restore. Preview and conversion are refused on
-98 SE and ME. Older NT boot media are planned for a later release; Windows 95 and NT 3.1 to 4.0 run on rdc-winwdm 1.5 or later ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
+98 SE and ME.
+
+This release does not include older NT boot media. Windows 95 and NT 3.1 to 4.0 run on rdc-winwdm 1.5 or later ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
 
     RDCUBOOT.EXE /list [/convert] [/controller:<BDF>] [/source:<absolute-zip-1-root>]
     RDCUBOOT.EXE /convert [/yes] [/controller:<BDF>] [/source:<absolute-zip-1-root>]
@@ -93,9 +109,8 @@ nor `/controller`.
 Unknown or contradictory switches, including `/convert /restore` and
 `/list /yes`, exit 1 before writes.
 
-USB system-disk conversion on Windows 98 SE and ME is planned for
-release 2. Each operation
-on that route requires `/w9x` with `BOOT\W9X\SETUP.EXE`. The switch
+This release does not include USB system-disk conversion on Windows 98 SE
+and ME. Each operation on that route requires `/w9x` with `BOOT\W9X\SETUP.EXE`. The switch
 selects the route and grants no consent.
 
 ### Boot exits

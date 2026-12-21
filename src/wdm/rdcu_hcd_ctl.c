@@ -371,6 +371,7 @@ HCD_SFR_MATCH(step_word_count, RDCU_SFR_STEP_WORDS,
  * 1,000 to 60,000 is taken, anything else, absent, another type or a failed
  * read is the default. Read at every start and latched for it. */
 #define HCD_VALUE_COMMAND_TIMEOUT L"RdcUsbXhciCommandTimeoutMs"
+#define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
 /* Task 49.39 (design record 17 section 4.12.8): a stream endpoint's
  * dequeues checked after a cancel, written by both INFs at 1: only a DWORD
  * 0 leaves the checks noting without acting; absent, another number,
@@ -1538,8 +1539,8 @@ static VOID hcdTolApplies(PHCD_CONTROLLER hc)
      * section 4.12.4); no setting reaches it. */
     hc->Core->QemuStreamQuirk = XhciTolQemuStreamQuirk(ext->PciVendorDevice);
     hc->Core->Counters.QemuStreamQuirk = hc->Core->QemuStreamQuirk;
-    hc->Core->StreamDeqRefused = NULL;          /* issue 24 */
-    hc->Core->StreamDeqCycled = 0;
+    hc->Core->EndpointDeqRefused = NULL;        /* Core record 0118 */
+    hc->Core->EndpointDeqCycled = 0;
     /* Task 50.30 step 3 (design record 17 section 4.15.11): the table of
      * controllers on which the default 1 applies the handling (8086:1E31
      * alone, by the owner's decision, section 4.15.10); the
@@ -5925,8 +5926,8 @@ RDCU_STATUS RdcuSvcCtlStep(RDCU_HOST *host, RDCU_U32 step)
  * controller reset and the OS Owned semaphore given up where the core's
  * start took it, through the window of this lifetime's start, which the
  * caller keeps mapped until this returns. Owed (HandBackOwed) after a
- * start that failed once it had reached the contract's start, and at the
- * shutdown's stop where the platform is VMM (HcdCtlShutHandBack; design
+ * failed contract start other than RDCU_E_GONE, and at the shutdown's
+ * stop where the platform is VMM (HcdCtlShutHandBack; design
  * record 0060, section 18, question 1750): the places of this driver the
  * contract allows it (rdcuhost.h: where the controller goes back to the
  * firmware, a shutdown among them; never at a stop or rebalance, a
@@ -6147,8 +6148,8 @@ static VOID hcdXstatGrant(PHCD_CONTROLLER hc)
  * RdcuCtlStart): the first window the BAR this driver mapped; the
  * interrupt's mode the delivery the start settled (a poll RDCU_IRQ_NONE, a
  * line RDCU_IRQ_LINE, a message, mode 4's among them, RDCU_IRQ_MESSAGE);
- * the settings table's every entry absent, this host's own values read
- * through its HcdCtlStartSettings, which the adapter's start asks (rdc-usb-
+ * the settings table carries the ETE opt-in; the remaining host values
+ * are read through HcdCtlStartSettings, which the adapter's start asks (rdc-usb-
  * core's record 0067); the clock's step and the tick 16 ms; no fine rate
  * stated; a thread for the work entry; each completion pass at once in the
  * context that asks it (RDCU_CAP_PASS_AT_ONCE, record 0067), as xHCI98 ran
@@ -6188,6 +6189,21 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
     start.Windows[0].Base = (volatile void *)hc->BarVa;
     start.Windows[0].Length = (RDCU_SIZE)hc->BarLength;
     start.Windows[0].Kind = RDCU_WINDOW_MEMORY;
+    /* The contract validates the table before entering the host's
+     * HcdCtlStartSettings callback, and the core selects ETE from this row. */
+    {
+        NTSTATUS readStatus;
+        ULONG value;
+
+        value = 0;
+        readStatus = hcdReadDword(hc, HCD_VALUE_EXTENDED_TBC, &value);
+        if (NT_SUCCESS(readStatus)) {
+            set[RDCU_SET_XHCI_EXTENDED_TBC].Value = value;
+            set[RDCU_SET_XHCI_EXTENDED_TBC].State = RDCU_SET_FOUND;
+        } else if (readStatus == STATUS_OBJECT_TYPE_MISMATCH) {
+            set[RDCU_SET_XHCI_EXTENDED_TBC].State = RDCU_SET_INVALID;
+        }
+    }
     start.Settings = set;
     start.SettingCount = RDCU_SET_COUNT;
     start.SettingsVersion = RDCU_SET_TABLE_VERSION;
@@ -6202,6 +6218,9 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
     /* RDCU_CAP_SELECTS_CONFIG (design record 0060, section 17.1; question
      * 1628): each device is presented unconfigured, as before, and its
      * client's SELECT_CONFIGURATION selects it (RdcuDevSelectConfig). */
+    /* This allocator gives no zeroing guarantee. Without qualified
+     * segments the adapter sets the stall budget at contract start,
+     * after the mode 4 quiet handoff. */
     start.Caps = RDCU_CAP_WORK_THREAD | RDCU_CAP_PASS_AT_ONCE |
                  RDCU_CAP_SELECTS_CONFIG;
     if (hc->RestoreBme && start.IrqMode != RDCU_IRQ_MESSAGE) {
@@ -6638,9 +6657,11 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
                                                        : STATUS_UNSUCCESSFUL);
         hcdRecordContractFailure(hc, started);
         hcdPswEnd(hc);
-        /* A start that failed gives the controller back to its firmware
-         * after the release (question 1585). */
-        hc->HandBackOwed = 1;
+        /* Release clears the cancel word. A GONE start may still have
+         * firmware debt in the core, so skip hand-back to avoid resetting
+         * a controller being removed. Other failures still owe it
+         * (question 1585). */
+        hc->HandBackOwed = (started != RDCU_E_GONE);
         hcdRelease(hc);
         /* The pool HcdSuspDoneStart provisioned (hcd_susp.c). */
         HcdSuspDoneDrain(hc);

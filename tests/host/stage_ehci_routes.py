@@ -82,7 +82,7 @@ source.append(function(w95, 'w95_skip_xhci_inf'))
 body = function(w95, 'inst_w95_run')
 start = body.index('    join(dir, sizeof(dir), winDir, "INF')
 end = body.index('    if (!record_write())', start)
-source.append('static void install_w95(void)\n{\n'
+source.append('static void install_w95(int serialStage)\n{\n'
               '    int i, failed = 0;\n    char dir[40], to[40];\n' +
               body[start:end] + '}')
 
@@ -368,7 +368,8 @@ types += [re.search(r'(?ms)^typedef struct _' + name + r' \{.*?^} ' + name + ';'
           for name in ('RDCU_EHCI_RES', 'RDCU_EHCI_GATE')]
 types += [re.search(r'^#define ' + name + r' +[^\n]*', pure_h, re.M)[0]
           for name in ('RDCU_EHCI_HC_UHCI', 'RDCU_EHCI_HC_OHCI', 'RDCU_EHCI_HC_EHCI',
-                       'RDCU_EHCI_HB_START_FAILED', 'RDCU_EHCI_PICK_OK', 'RDCU_EHCI_PICK_NONE',
+                       'RDCU_EHCI_HB_START_FAILED', 'RDCU_EHCI_HB_S5', 'RDCU_EHCI_R_NODEV',
+                       'RDCU_EHCI_PICK_OK', 'RDCU_EHCI_PICK_NONE',
                        'RDCU_EHCI_PICK_HIGH', 'RDCU_EHCI_PICK_PORT_XLATE', 'RDCU_EHCI_PICK_PORT_RANGE',
                        'RDCU_EHCI_PORT_LAST', 'RDCU_EHCI_INT_LATCHED', 'RDCU_EHCI_INT_SHARE_SHARED')]
 (stage / 'ehci_start_failure_types.h').write_bytes(
@@ -381,12 +382,12 @@ start_routes += [function(pci, name) for name in (
 start_routes += [function(pure, name) for name in (
     'RdcuEhciTypeDisabled', 'RdcuEhciGateOpen', 'RdcuEhciPickWindow',
     'RdcuEhciOhciRevisionOk', 'RdcuEhciOhciPortsOk', 'RdcuEhciCapsOk', 'RdcuEhciProbeWindow',
-    'RdcuEhciIrqParameters')]
+    'RdcuEhciIrqParameters', 'RdcuEhciHandBack', 'RdcuEhciHandBackHc')]
 start_routes += [function(door, name) for name in (
     'DoorCtrlOpen', 'RdcuEhciDoorCtrlFailed')]
 start_routes += [re.search(r'^#define EHCI_START_RES_MAX .*$', pnp, re.M)[0]]
 start_routes += [function(pnp, name) for name in (
-    'ExtWindow', 'WindowRead', 'WindowProbe', 'CoreAdd', 'CoreRemove',
+    'ExtWindow', 'WindowRead', 'WindowProbe', 'HandBack', 'CoreAdd', 'CoreRemove',
     'Report', 'TakeOverStarts', 'StartRes', 'StartInterrupt',
     'StartInterruptGrant', 'FdoStartFailed', 'StartLeaveSlot', 'FdoStart')]
 (stage / 'ehci_start_failure.h').write_bytes(

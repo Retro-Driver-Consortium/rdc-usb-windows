@@ -106,6 +106,28 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
 void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
                         size_t cap);
 
+/* Windows 95 USB serial ports need this rdc-winwdm version or later (design
+ * record 0280): earlier ones do not set up the Ports child of a serial
+ * channel. The general dependency is not this one. */
+#define WWDM_SERIAL_MAJOR 1
+#define WWDM_SERIAL_MINOR 6
+#define WWDM_TEXT_OF(n) #n
+#define WWDM_TEXT(n) WWDM_TEXT_OF(n)
+#define INST_SERIAL_WINWDM "USB serial ports on Windows 95 need rdc-winwdm " \
+    WWDM_TEXT(WWDM_SERIAL_MAJOR) "." WWDM_TEXT(WWDM_SERIAL_MINOR) \
+    " or later: the serial driver is not installed or updated\n"
+
+/* rdc-winwdm's installed version: DisplayVersion of its uninstall key, which
+ * its Setup writes on every install and update. */
+#define WWDM_KIT_KEY \
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
+
+/* 1 when text is <major>.<minor>, alone or followed by further
+ * numeric parts, and at least major.minor; 0 for an older one and for any other
+ * form. */
+int inst_wwdm_version_from(const char *text, unsigned long major,
+                           unsigned long minor);
+
 /* The system by release (design record 0227). inst_wwdm_kind says whether
  * rdc-winwdm is needed; this says which release of those systems it is,
  * from GetVersionEx's major, minor and build (the build's low word): 95 is

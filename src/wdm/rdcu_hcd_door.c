@@ -1043,7 +1043,8 @@ static VOID hcdWmiBlock(PHCD_DEVICE_PDO pdo, PUCHAR out)
                 }
                 RdcuPerfAddPipe(&bw, speed, pipe->TransferType,
                                 pipe->MaxPacketSize, pipe->Ep.MaxBurstSize,
-                                pipe->Ep.MaxEsitPayload, pipe->Interval);
+                                pipe->Ep.MaxEsitPayload, pipe->Interval,
+                                pipe->Ep.SspIso);
             }
             XhciControllerLockRelease(&hc->Core->Hc, lockIrql);
         }

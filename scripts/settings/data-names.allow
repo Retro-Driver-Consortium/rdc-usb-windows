@@ -1,3 +1,5 @@
+# RdcUsbDiskClassAlias is an internal volatile subkey created by the
+# pinned storage class driver (src/basic/storage/rdcumsnp.c).
 # data-names.allow - the sites of the user-mode programs whose registry value
 # names are data, not settings (maintainers: "A stated rule for data names").
 # The rule is in scripts/README.md, "The settings check": one row for each
@@ -13,6 +15,7 @@ src/installer/rdcu_inst_eng.c | take_rec_room | take record | the device id a va
 src/installer/rdcu_inst_eng.c | names_reconcile | device id | the record of a device's name, kept under the device's instance id
 src/installer/rdcu_inst_eng.c | names_reconcile | device id | the same device's instance id, handed on to rename it
 src/installer/rdcu_inst_eng.c | names_reconcile | device id | an instance id left in the names record with no device now, enumerated from that record
+src/installer/rdcu_inst_eng.c | upg_names | device id | the upgrade journal passes each adopted controller's instance ID to the name reconciliation, which uses that ID to look up xHCI98's Names record
 src/installer/rdcu_inst_eng.c | files_9x | INF or file name | a file the install placed on 98 or Me, recorded under its file name
 src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the Staged record looked up under the source INF's name
 src/installer/rdcu_inst_eng.c | other_stage_nt | INF or file name | the source INF's name passed to resolve its pending Staged record
@@ -64,3 +67,7 @@ src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the same pendi
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the instance-specific InfRefresh value read to decide whether to retry the binding
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the pending InfRefresh value cleared when the current binding is verified after restart
 src/installer/rdcu_inst_eng.c | inf_only_refresh_9x | device id | the pending value read again before the helper updates the device
+src/installer/rdcu_inst_eng.c | inf_only_serial_receipt | device id | the SerialMove receipt named for a device instance, written before the class change and read by a later run
+src/tree/rdcutree.c | set_report_silent_classes | SilentClasses entry | the class identifier enumerated from the installed SilentClasses list
+src/tree/rdcutree.c | set_report_audio | Windows value name | the optional UAC1 test driver saves playback levels under pair-suffixed record names
+src/tree/rdcutree.c | set_report_audio | Windows value name | the optional UAC1 test driver writes the capture map under pair-suffixed record names

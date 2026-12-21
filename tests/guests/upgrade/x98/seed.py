@@ -67,11 +67,19 @@ def seed9x(raw, probe, work):
     offset, _ = partition(raw)
     image = linux(raw) + "@@" + str(offset)
     winini = work / "WIN.INI"
-    winini.write_bytes(add_winini(wsl("mtype", "-i", image, "::WINDOWS/WIN.INI")))
-    wsl("mcopy", "-o", "-i", image, linux(winini), "::WINDOWS/WIN.INI")
+    ini_paths = ("::WINDOWS/WIN.INI", "::WIN95/WIN.INI")
+    for ini_path in ini_paths:
+        try:
+            original = wsl("mtype", "-i", image, ini_path)
+            break
+        except subprocess.CalledProcessError:
+            if ini_path == ini_paths[-1]:
+                raise
+    winini.write_bytes(add_winini(original))
+    wsl("mcopy", "-o", "-i", image, linux(winini), ini_path)
     wsl("mcopy", "-n", "-i", image, linux(probe), "::X98BOOT.EXE")
     if (wsl("mtype", "-i", image, "::X98BOOT.EXE") != probe.read_bytes() or
-            wsl("mtype", "-i", image, "::WINDOWS/WIN.INI") != winini.read_bytes()):
+            wsl("mtype", "-i", image, ini_path) != winini.read_bytes()):
         raise ValueError("FAT startup readback differs")
 
 
@@ -278,7 +286,8 @@ def write_delta(qimg, qio, base, raw, before, overlay, work):
                     zero_clusters.append((offset + j, len(piece)))
     run(qimg, "convert", "-f", "raw", "-O", "qcow2", "-o", f"cluster_size={cluster}",
         str(sparse), str(overlay))
-    run(qimg, "rebase", "-u", "-f", "qcow2", "-F", "qcow2", "-b", str(base), str(overlay))
+    base_format = "raw" if base.suffix.lower() == ".img" else "qcow2"
+    run(qimg, "rebase", "-u", "-f", "qcow2", "-F", base_format, "-b", str(base), str(overlay))
     # A hole in the delta inherits its base. Changed blocks explicitly
     # cover their zero clusters too, including clusters the converter skips.
     for first in range(0, len(zero_clusters), 100):
@@ -299,7 +308,7 @@ def make_seed(args):
         raw = work / "base.raw"
         run(args.qimg, "convert", "-O", "raw", str(base), str(raw))
         before = [sha256(block).digest() for block in blocks(raw)]
-        if args.guest in ("98se", "me"):
+        if args.guest in ("98se", "me", "98fe", "95rtm", "95osr2"):
             seed9x(raw, args.probe, work)
         else:
             seednt(raw, args.probe, work, args.nt_tools, args.guest)

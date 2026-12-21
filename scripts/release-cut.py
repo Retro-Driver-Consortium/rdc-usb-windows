@@ -556,13 +556,22 @@ def check_case_inventory(output, groups):
     return expected
 
 
+# The one reason a self-test case may be skipped (tests/test-checks.ps1,
+# $script:PrivilegeSkip): Windows refused a symbolic link for lack of privilege.
+PRIVILEGE_SKIP = "symbolic links need a privilege this shell lacks"
+
+
 def verify_check_shards(outputs, expected):
     seen = set()
     for index, output in enumerate(outputs):
         cases = re.findall(r"(?m)^CASE (\d+)\.(\d+)\.(\d+): (.+)$", output)
+        skips = re.findall(r"(?m)^SKIP (\d+)\.(\d+)\.(\d+): (.+?)\r?$", output)
         totals = re.findall(r"(?m)^All (\d+) cases passed\s*$", output)
         require(cases and totals == [str(len(cases))], f"Shard {index + 1}: missing or failed cases")
-        for group, line, ordinal, _ in cases:
+        for group, line, ordinal, text in skips:
+            require(text.endswith(": " + PRIVILEGE_SKIP),
+                    f"Shard {index + 1}: case {group}.{line}.{ordinal} skipped for a reason the cut does not accept: {text}")
+        for group, line, ordinal, _ in cases + skips:
             case = int(group), int(line), int(ordinal)
             require(case[0] % len(outputs) == index, f"Shard {index + 1}: unexpected group {group}")
             require(case not in seen, f"Shard {index + 1}: duplicate case {group}.{line}.{ordinal}")

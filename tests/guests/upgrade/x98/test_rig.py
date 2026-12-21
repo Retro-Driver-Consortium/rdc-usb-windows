@@ -1634,7 +1634,7 @@ class Runner(unittest.TestCase):
         self.assertIs(run(nologon, dict(nfiles, **{"R2ERL.TXT": resuming}), shot), False)
         setup = dict(base, variant="setup", resume=[{"boot": "resume1", "state": None}],
                      early_setup_exit=1, reinstall_exit=3)
-        sfiles = dict(files, **{"SETEARLY.LOG": "Restart Windows and let the removal finish before\n",
+        sfiles = dict(files, **{"SETEARLY.LOG": "Restart Windows and wait for the removal to finish before\n",
                                 "RIREG.TXT": "svc\trdcuxhci\n", "RIJRN.TXT": gone})
         self.assertIs(run(setup, sfiles), True)
         self.assertIs(run(dict(setup, early_setup_exit=0), sfiles), False)

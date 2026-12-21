@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inf_media import LINE_CHARS, SPACE, absolute_folder, projected_matches
 from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
                            image_version, inf_version, package_problem, unchanged_files)
-from profiles import (NEW_MODEL, disks, drivers, lists_new_model, new_model_enabled,
-                      previous_bindings, release_path, replacement_files)
+from profiles import (NEW_MODEL, WIN9X_GUESTS, XP_SERIAL_CHILD, disks, drivers, lists_new_model,
+                      new_model_enabled, previous_bindings, release_path, replacement_files,
+                      serial_port_image, xp_serial_split)
 
 OLD = re.compile(r"(?:xhci(?:98|uas|hlpr|msi)\w*|stor98\w*)", re.I)
 DRIVER_VER_VALUE = re.compile(rb"^[ \t]*DriverVer[ \t]*=[ \t]*(.*)", re.I)
@@ -312,7 +313,8 @@ def inf_matches(package, path, got, folders, *, previous=None):
     parent = path.rpartition("/")[0].replace("/", "\\").encode("ascii")
     projections = [folder.rstrip(b"\\") + b"\\" + parent if parent else folder
                    for folder in folders]
-    if path == "98-me/rdcuxhci.inf":
+    # Setup copies either controller INF to the install folder itself.
+    if path in ("98-me/rdcuxhci.inf", "98-me/fe/rdcuxhci.inf"):
         projections.extend(folders)
     # The 9x offer list stages function drivers in INST_9X_OFFER_DIR.
     family_path = path.removeprefix("usbdrv/uas/")
@@ -460,8 +462,10 @@ def stale_free(root, previous, candidate, roles, nodes, folders):
         for role in roles:
             if role.service != node.service or not role.inf:
                 continue
-            if not role.service.startswith("rdcu") and not node.instance.startswith(role.instance):
-                continue
+            if (not role.service.startswith("rdcu") or
+                    role == XP_SERIAL_CHILD or role.inf == "usbdrv/serial/nt-x86/rdcuser2.inf"):
+                if not node.instance.startswith(role.instance):
+                    continue
             got = blob(root, node.inf_blob)
             if not got:
                 unread = True
@@ -495,16 +499,108 @@ def fd_trust(root, thumbprint):
     return all_read(reads)
 
 
+def serial_port_bound(root, expected_hash=None, *, candidate=None, nodes=None, parents=()):
+    if candidate is not None:
+        if XP_SERIAL_CHILD.inf not in candidate.inventory or not parents:
+            return False
+        lines = serial(root, "final")
+        parent_reads = {}
+        opens = set()
+        for line in lines:
+            if match := re.fullmatch(r"upg serial parent port-name (\S+) (absent|present)", line.lower()):
+                parent_reads.setdefault(match[1], []).append(match[2])
+            if match := re.fullmatch(r"upg serial opened (rdcuser\\port\\\S+) com[0-9]{1,3}", line.lower()):
+                opens.add(match[1])
+        parent_status = all_read(
+            (parent_reads[parent.instance] == ["absent"] if parent.instance in parent_reads else None)
+            for parent in parents)
+        children = [node for node in role_nodes(nodes, XP_SERIAL_CHILD)
+                    if node.instance.startswith(XP_SERIAL_CHILD.instance + "\\")]
+        if not children:
+            return False
+        opened = [identity(root, candidate, XP_SERIAL_CHILD, child, ())
+                  for child in children if child.instance in opens]
+        return all_read((parent_status, True if True in opened else None if None in opened else False))
+
+    logs = root / "logs"
+    children = registry_strings(logs / "SERPORT.REG")
+    ports = registry_strings(logs / "SERCLASS.REG")
+    image = logs / "RDCUSRPD.VXD"
+    if children is None or ports is None or not image.is_file():
+        return None
+    child_prefix = "hkey_local_machine\\enum\\rdcuser\\port\\"
+    class_prefix = "hkey_local_machine\\system\\currentcontrolset\\services\\class\\"
+    for key, values in children.items():
+        driver = values.get("driver", "")
+        port = ports.get(class_prefix + driver, {})
+        if (key.startswith(child_prefix) and driver.startswith("ports\\") and
+                port.get("portdriver") == "rdcusrpd.vxd" and port.get("devloader") == "*vcomm"):
+            return file_sha(image) == expected_hash
+    return False
+
+
+def xp_serial_uninstall(root, nodes, parents):
+    """Exit 2 or 4 is expected when the log says a device still uses one of the serial INFs."""
+    result = setup_read(root, "uninstall", "REMOVE")
+    path = root / "logs" / "REMOVE.LOG"
+    code = exit_for(serial(root, "uninstall"), "REMOVE.OUT")
+    if result is not False or code not in (2, 4) or not path.is_file():
+        return result
+    log = read_text(path)
+    if setup_log_exit(log) != code or nodes is None:
+        return False
+    children = [node for node in role_nodes(nodes, XP_SERIAL_CHILD)
+                if node.instance.startswith(XP_SERIAL_CHILD.instance + "\\")]
+    expected = {
+        name: {ntpath.basename(node.inf_path).lower() for node in devices if node.service == "rdcuser"}
+        for name, devices in (("rdcuser2.inf", parents), ("rdcuserc.inf", children))
+    }
+    lines = [re.sub(r"^\[[^\]]+\][ \t]*", "", raw).strip().lower() for raw in log.splitlines()]
+    # Setup's console logs the wrapped text, with a timestamp on each line.
+    words = " ".join(" ".join(lines).split())
+    if (re.search(r"\bcould not be\b|\bfailed\b|\bcannot be read\b|\bthe uninstall stopped\b", words)
+            or any(line.startswith(("stopped:", "still there:")) or
+                   re.search(r"\b(?:rdcuas|rdcuhdu)\b.*(?:\bis kept\b|: kept\b)", line) for line in lines)
+            or re.search(r"\b(?:rdcuas|rdcuhdu)(?: is kept|: kept|: the installed package is kept)\b", words)):
+        return False
+    retained = re.findall(r"\b(oem[0-9]+\.inf) is used by a device: it is kept in the driver store, "
+                          r"with (rdcuser[2c]\.inf)'s folder\.", words)
+    return bool(retained) and all(oem in expected[inf] for oem, inf in retained)
+
+
+def xp_serial_wizard(root, notes):
+    """Windows XP opens a hardware wizard for each port of the unsigned serial set. It is a note: the
+    port's INF, its started state and its open COM name in the final read decide."""
+    path = root / "xp-wizard.log"
+    answers = read_text(path).splitlines() if path.is_file() else []
+    for phase, when in (("candidate", "during or after Setup"), ("final", "on the final boot")):
+        if any(line.startswith(phase + "\t") for line in answers):
+            notes.append(f"XP Found New Hardware wizard answered {when}. The wizard record has no device ID.")
+        if "UPG install-dialog open" in serial(root, phase):
+            notes.append(f"{phase}: an XP install dialog was still open at the end of the wait")
+
+
+def serial_port_removed(root):
+    removed = setup_read(root, "uninstall", "REMOVE")
+    status = exit_for(serial(root, "uninstalled"), "SERGONE.TXT")
+    return all_read((removed, None if status is None else status == 0))
+
+
 def assess(leg, root, previous, candidate, checks=None, notes=None):
     name = leg["id"]
-    nine = name.startswith("98se")
+    nine = leg["os"] in WIN9X_GUESTS
     if notes is None:
         notes = []
-    previous_folders = install_folders(root, "PREV", notes) if nine else ()
-    candidate_folders = install_folders(root, "CAND", notes) if nine else ()
+    native_9x = leg["os"] in ("98se", "98fe", "me")
+    previous_folders = install_folders(root, "PREV", notes) if native_9x else ()
+    candidate_folders = install_folders(root, "CAND", notes) if native_9x else ()
     roles = drivers(name, previous)
+    xp_serial = xp_serial_split(name, candidate)
     if checks is None:
         checks = dict.fromkeys(required_checks(leg, root))
+    if xp_serial and XP_SERIAL_CHILD.inf not in candidate.inventory:
+        checks["old-drivers-replaced"] = False
+        notes.append("candidate is missing " + XP_SERIAL_CHILD.inf)
     before = snapshot(root, "A")
     a_disk = readings(root, "baseline", "A")
     baseline = {}
@@ -594,7 +690,7 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
         current = {n.instance: n for n in final[role.role]}
         replaced[role.role] = (earlier.keys() == current.keys() and
                                all_read(identity(root, candidate, role, n, candidate_folders,
-                                                 previous=previous_inf)
+                                                 previous=None if xp_serial and role.role == "serial" else previous_inf)
                                         for n in current.values()))
         if replaced[role.role] and not role.image:
             # XP's BOT and CDC and Windows 10's UASPStor keep the in-box image.
@@ -625,8 +721,36 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
         no_rdc_uas = None if not probe.is_file() else read_text(probe).strip() == "0 0"
         checks["inbox-uas-retained"] = all_read((replaced["uas"], no_rdc_uas, not any(
             node.service == "rdcuas" for node in after.values())))
+    stale_roles = final_roles + [XP_SERIAL_CHILD] if xp_serial else final_roles
+    leftovers = stale_free(root, previous, candidate, stale_roles, after, candidate_folders)
+    port_image = serial_port_image(name, candidate)
+    if port_image or xp_serial:
+        opened = exit_for(serial(root, "final"), "SEROPEN.TXT")
+        opened = None if opened is None else opened == 0
+        checks["devices-work-after"] = all_read((checks["devices-work-after"], opened))
+        if opened is not True:
+            notes.append("opening the serial COM port was not established")
+        if xp_serial:
+            bound = serial_port_bound(root, candidate=candidate, nodes=after, parents=final.get("serial", ()))
+            xp_serial_wizard(root, notes)
+            if bound is not True:
+                notes.append("XP serial child INF, open COM name or absence of a parent PortName not established")
+            # As with MIDI and gamepad, XP can retain an OEM INF that a
+            # device still uses. The 9x VCOMM removal check does not apply.
+            removed = xp_serial_uninstall(root, after, final.get("serial", ()))
+            if removed is not True:
+                notes.append("XP uninstall exit not established")
+        else:
+            bound = serial_port_bound(root, candidate.inventory[port_image])
+            removed = serial_port_removed(root)
+            if bound is not True:
+                notes.append("serial Ports binding or installed VxD hash not established")
+            if removed is not True:
+                notes.append("serial VxD, child and Ports registration removal after uninstall not established")
+        replacement = all_read((replacement, bound))
+        leftovers = all_read((leftovers, removed))
     checks["old-drivers-replaced"] = replacement
-    checks["no-leftover-bindings"] = stale_free(root, previous, candidate, final_roles, after, candidate_folders)
+    checks["no-leftover-bindings"] = leftovers
     if "uas-driver-replaced" in checks:
         checks["uas-driver-replaced"] = replaced["uas"]
     if "uas-bridge-replaced" in checks:
@@ -656,7 +780,7 @@ def guest_shutdown(root, phase):
 
 
 def flake_proved(root, flake):
-    match = re.fullmatch(r"FLAKE-0031 (sign|previous|bind|baseline|candidate|final) shutdown stall", flake)
+    match = re.fullmatch(r"FLAKE-0031 (sign|previous|bind|baseline|candidate|final|uninstall|uninstalled) shutdown stall", flake)
     if not match:
         return False
     phase = match[1]
@@ -674,6 +798,7 @@ def flake_proved(root, flake):
     lines = report.read_text(encoding="ascii").splitlines()
     if len(lines) != 3:
         return False
+    top = 0xC0100000
     for index, summary in enumerate(lines):
         raw = root / f"{phase}-regs-{index}.txt"
         if not raw.is_file():
@@ -685,11 +810,14 @@ def flake_proved(root, flake):
         if not all(fields):
             return False
         cs, ip, cr0, cpl, hlt = (item[1].lower() for item in fields)
+        # The wider range holds only with issue 0074's register in every sample.
+        if not re.search(r"\bEBX=c2920074\b", registers, re.I):
+            top = 0xC0040000
         if summary != f"{cs} {ip} {int(cr0, 16) & 1} {cpl} {hlt}":
             return False
     samples = [re.fullmatch(r"([0-9a-f]+) ([0-9a-f]+) 1 0 0", line) for line in lines]
     return (all(samples) and len({m[1] for m in samples}) == 1 and
-            all(0xC0000000 <= int(m[2], 16) < 0xC0040000 for m in samples))
+            all(0xC0000000 <= int(m[2], 16) < top for m in samples))
 
 
 def verdict(leg, checks, flakes, rig_error=None):
@@ -756,7 +884,7 @@ def judge_leg(leg, evidence_dir, candidate_sha256, previous_sha256):
             error = error or "unverified shutdown evidence"
         if "driver_sha256" in result and result["driver_sha256"] != driver_hashes(root):
             error = error or "driver hashes differ from the retained snapshots"
-        if leg["os"] == "98se":
+        if leg["os"] in WIN9X_GUESTS:
             steps = result.get("steps", {})
             if not isinstance(steps, dict):
                 raise ValueError("invalid result steps")

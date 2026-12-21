@@ -367,7 +367,7 @@ x86 xHCI image used the msi4nt 1.0.0 publication candidate at 3596f53.
 The source pins msi4nt 1.0.0 at `9cf07c86`. Its header
 matches the date refresh recorded in record 0009, section 13.7.
 On NT 3.1 to 4.0 the image uses the host's resolver, with no separate
-x86 NT 5 helper. The unsupported test mode requires a qualifying host,
+x86 NT 5 helper. The unsupported test mode (since 0.2.0.0: using MSI4NT) requires a qualifying host,
 HAL and processor arrival, and an explicit strategy 1 with a physically
 private line.
 Strategy 0 cannot claim a spare line on these systems. Windows 95 takes

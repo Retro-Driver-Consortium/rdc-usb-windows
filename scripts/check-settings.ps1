@@ -2227,7 +2227,7 @@ function Read-Exemptions {
 
 $notArrivedRel = "scripts/settings/not-arrived.allow"
 $dataNamesRel = "scripts/settings/data-names.allow"
-$naParts = @("connection manager", "port filter", "networking", "UAS", "mark service")
+$naParts = @("connection manager", "port filter", "networking", "UAS", "mark service", "class package")
 $dnKinds = @("device id", "device object name", "INF or file name", "SilentClasses entry", "take record", "install record", "BIOS value name", "Windows value name")
 
 function Read-NotArrived {
@@ -2748,7 +2748,7 @@ function Test-Documented {
 # name it spells passes when a driver's installation file in the tree writes
 # it, when a driver writes it itself (a self-written row of the exemption
 # list), or when the program itself writes a value a driver in the tree
-# reads; and it is documented, as every name. Paths only: no name is listed
+# reads, or when its driver has a test-build exemption; and it is documented. Paths only: no name is listed
 # here; the names of parts not yet arrived and the sites whose value names
 # are data have their own lists (below).
 $programRel = "scripts/settings/programs.list"
@@ -2815,6 +2815,9 @@ function Get-NotArrivedRow {
 $dnSites = @{}
 foreach ($e in $cErrors) {
     if ($e -cmatch '^(?<f>\S+) line \d+: the registry value "(?<n>[^"]+)" is read under a name without the prefix ') {
+        # Windows' shared usbstor cap keeps its Windows name. The Tree
+        # and installers carry it through the same helpers as RDC values.
+        if ($Matches.n -ceq "MaximumTransferLength" -and (Test-ProgramFile $Matches.f)) { continue }
         if ($null -ne (Get-NotArrivedRow $Matches.n $Matches.f)) { continue }
     } elseif ($e -cmatch '^(?<f>\S+) line (?<l>\d+) \(in (?<fn>[A-Za-z_][A-Za-z0-9_]*)\): (?:the value name .* is not one the check can read|[A-Za-z_][A-Za-z0-9_]*, which takes a registry value name, is named other than in a call)') {
         $k = "$($Matches.f.ToLowerInvariant())|$($Matches.fn)"
@@ -2857,7 +2860,11 @@ foreach ($d in $drivers.Values) {
 # held to the write below): a program reading it reads what the driver
 # wrote, as the Tree reads the port switchover's record.
 $selfWritten = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-foreach ($row in $ex.Rows) { if ($row.Kind -eq "self-written") { [void]$selfWritten.Add($row.Name) } }
+$testInputs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($row in $ex.Rows) {
+    if ($row.Kind -eq "self-written") { [void]$selfWritten.Add($row.Name) }
+    if ($row.Kind -eq "test-build") { [void]$testInputs.Add($row.Name) }
+}
 $driverReads = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($r in $reads) {
     if (-not (Test-ProgramFile $r.File) -and $null -ne (Get-DriverDir $r.File)) { [void]$driverReads.Add($r.Name) }
@@ -2888,7 +2895,9 @@ foreach ($r in $reads) {
         $readers = @($flowReads | Where-Object { $_.Name -ieq $r.Name } | ForEach-Object { Get-ProgramOf $_.File } | Where-Object { $null -ne $_ } | Sort-Object -Unique)
         $between = $false
         foreach ($w in $writers) { foreach ($q in $readers) { if ($w -ne $q) { $between = $true } } }
-        if (-not $anyDriverWrites.Contains($r.Name) -and -not $selfWritten.Contains($r.Name) -and -not ($progWrites -and $driverReads.Contains($r.Name)) -and -not $between) {
+        # A diagnostic reader can report test inputs the driver exemption
+        # already proves, even though no release INF writes them.
+        if (-not $anyDriverWrites.Contains($r.Name) -and -not $selfWritten.Contains($r.Name) -and -not $testInputs.Contains($r.Name) -and -not ($progWrites -and $driverReads.Contains($r.Name)) -and -not $between) {
             $why = if ($progWrites) { "it writes it, but neither a driver in the tree nor another program reads it" } else { "and no program writes it" }
             $failures.Add("$($r.Name), named at $at by a user-mode program ($programRel), is written by no driver's installation file in the tree, $why.")
         }

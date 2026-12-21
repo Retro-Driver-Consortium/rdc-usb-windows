@@ -799,7 +799,7 @@ Check-OwnNameTables ([IO.File]::ReadAllBytes($Image)) 64 "RDCUMSBV"
         families = BOOT["FAMILIES"]
         media = [(family, image) for family, images in families.items() for image in images]
         image_names = {image for _, image in media}
-        guide_media = [row for row in media if row[0] not in ("NT31", "NT31X")]
+        guide_media = media
         for path in (BOOT_README, USING / "boot-usb.md", USING / "integration.md"):
             with self.subTest(document=path.name):
                 doc = path.read_text(encoding="ascii")

@@ -945,13 +945,21 @@ void RdcuMsOwn(void)
         start.Size = sizeof(start);
         start.Id = h->id;
         start.Settings = set;
+        /* The shared fill supplies every indexed row, including absent ETE. */
         start.SettingCount = RDCU_SET_COUNT;
         start.SettingsVersion = RDCU_SET_TABLE_VERSION;
         start.IrqMode = RDCU_IRQ_NONE;
         start.ClockResolutionMs = resolution;
         start.TickMs = 1;
         start.FineRate = 0;
+        /* _PageAllocate zeroes each fresh DMA run. Device_Init runs inline
+           without qualified segments, so contract start polls keep their
+           initial stall budget before sleeping. */
+#if RDCU_CONTRACT_MINOR >= 43UL
+        start.Caps = RDCU_CAP_DMA_ZEROED;
+#else
         start.Caps = 0;
+#endif
         start.PciCommand = 0;
         start.PciCommandValid = RDCU_FALSE;
 #if RDCU_CONTRACT_MINOR >= 25UL

@@ -119,6 +119,9 @@ $buildFiles = @("build-all.cmd", "build.ps1", "stepsched.ps1", "common.psm1", "c
 
 $script:failed = 0
 $script:ran = 0
+# The one reason a case may be skipped: Windows refuses a symbolic link to a
+# shell without the privilege (scripts/release-cut.py accepts this text alone).
+$script:PrivilegeSkip = "symbolic links need a privilege this shell lacks"
 $script:caseNo = 0
 $script:fixtures = @()
 
@@ -325,15 +328,26 @@ function Invoke-Settings {
 function Test-Case {
     # $Expect: "pass" (exit 0), or "fail" (exit not 0); every string in $Has
     # must appear in the output and none in $HasNot.
+    # $SkipReason: the case could not run on this machine. It is written as a SKIP
+    # line; only $script:PrivilegeSkip is a reason the release cut accepts, and any
+    # other reason fails the run here too.
     param([string]$Name, $Result, [string]$Expect, [string[]]$Has = @(), [string[]]$HasNot = @(),
-          [int]$CallLine = $MyInvocation.ScriptLineNumber, [string[]]$HasMatch = @())
-    $script:ran++
+          [int]$CallLine = $MyInvocation.ScriptLineNumber, [string[]]$HasMatch = @(), [string]$SkipReason = "")
+    $tag = ""
     if ($Shard -ne "") {
         $key = "$script:currentGroup.$CallLine"
         if (-not $script:groupCases.ContainsKey($key)) { $script:groupCases[$key] = 0 }
         $script:groupCases[$key]++
-        Write-Host ("CASE {0}.{1}: {2}" -f $key, $script:groupCases[$key], $Name)
+        $tag = "{0}.{1}" -f $key, $script:groupCases[$key]
     }
+    if ($SkipReason -ne "") {
+        if ($tag -ne "") { Write-Host ("SKIP {0}: {1}: {2}" -f $tag, $Name, $SkipReason) }
+        else { Write-Host ("SKIP  {0}: {1}" -f $Name, $SkipReason) }
+        if ($SkipReason -cne $script:PrivilegeSkip) { $script:ran++; $script:failed++; Write-Host ("FAIL  {0}: skipped for a reason no run accepts" -f $Name) }
+        return
+    }
+    $script:ran++
+    if ($tag -ne "") { Write-Host ("CASE {0}: {1}" -f $tag, $Name) }
     $why = @()
     if ($Expect -eq "pass" -and $Result.Code -ne 0) { $why += "expected exit 0, got $($Result.Code)" }
     if ($Expect -eq "fail" -and $Result.Code -eq 0) { $why += "expected a non-zero exit, got 0" }
@@ -1454,12 +1468,13 @@ if (Select-CheckGroup 5) {
 # (src\wdm\core.commit and src\wdm\ehci\core.commit) and checks the core's
 # checkout against it. A core
 # repository of the fixture's own, its files in the folders the builds stage
-# from, at five commits: A the pin; B, A with its README.md changed, outside
+# from, at six commits: A the pin; B, A with its README.md changed, outside
 # every folder a build reads; and, each made on B, C with src/xhci changed, D
-# with src/common changed, E with src/usb4 changed.
+# with src/common changed, and E with src/usb4 changed. F is A with only
+# src/common/rdcustart.h changed.
 $pinCore = Join-Path $runDir "pin-core"
 foreach ($f in @("src/include/rdcuhost.h", "src/include/rdcutypes.h", "src/common/rdcukept.c", "src/common/rdcukept.h",
-                 "src/common/rdcufront.c", "src/common/usblogw.c", "src/common/usblogw.h",
+                 "src/common/rdcufront.c", "src/common/rdcustart.h", "src/common/usblogw.c", "src/common/usblogw.h",
                  "src/common/usblogx.c", "src/common/usblogx.h",
                  "src/xhci/xhci_a.c", "src/xhci/xhci_func.c", "src/xhci/xhci_func.h", "src/xhci/xhci_hub.h", "src/xhci/xhci_types.h",
                  "src/xhci/xhci_xport.c", "src/xhci/xhci_xport.h",
@@ -1489,6 +1504,9 @@ $pinD = Invoke-PinCommit "D"
 Set-PinCore $pinB
 Write-Text (Join-Path $pinCore "src/usb4/usb4_a.c") @("/* fixture: src/usb4/usb4_a.c, E */")
 $pinE = Invoke-PinCommit "E"
+Set-PinCore $pinA
+Write-Text (Join-Path $pinCore "src/common/rdcustart.h") @("/* fixture: src/common/rdcustart.h, F */")
+$pinF = Invoke-PinCommit "F"
 Set-PinCore $pinA
 
 function Copy-BuildStep {
@@ -1522,20 +1540,23 @@ Test-Case "src\wdm's build takes the core at the commit its pin names, and goes 
     @($wdmKit) @("rdc-usb-core is at", "WARNING: rdc-usb-core")
 Set-PinCore $pinB
 Test-Case "src\wdm's build takes a later core whose folders it builds from are the pin's, and says so" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
-    @("rdc-usb-core is at $pinB; its files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h are those of $pinA, $wdmPin", $wdmKit) @("differ from those of")
+    @("rdc-usb-core is at $pinB; its files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/rdcustart.h, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h are those of $pinA, $wdmPin", $wdmKit) @("differ from those of")
 Set-PinCore $pinC
 Test-Case "a core whose src/xhci differs from the pin's stops src\wdm's build before the kit" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
-    @("rdc-usb-core is at $pinC, whose files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h differ from those of $pinA, $wdmPin") @($wdmKit)
+    @("rdc-usb-core is at $pinC, whose files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/rdcustart.h, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h differ from those of $pinA, $wdmPin") @($wdmKit)
 Set-PinCore $pinD
 Test-Case "and one whose kept transfers' helper in src/common differs" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
-    @("rdc-usb-core is at $pinD, whose files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h differ from those of $pinA, $wdmPin") @($wdmKit)
+    @("rdc-usb-core is at $pinD, whose files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/rdcustart.h, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h differ from those of $pinA, $wdmPin") @($wdmKit)
+Set-PinCore $pinF
+Test-Case "a core with only rdcustart.h changed stops src\wdm's build before the kit" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
+    @("rdc-usb-core is at $pinF, whose files under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/rdcustart.h, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h differ from those of $pinA, $wdmPin") @($wdmKit)
 Set-PinCore $pinE
 Test-Case "and one whose src/usb4 differs" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
     @("rdc-usb-core is at $pinE, whose files under src/usb4 differ from those of $pinA, $wdmPin") @($wdmKit)
 Set-PinCore $pinA
 Write-Text (Join-Path $pinCore "src/xhci/xhci_a.c") @("/* fixture: changed in the working tree */")
 Test-Case "a change in the core's working tree under a folder built from is warned of, and built as it is" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
-    @("WARNING: rdc-usb-core has 1 changed file(s) under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h at $pinCore", "which is not commit $pinA", $wdmKit)
+    @("WARNING: rdc-usb-core has 1 changed file(s) under src/xhci, src/include, src/common/rdcukept.c, src/common/rdcukept.h, src/common/rdcufront.c, src/common/rdcustart.h, src/common/usblogw.c, src/common/usblogw.h, src/common/usblogx.c, src/common/usblogx.h at $pinCore", "which is not commit $pinA", $wdmKit)
 [void](Invoke-FixtureGit $pinCore @("checkout", "-q", "--", "src/xhci/xhci_a.c"))
 Write-Pin $fx "src/wdm/core.commit" @($pinA, $pinB)
 Test-Case "a pin file naming two commits stops src\wdm's build" (Invoke-Script $fx "build-wdm.ps1" $wdmArgs) "fail" `
@@ -2082,16 +2103,25 @@ $outside = Join-Path $runDir ("{0:D2}-outside-the-tree" -f $script:caseNo)
 Write-Text (Join-Path $outside "x.c") @("int x;")
 $xSha = Get-TestSha (Join-Path $outside "x.c")
 New-Item -ItemType Junction -Path (Join-Path $fx "tests\host\ext") -Target $outside | Out-Null
-Test-Fact "the junction is a reparse point git lists through" `
-    (((([System.IO.File]::GetAttributes((Join-Path $fx "tests\host\ext"))) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -and
-     ((Invoke-FixtureGit $fx @("ls-files", "--others", "--exclude-standard", "--", "tests/host/ext")) -match "tests/host/ext/x.c"))
+# An environment probe, not a case: a session Windows does not trust to follow mount
+# points (a program started by the ssh service) cannot open the junction, and git
+# does not list through it there. Every in-tree reparse point fails the tree on both
+# machines; the probe only says which of the two the machine is, and which extra
+# wording (a listed path passing through it) the cases may also see.
+$isReparse = ((([System.IO.File]::GetAttributes((Join-Path $fx "tests\host\ext"))) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+$gitThrough = $false
+try { $gitThrough = [bool]((Invoke-FixtureGit $fx @("ls-files", "--others", "--exclude-standard", "--", "tests/host/ext")) -match "tests/host/ext/x.c") } catch { }
+Write-Host ("probe: the junction is a reparse point: {0}; git lists through it: {1}" -f $isReparse, $gitThrough)
+Test-Fact "the junction is a reparse point" $isReparse
+Test-Case "a tree with a junction in it fails, whether or not git lists through it" (Invoke-ArrivalSha $fx) "fail" `
+    @("tests/host/ext: a reparse point (a junction or a link)")
 $manPath = Join-Path $fx "tests/host/ARRIVAL.tsv"
 Write-Text $manPath @($arrHead, (Get-ArrRow "tests/host/a.c" (Get-TestSha (Join-Path $fx "tests/host/a.c"))), (Get-ArrRow "tests/host/ext/x.c" $xSha))
 Test-Case "a listed file reached through a junction to outside the tree fails, its hash right or not" (Invoke-ArrivalSha $fx) "fail" `
-    @("tests/host/ARRIVAL.tsv: line 3: 'tests/host/ext/x.c' passes through a reparse point (a junction or a link) at 'tests/host/ext'")
+    @("tests/host/ext: a reparse point (a junction or a link)", $(if ($gitThrough) { "tests/host/ARRIVAL.tsv: line 3: 'tests/host/ext/x.c' passes through a reparse point (a junction or a link) at 'tests/host/ext'" } else { "tests/host/ext: a reparse point (a junction or a link)" }))
 Write-Text $manPath @($arrHead, (Get-ArrRow "tests/host/a.c" ("0" * 64)), (Get-ArrRow "tests/host/ext/x.c" ("0" * 64)))
 $before = [System.IO.File]::ReadAllBytes($manPath)
-Test-Case "the refresh refuses it and writes nothing" (Invoke-Refresh $fx) "fail" @("refresh: nothing written", "passes through a reparse point")
+Test-Case "the refresh refuses it and writes nothing" (Invoke-Refresh $fx) "fail" @("refresh: nothing written", "tests/host/ext: a reparse point")
 Test-Fact "the manifest naming it is as it was, the stale row beside it included" `
     ([System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($manPath)) -eq [System.Convert]::ToBase64String($before))
 Write-Text $manPath @($arrHead, (Get-ArrRow "tests/host/a.c" (Get-TestSha (Join-Path $fx "tests/host/a.c"))))
@@ -2100,13 +2130,69 @@ $outMan = Join-Path $outside "ARRIVAL.tsv"
 Write-Text $outMan @($arrHead, (Get-ArrRow "tests/host/b.c" ("0" * 64)))
 $before = [System.IO.File]::ReadAllBytes($outMan)
 Test-Case "a manifest reached through a junction to outside the tree fails" (Invoke-ArrivalSha $fx) "fail" `
-    @("tests/host/ext/ARRIVAL.tsv: the manifest: 'tests/host/ext/ARRIVAL.tsv' passes through a reparse point") @("the row of tests/host/b.c")
-Test-Case "and the refresh does not write it" (Invoke-Refresh $fx) "fail" @("refresh: nothing written", "tests/host/ext/ARRIVAL.tsv: the manifest")
+    @("tests/host/ext: a reparse point (a junction or a link)", $(if ($gitThrough) { "tests/host/ext/ARRIVAL.tsv: the manifest: 'tests/host/ext/ARRIVAL.tsv' passes through a reparse point" } else { "tests/host/ext: a reparse point (a junction or a link)" })) @("the row of tests/host/b.c")
+Test-Case "and the refresh does not write it" (Invoke-Refresh $fx) "fail" @("refresh: nothing written", "tests/host/ext: a reparse point", $(if ($gitThrough) { "tests/host/ext/ARRIVAL.tsv: the manifest" } else { "tests/host/ext: a reparse point" }))
 Test-Fact "the manifest outside the tree is as it was" `
     ([System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($outMan)) -eq [System.Convert]::ToBase64String($before))
 # The junction goes before the run's folder is removed, so that removing the
 # fixture cannot reach through it.
 [System.IO.Directory]::Delete((Join-Path $fx "tests\host\ext"))
+
+# A junction this session cannot open: its folder is gone. The check and the refresh
+# fail the tree whatever the junction would have led to, on every machine.
+$fx = New-ArrivalFixture "arrival-sha-unreadable"
+$gone = Join-Path $runDir ("{0:D2}-gone" -f $script:caseNo)
+Write-Text (Join-Path $gone "ARRIVAL.tsv") @($arrHead, (Get-ArrRow "tests/host/b.c" ("0" * 64)))
+New-Item -ItemType Junction -Path (Join-Path $fx "tests\host\gone") -Target $gone | Out-Null
+Remove-Item -LiteralPath $gone -Recurse -Force
+$manPath = Join-Path $fx "tests/host/ARRIVAL.tsv"
+$before = [System.IO.File]::ReadAllBytes($manPath)
+Test-Case "a junction that cannot be opened fails the check, naming it" (Invoke-ArrivalSha $fx) "fail" `
+    @("tests/host/gone: a reparse point (a junction or a link)", "what is behind it cannot be verified")
+Test-Case "a junction that cannot be opened stops the build" (Invoke-Build $fx -CaptureStderr) "fail" `
+    @("arrival manifest check failed") @("BUILD PASSED")
+Test-Case "a junction that cannot be opened: the refresh refuses and writes nothing" (Invoke-Refresh $fx) "fail" `
+    @("refresh: nothing written", "tests/host/gone: a reparse point")
+Test-Fact "the manifest beside it is as it was" `
+    ([System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($manPath)) -eq [System.Convert]::ToBase64String($before))
+[System.IO.Directory]::Delete((Join-Path $fx "tests\host\gone"))
+
+# A junction to a readable, empty folder, a nested one behind a junction, and a symbolic
+# link (where this session may make one): each fails the tree on every machine. A
+# reparse point .gitignore excludes does not.
+$fx = New-ArrivalFixture "arrival-sha-reparse-kinds"
+$emptyTarget = Join-Path $runDir ("{0:D2}-empty-target" -f $script:caseNo)
+New-Item -ItemType Directory -Path $emptyTarget | Out-Null
+$nestTarget = Join-Path $runDir ("{0:D2}-nest-target" -f $script:caseNo)
+New-Item -ItemType Directory -Path (Join-Path $nestTarget "inner") | Out-Null
+New-Item -ItemType Junction -Path (Join-Path $fx "tests\host\empty") -Target $emptyTarget | Out-Null
+Test-Case "a junction to an empty folder fails the check too" (Invoke-ArrivalSha $fx) "fail" `
+    @("tests/host/empty: a reparse point (a junction or a link)")
+[System.IO.Directory]::Delete((Join-Path $fx "tests\host\empty"))
+New-Item -ItemType Junction -Path (Join-Path $fx "tests\host\nest") -Target $nestTarget | Out-Null
+$linkMade = $true
+$linkRefusal = ""
+try { New-Item -ItemType SymbolicLink -Path (Join-Path $nestTarget "inner\link") -Target $emptyTarget -ErrorAction Stop | Out-Null } catch {
+    $linkMade = $false
+    $linkRefusal = if ($_.FullyQualifiedErrorId -like "NewItemSymbolicLinkElevationRequired,*") { $script:PrivilegeSkip } else { "a symbolic link could not be made: $($_.Exception.Message)" }
+}
+Write-Host ("probe: a symbolic link can be made here: {0}" -f $linkMade)
+Test-Case "a junction (a link behind it where this session may make one) fails, naming the junction" (Invoke-ArrivalSha $fx) "fail" `
+    @("tests/host/nest: a reparse point (a junction or a link)")
+Test-Case "and the refresh refuses it" (Invoke-Refresh $fx) "fail" @("refresh: nothing written", "tests/host/nest: a reparse point")
+[System.IO.Directory]::Delete((Join-Path $fx "tests\host\nest"))
+$symResult = $null
+if ($linkMade) {
+    New-Item -ItemType SymbolicLink -Path (Join-Path $fx "tests\host\sym") -Target $emptyTarget | Out-Null
+    $symResult = Invoke-ArrivalSha $fx
+    [System.IO.Directory]::Delete((Join-Path $fx "tests\host\sym"))
+}
+Test-Case "a symbolic link to a folder fails the check" $symResult "fail" `
+    @("tests/host/sym: a reparse point (a junction or a link)") -SkipReason $linkRefusal
+Add-Content -LiteralPath (Join-Path $fx ".gitignore") -Value "tests/host/ign" -Encoding ASCII
+New-Item -ItemType Junction -Path (Join-Path $fx "tests\host\ign") -Target $emptyTarget | Out-Null
+Test-Case "a junction .gitignore excludes does not fail the check" (Invoke-ArrivalSha $fx) "pass" @("OK: arrival manifest check")
+[System.IO.Directory]::Delete((Join-Path $fx "tests\host\ign"))
 
 }
 if (Select-CheckGroup 8) {
@@ -3081,6 +3167,18 @@ Test-Case "with the driver's self-written row, the program reading the record pa
 # output and its two txtsetup.oem files, and a class checkout of its own: a
 # git repository holding the seven INF names the table takes, its head pinned
 # by the fixture's src\wdm\class.commit. $X64Inf is the amd64 rdcuxhci.inf.
+
+# The repository's version header with the version written down to 0.1.9.0. From 0.2.0.0
+# a package needs the serial set, which a packaging fixture carries no inventory for.
+function Write-PreSerialVersionHeader([string]$Fixture) {
+    $header = "src\include\rdcu_version.h"
+    Write-Text (Join-Path $Fixture $header) @(Get-Content -LiteralPath (Join-Path $repo $header) | ForEach-Object {
+        $_ -replace '^(#define RDCU_VERSION_MAJOR) \d+$', '$1 0' -replace '^(#define RDCU_VERSION_MINOR) \d+$', '$1 1' `
+           -replace '^(#define RDCU_VERSION_PATCH) \d+$', '$1 9' -replace '^(#define RDCU_VERSION_BUILD) \d+$', '$1 0' })
+    . (Join-Path $repo "scripts\driverver.ps1")
+    $written = Get-WindowsVersion $Fixture
+    if ($written -ne "0.1.9.0") { throw "fixture version header reads $written, not 0.1.9.0" }
+}
 
 function New-PkgFixture {
     param([string]$Name, [string[]]$X64Inf)
@@ -4218,19 +4316,58 @@ Test-Case "make-packages refuses the retired external download argument" `
     @{ Code = $LASTEXITCODE; Output = (($retiredOutput -join "`n") -replace '\s+', ' ') } "fail" `
     @("Cannot validate argument on parameter 'Download'", '"external"', '"base"', "ParameterArgumentValidationError")
 
+$packageAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $repo "scripts/make-packages.ps1"), [ref]$null, [ref]$null)
+$serialFunctions = $packageAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -in @("Get-ClassSerialPaths", "Test-ClassSerialSet")
+}, $false)
+foreach ($serialFunction in $serialFunctions) {
+    . ([scriptblock]::Create($serialFunction.Extent.Text))
+}
+. (Join-Path $repo "scripts/driverver.ps1")
+$serialRelease = [version]"0.2.0.0"
+$serialOldRelease = [version]"0.1.9.0"
+foreach ($family in @("98-me", "nt-x86", "95")) {
+    $members = @(Get-ClassSerialPaths $family)
+    $serialFiles = @{}
+    # Case count: 3
+    Test-Fact "old release permits an absent $family serial set" (Test-ClassSerialSet $serialFiles $serialOldRelease $family)
+    # Case count: 3
+    Test-Fact "current release requires the $family serial set" (-not (Test-ClassSerialSet $serialFiles $serialRelease $family))
+    $serialFiles[$members[0]] = @{}
+    $serialFiles[$members[1]] = @{}
+    # Case count: 3
+    Test-Fact "old release permits the $family serial pair" (Test-ClassSerialSet $serialFiles $serialOldRelease $family)
+    $serialFiles[$members[2]] = @{}
+    # Case count: 3
+    Test-Fact "the complete $family serial set is permitted" (Test-ClassSerialSet $serialFiles $serialRelease $family)
+    foreach ($missing in $members) {
+        $serialFiles.Remove($missing)
+        # Case count: 9
+        Test-Fact "the $family serial set requires $missing" (-not (Test-ClassSerialSet $serialFiles $serialRelease $family))
+        $serialFiles[$missing] = @{}
+    }
+    $serialFiles.Remove($members[0])
+    # Case count: 3
+    Test-Fact "old release rejects $family companions without the main INF" (-not (Test-ClassSerialSet $serialFiles $serialOldRelease $family))
+}
+
 $releaseScopeDeny = [IO.File]::ReadAllText((Join-Path $repo "scripts/release-scope-deny.txt"))
 foreach ($rel in @("USBDRV/audio/98-me/rdcuaud.sys", "USBDRV/audio/nt-x86/rdcuaud.sys",
                    "USBDRV/audio/nt-x64/rdcuaud.sys", "USBDRV/midi/nt-x64/rdcumidi.sys", "USBDRV/printer/98-me/rdcuprn.sys",
-                   "USBDRV/printer/98-me/rdcuprmn.dll", "USBDRV/serial/nt-x86/rdcuser.sys")) {
-    # Case count: 7
+                   "USBDRV/printer/98-me/rdcuprmn.dll", "USBDRV/serial/nt-x86/rdcuser.sys",
+                   "USBDRV/serial/98-me/rdcusrpd.vxd", "USBDRV/serial/nt-x86/rdcuserc.inf")) {
+    # Case count: 9
     Test-Fact "98-up permits released payload $rel" ($rel -notmatch $releaseScopeDeny)
 }
 foreach ($rel in @("winwdm/rdcumidi.sys", "98-me/rdcuprn.sys", "USBDRV/serial/nt-x64/rdcuser.sys",
                    "nt-x86/rdcuaud.sys", "USBDRV/audio/nt-arm64/rdcuaud.sys",
                    "95/rdcuxhci.inf", "nt3-4/rdcuxhci.inf", "USBDRV/storage/95/rdcumsc.sys",
                    "USBDRV/serial/nt3-4/rdcuser.sys", "USBDRV/midi/95/rdcumd95.inf",
-                   "backup/rdcumsiw.inf")) {
-    # Case count: 11
+                   "backup/rdcumsiw.inf", "USBDRV/serial/nt-x86/rdcusrpd.vxd", "USBDRV/serial/95/rdcusrpd.vxd")) {
+    # Case count: 13
     Test-Fact "98-up rejects misplaced legacy payload $rel" ($rel -match $releaseScopeDeny)
 }
 
@@ -4832,8 +4969,7 @@ $vdOut = Join-Path $fx "out\class\video"
 Copy-Item -LiteralPath (Join-Path $repo "scripts\build-class.ps1") -Destination (Join-Path $fx "scripts")
 Write-Text (Join-Path $fx "scripts\check-wwinf.ps1") @('param([string]$Root)', 'exit 0')
 Write-Text (Join-Path $fx "src\wdm\class\rdcuvdu.inf") (Get-Content -LiteralPath (Join-Path $repo "src\wdm\class\rdcuvdu.inf"))
-$vdHeader = "src\include\rdcu_version.h"
-Write-Text (Join-Path $fx $vdHeader) (Get-Content -LiteralPath (Join-Path $repo $vdHeader))
+Write-PreSerialVersionHeader $fx
 # The fake host build and the class build must use the same DriverVer date.
 $vdHostInf = Join-Path $fx "out\wdm\x86\release\rdcuxhci.inf"
 $vdHostText = [IO.File]::ReadAllText($vdHostInf)
@@ -5093,13 +5229,16 @@ Write-Text (Join-Path $fx "out\class\msc\rdcumscw.inf") @("[Version]", "[SourceD
 Write-Text (Join-Path $fx "out\class\msc\rdcumsc.sys") @("storage image")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsiw.inf") @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (c) 2026 Retro Driver Consortium.", "[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "RDCUMSIO.PDR=1")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsio.pdr") @("storage port driver file")
-Write-Text (Join-Path $fx "out\class\serial\rdcuserw.inf") @("[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "rdcuser.sys=1")
+Write-Text (Join-Path $fx "out\class\serial\rdcuserw.inf") @("[Version]", "DriverVer=01/02/2026,0.1.0.0", "[SourceDisksFiles]", "rdcuser.sys=1", ";95 [Ports95]", "; note")
 Write-Text (Join-Path $fx "out\class\serial\rdcuser.sys") @("serial image")
 Write-Text (Join-Path $fx "scripts\imports\systems-winwdm.list") @("# fixture", "rdcuxhci.sys-x86.allow  NT 4.0 SP1", "rdcuehci.sys-x86.allow  NT 4.0 SP1", "rdcumsc.sys-x86.allow  NT 4.0 SP1", "rdcuser.sys-x86.allow  NT 4.0 SP1")
 Test-Case "the storage and serial sets, both made, go to 95\ and nt3-4\ (the port driver pair to 95\ alone)" (Invoke-Packages $fx) "pass" `
     @("95\rdcumscw.inf", "95\rdcumsc.sys", "95\rdcumsiw.inf", "95\rdcumsio.pdr", "95\rdcuserw.inf", "95\rdcuser.sys",
       "nt3-4\rdcumscw.inf", "nt3-4\rdcumsc.sys", "nt3-4\rdcuserw.inf", "nt3-4\rdcuser.sys") `
     @("rdcumscw.inf is not carried", "rdcuserw.inf is not carried", "storage port driver pair is not carried", "95\rdcumsio.inf", "nt3-4\rdcumsiw.inf", "nt3-4\rdcumsio.pdr")
+$ser95 = @(Get-ChildItem -LiteralPath (Join-Path $fx "out") -Recurse -File -Filter "rdcuserw.inf" | Where-Object { $_.FullName -match "\\(95|nt3-4)\\" })
+Test-Fact "the Windows 95 lines are in use in the 95 copy of the serial INF alone" ($ser95.Count -ge 2 -and
+    @($ser95 | Where-Object { ([IO.File]::ReadAllText($_.FullName) -match '(?m)^\[Ports95\]') -ne ($_.FullName -like "*\95\*") }).Count -eq 0)
 Remove-Item -LiteralPath (Join-Path $fx "out\class\msc\rdcumsio.pdr")
 Test-Case "one of the storage port driver pair alone stops the packaging" (Invoke-Packages $fx) "fail" @("95 and nt3-4: out\class\msc holds one of rdcumsiw.inf and rdcumsio.pdr but not the other")
 Write-Text (Join-Path $fx "out\class\msc\rdcumsio.pdr") @("storage port driver file")
@@ -5169,8 +5308,7 @@ $avError = "95 and nt3-4: incomplete audio and MIDI set or wrong class commit"
 
 # Stamp the audio INFs and make kit sidecars with the same version on every run.
 . (Join-Path $repo "scripts\driverver.ps1")
-$avHeader = "src\include\rdcu_version.h"
-Write-Text (Join-Path $fx $avHeader) (Get-Content -LiteralPath (Join-Path $repo $avHeader))
+Write-PreSerialVersionHeader $fx
 $avVersion = [regex]::Escape((Get-WindowsVersion $fx))
 
 # Without the installer's source in the tree each file goes flat in the folders
@@ -6142,6 +6280,34 @@ foreach ($c in $xhValueCases) {
     # Case count: 5
     Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
 }
+# The shared serial INF's Windows 95 lines (design record 0280): comments to
+# HOSTCTL, a Ports child in the Windows 95 folder's copy.
+$fx = New-Fixture "wwinf-serial-95"
+$serInf = Join-Path $fx "src/wdm/class/rdcuserw.inf"
+$serText = [System.IO.File]::ReadAllText((Join-Path $repo "src/wdm/class/rdcuserw.inf"))
+Write-Text $serInf ($serText.TrimEnd("`r", "`n") -split "`r`n")
+Test-Case "the real shared serial INF passes" (Invoke-WwInf $fx) "pass" @("1 INF(s): rdcuserw.inf")
+$ser95Cases = @(
+    @{ Name = "a Ports child line NT would read"; From = ';95 %Port%='; To = '%Port%='; Has = @("is not a USB\ id") },
+    @{ Name = "no Ports child for Windows 95"; From = ';95 %Port%='; To = '; %Port%='; Has = @("the Windows 95 lines must bind RDCUSER\PORT alone") },
+    @{ Name = "another id in the Windows 95 lines"; From = 'RDCUSER.Port,RDCUSER\PORT'; To = 'RDCUSER.Port,RDCUSER\OTHER'; Has = @("the Windows 95 lines must bind RDCUSER\PORT alone") },
+    @{ Name = "a Ports child without VCOMM's loader"; From = ',*vcomm'; To = ',*WDMKIT'; Has = @("must register *vcomm and the prestaged rdcusrpd.vxd") },
+    @{ Name = "a Ports child without its port driver"; From = 'PortDriver,,rdcusrpd.vxd'; To = 'PortDriver,,rdcuser.sys'; Has = @("must register *vcomm and the prestaged rdcusrpd.vxd") },
+    @{ Name = "a Ports child that asks for a disk"; From = ';95 AddReg=RDCUSER.Port.AddReg'; To = ";95 AddReg=RDCUSER.Port.AddReg`r`n;95 CopyFiles=RDCUSER.Copy"; Has = @("must register *vcomm and the prestaged rdcusrpd.vxd") },
+    @{ Name = "a Windows 95 line in the NT service"; From = 'StartType=3'; To = "StartType=3`r`n;95 LoadOrderGroup=x"; Has = @("a Windows 95 line changes [rdcuser.service]") }
+)
+foreach ($c in $ser95Cases) {
+    # Case count: 7
+    Test-Fact "the serial INF holds the text the case '$($c.Name)' changes" ($serText.Contains($c.From))
+    [System.IO.File]::WriteAllBytes($serInf, [System.Text.Encoding]::ASCII.GetBytes($serText.Replace($c.From, $c.To)))
+    # Case count: 7
+    Test-Case "$($c.Name) fails the older systems' INF check" (Invoke-WwInf $fx) "fail" (@("older systems' INF check: 1 of 1") + $c.Has)
+}
+. (Join-Path $repo "scripts/driverver.ps1")
+$serDir = Join-Path $fx "staged95"
+Write-Text (Join-Path $serDir "rdcuserw.inf") @("[Version]", "DriverVer=01/02/2026,0.2.0.0", "; RDCU_SERIAL_PORTS_PLACEHOLDER: not final")
+Test-Fact "release packaging refuses the Ports placeholder" ((@(Test-DriverVerDates -Dir $serDir -Date "01/02/2026" -Release) -join "`n") -match "still has the Ports placeholder")
+Test-Fact "other packaging keeps the Ports placeholder" (@(Test-DriverVerDates -Dir $serDir -Date "01/02/2026").Count -eq 0)
 # Invoke-Script gives -Root the fixture; this run's -Root is the repository,
 # which is only read.
 $out = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $fx "scripts\check-wwinf.ps1") -Root $repo
@@ -6792,6 +6958,43 @@ Write-Text (Join-Path $printer "RDCUAS.SYS") @("same name as the UAS image")
 Test-Case "an offer named as a 98-me UAS file collides" (Invoke-98MeCheck) "fail" @("duplicate basename", "rdcuas.sys", "RDCUAS.SYS")
 Remove-Item -LiteralPath (Join-Path $printer "RDCUAS.SYS")
 Test-Case "the 98-me UAS image counts with the offers" (Invoke-98MeCheck -RequireOffers) "pass" @("3 file(s), 2 PE image(s), 1 INF(s)")
+}
+
+if (Select-CheckGroup 41) {
+# Hosted serial model IDs against independent bridge tables.
+$class = Join-Path $runDir "serial-wwinf-class"
+$inf = Join-Path $runDir "rdcuserw.inf"
+function Invoke-SerialWwInf {
+    $result = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts/check-serial-wwinf.ps1") -Path $inf -ClassDir $class -WorkingTree
+    return @{ Code = $LASTEXITCODE; Output = ($result -join [Environment]::NewLine) }
+}
+
+Write-Text (Join-Path $class "src/manufacturer/serial/ftdi/rdcusrft.c") @(
+    'static const AC_ID g_Ids[] = {',
+    '    { 0x0403, 0x6001, AC_FAM_FTDI },',
+    '    { 0x0403, 0x6010, AC_FAM_FTDI },',
+    '    { 0, 0, 0 }',
+    '};')
+$models = @(
+    '[Manufacturer]',
+    '%Mfg%=SerModels',
+    '[SerModels]',
+    '%Generic%=RDCUSER,USB\Class_02&SubClass_02',
+    '%Ftdi%=RDCUSER,USB\VID_0403&PID_6001',
+    '%Ftdi%=RDCUSER,USB\VID_0403&PID_6010',
+    '%Ftdi%=RDCUSER,USB\VID_0403&PID_6010&MI_00',
+    '%Ftdi%=RDCUSER,USB\VID_0403&PID_6010&MI_01')
+Write-Text $inf $models
+Test-Case "hosted serial INF covers the bridge tables and split interfaces" (Invoke-SerialWwInf) "pass" @("5 IDs (2 bridges, 2 split interfaces)")
+
+Write-Text $inf @($models | Where-Object { $_ -notlike '*PID_6001' })
+Test-Case "hosted serial INF refuses a missing bare bridge ID" (Invoke-SerialWwInf) "fail" @('missing USB\VID_0403&PID_6001')
+
+Write-Text $inf ($models + '%Ftdi%=RDCUSER,USB\VID_0403&PID_FFFF')
+Test-Case "hosted serial INF refuses an unknown bridge ID" (Invoke-SerialWwInf) "fail" @('unexpected USB\VID_0403&PID_FFFF')
+
+Write-Text $inf @($models | Where-Object { $_ -notlike '*&MI_01' })
+Test-Case "hosted serial INF refuses a missing split interface ID" (Invoke-SerialWwInf) "fail" @('missing USB\VID_0403&PID_6010&MI_01')
 }
 
 # ---- result ------------------------------------------------------------------------

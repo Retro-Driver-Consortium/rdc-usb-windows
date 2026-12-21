@@ -144,7 +144,7 @@ driver as it was before this change, and with the branch driver; the
 branch driver passed once (`-r4`) and failed twice. The change is therefore
 not the cause of those failures, and they are an existing property of mode 4
 on XP in this fixture, not read further here (`RdcUsbInterruptMode` 4 is an
-unsupported test feature, `docs/using/settings.md`). The code a Windows XP
+unsupported test feature (since 0.2.0.0: using MSI4NT), `docs/using/settings.md`). The code a Windows XP
 start runs differs by the added qualification lookup and one log line.
 
 ### Windows 98 SE: not read for stick enumeration

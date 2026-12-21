@@ -39,6 +39,40 @@ const char *inst_wwdm_key(int kind)
     }
 }
 
+/* One decimal part of a version, at most four digits, *p moved past it. */
+static int version_part(const char **p, unsigned long *v)
+{
+    int n;
+
+    *v = 0;
+    for (n = 0; **p >= '0' && **p <= '9'; n++, (*p)++) {
+        if (n == 4) {
+            return 0;
+        }
+        *v = *v * 10UL + (unsigned long)(**p - '0');
+    }
+    return n != 0;
+}
+
+int inst_wwdm_version_from(const char *text, unsigned long major,
+                           unsigned long minor)
+{
+    unsigned long a;
+    unsigned long b;
+
+    unsigned long more;
+
+    if (!version_part(&text, &a) || *text++ != '.' || !version_part(&text, &b)) {
+        return 0;
+    }
+    while (*text != '\0') {
+        if (*text++ != '.' || !version_part(&text, &more)) {
+            return 0;
+        }
+    }
+    return a > major || (a == major && b >= minor);
+}
+
 /* 1 when c is a letter (a drive). */
 static int is_drive(char c)
 {

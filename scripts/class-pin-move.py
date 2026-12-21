@@ -6,7 +6,7 @@
 releases/MANIFEST.md for the release version of this checkout. The step edits
 src/wdm/class.commit, scripts/class-release-files.sha256 (pin, release header and
 per-file hashes from that MANIFEST), $script:ClassReleaseDate in scripts/driverver.ps1,
-Setup's four or five trust digests and their arrival row, as release-cut's
+Setup's trust digests and their arrival row, as release-cut's
 -BumpClassPin does, then refreshes the arrival manifests and runs the checks that
 read the pin. With --core-commit it also moves src/wdm/core.commit and
 src/wdm/ehci/core.commit. It writes the files only; the commit is the caller's.

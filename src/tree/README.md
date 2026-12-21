@@ -98,3 +98,8 @@ References in `rdcu_tr_snap.c` to `test\test_snap.c` refer to xHCI98's original 
 ## Questions for the maintainers
 
 The installer's (`src/installer/README.md`), and: whether the Tree keeps carrying the silent install's list as a resource now that setting a value belongs to the script installer (task 11.14); the list is `src/installer/rdcusil.reg` (adopted for the work, open to the maintainers; the recommended option, kept, is recorded as roadmap question 1426, under the maintainers' standing instruction, an independent review pending).
+
+Settings and `/set` can create the machine-wide controller settings
+key on NT 3.1 to 4.0. The Class drivers tab works with recognized
+device bindings and the printer monitor. The report and settings
+snapshot include named class settings and audio test records.

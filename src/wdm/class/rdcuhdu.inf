@@ -61,7 +61,7 @@ rdcuhdu.sys=1
 ; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
 [HidMini]
 ; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
-AddReg=HidMini.AddReg
+AddReg=HidMini.AddReg,HidMini.Touch
 
 [HidMini.Copy]
 rdcuhdu.sys
@@ -69,11 +69,19 @@ rdcuhdu.sys
 [HidMini.AddReg]
 HKR,,DevLoader,,*WDMKIT
 HKR,,NTMPDriver,,rdcuhdu.sys
+HKR,,RdcUsbHidPollMs,0x00000003,0A,00,00,00
+
+[HidMini.Touch]
+HKR,,RdcUsbHidTouchHoldTime,0x00000003,84,03,00,00
+
+[HidMini.NT.Touch]
+HKR,,RdcUsbHidTouchHoldTime,0x00010003,900
 
 ; NT 3.1 to 4.0: HOSTCTL takes the .NT section and its service, the
 ; function driver of the device (0x2).
 [HidMini.NT]
 CopyFiles=HidMini.Copy
+AddReg=HidMini.NT.Touch
 
 [HidMini.NT.Services]
 AddService=rdcuhdu,0x00000002,HidMini.Service
@@ -84,6 +92,10 @@ ServiceType=1
 StartType=3
 ErrorControl=1
 ServiceBinary=%12%\rdcuhdu.sys
+AddReg=HidMini.Service.AddReg
+
+[HidMini.Service.AddReg]
+HKR,,RdcUsbHidPollMs,0x00010003,10
 
 [Strings]
 Provider="Retro Driver Consortium"

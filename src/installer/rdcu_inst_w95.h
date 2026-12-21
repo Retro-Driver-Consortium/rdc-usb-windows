@@ -307,7 +307,7 @@ int inst_w95_own_name(const char *name);
  * did not make is no fault); anything else is a partial package, which
  * stops the run before any change. */
 int inst_w95_class_pair(int inf, int img);
-int inst_w95_prn_set(int inf, int img, int mon);
+int inst_w95_class_triplet(int inf, int img, int mon);
 int inst_w95_prn_owned(int key, int driver, int file, int owned, int intent);
 /* A command for the warm registration. shortDll is the absolute short
  * path returned by Windows. 0 if it cannot be used as an unquoted token

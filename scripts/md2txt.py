@@ -166,11 +166,25 @@ def prose_blocks(lines):
             indent, marker, body = item.groups()
             prefix = f"{indent.expandtabs(4)}{marker} "
             continuation = " " * len(prefix)
-            while index < len(lines) and lines[index].expandtabs(4).startswith(continuation):
-                if not lines[index].strip() or LIST_ITEM.fullmatch(lines[index]):
+            while index < len(lines):
+                next_index = index
+                while next_index < len(lines) and not lines[next_index].strip():
+                    next_index += 1
+                if next_index == len(lines):
                     break
-                body += " " + lines[index].strip()
-                index += 1
+                next_line = lines[next_index]
+                if not next_line.expandtabs(4).startswith(continuation) or LIST_ITEM.fullmatch(next_line):
+                    break
+                if next_index != index:
+                    rendered_paragraph = wrapped(plain(body), prefix, continuation)
+                    block.extend(rendered_paragraph + [""])
+                    indexes.extend([item_index] * (len(rendered_paragraph) + 1))
+                    prefix = continuation
+                    item_index = next_index
+                    body = next_line.strip()
+                else:
+                    body += " " + next_line.strip()
+                index = next_index + 1
             rendered_item = wrapped(plain(body), prefix, continuation)
             block.extend(rendered_item)
             indexes.extend([item_index] * len(rendered_item))

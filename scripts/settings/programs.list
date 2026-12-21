@@ -15,6 +15,7 @@
 
 src/installer | the installer: the window, the console and the 98 SE and ME helper (src/installer/README.md)
 src/bootconv | the installed-system boot-from-USB converter (design record 0002, section 9.8)
+src/ntboot/rdcukeys.c | builds the converter's installation key list from the driver INFs
 src/tree | the USB Tree (src/tree/README.md)
 src/wdm/pages | the Windows 95 Device Manager property-page provider (design record 0095)
 src/wdm/rdcu_mark_core.c | the mark service's pure half, a user-mode service's, beside the drivers it serves (src/tree/README.md)

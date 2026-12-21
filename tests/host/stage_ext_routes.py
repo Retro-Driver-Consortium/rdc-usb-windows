@@ -134,7 +134,7 @@ for route, names in {
             'ehci_image_compare', 'queued_image_nt', 'auto_restage_ehci', 'ehci_restage_plan',
             'ehci_inf_path', 'ehci_run_nt', 'ehci_run_9x', 'inst_eng_stk_ehci_line',
             'identical_oem', 'copy_oem_retry', 'stage_nt', 'group_in_run', 'stale_group_nt', 'stale_hlpr_nt', 'stale_plan',
-            'flat_join', 'have_disk_entry', 'have_disk_hash', 'flat_find', 'flat_listed3', 'flat_listed', 'flat_offer_listed', 'reg_text3', 'reg_dword3',
+            'flat_join', 'have_disk_entry', 'have_disk_hash', 'serial_inf_shipped', 'serial_inf_name', 'flat_entry', 'flat_find', 'flat_listed3', 'flat_listed', 'flat_offer_listed', 'reg_text3', 'reg_dword3',
             'fn_apply_info', 'fn_apply_driver_date', 'fn_apply_inf_stamp', 'fn_apply_older_inf',
             'fn_apply_stamp_diff', 'fn_apply_inf_nt',
             'fn_apply_inf_list', 'fn_apply_old_inf_9x',
@@ -149,12 +149,13 @@ for route, names in {
             'flat_media_inf', 'flat_inf_bytes', 'flat_file_matches',
             'local_dir', 'prnmon_hex', 'prnmon_receipt_9x', 'prnmon_read_9x', 'prnmon_plan_9x',
             'prnmon_prepare_9x', 'prnmon_remove_9x',
-            'fn_apply_flat_file', 'fn_apply_monitor_9x', 'fn_apply_storage_9x',
+            'serial_port_binding_9x', 'serial_image_file_9x', 'serial_port_shipped', 'serial_port_blocked_9x',
+            'fn_apply_flat_file', 'fn_apply_monitor_9x', 'fn_apply_serial_port_9x', 'serial_port_file_9x', 'fn_apply_storage_9x',
             'fn_apply_storage_restart', 'fn_apply_storage_pending', 'fn_apply_storage_finish',
             'fn_apply_pending_nt', 'fn_apply_pending_9x',
             'other_inf_named', 'other_staged_data', 'other_pending_resolve',
             'fn_stage_9x', 'other_store_remove', 'other_unstage', 'other_retire_inf',
-            'other_stage_record', 'other_stage_nt', 'other_remove_copies',
+            'other_stage_record', 'other_time_later', 'other_time_past', 'other_stage_fresh_nt', 'other_stage_nt', 'other_remove_copies',
             'other_rec_load', 'other_rmdirs', 'other_remove', 'other_uninstall',
             'fn_scope', 'fn_journal_path', 'mw_value_remove', 'mw_values_remove',
             'fn_journal_error', 'fn_value', 'fn_journal_state', 'fn_recover_row', 'fn_prune_key',
@@ -178,12 +179,12 @@ for route, names in {
             'fn_unstage_row', 'fn_unstage_versions', 'fn_prune_row', 'cls_staged_get', 'fn_keep_legacy_storage',
             'fn_remove_legacy', 'pending_path', 'fn_uas_system_image', 'fn_uas_pending_delete',
             'fn_uas_remove_service', 'fn_uas_remove_installed', 'fn_uas_remove_ready',
-            'infs_9x', 'placed9x_forget', 'file_remove_9x', 'uas_units_9x',
+            'serial_inf_published', 'infs_9x', 'placed9x_forget', 'file_remove_9x', 'uas_units_9x',
             'uas_node_9x', 'uas_remove_nodes_9x', 'fn_uas_remove_9x_locked', 'fn_uas_remove_9x',
             'fn_withdraw_storage', 'fn_remove_io', 'fn_remove_needed', 'fn_storage_bridge_current', 'fn_storage_current',
             'fn_uas_service_reusable', 'fn_uas_stage_current', 'fn_uas_current', 'fn_uas_plan_reuse', 'trust_add', 'fn_gamepad_media_hash', 'fn_audio_current', 'fn_gamepad_result', 'fn_gamepad_9x', 'fn_gamepad_pending', 'fn_gamepad_receipt',
             'tag_file', 'fn_media_inf', 'fn_gamepad_store', 'fn_trust_unread', 'fn_catalog_signer', 'fn_trust_compare', 'fn_release_trust_left', 'fn_gamepad_stage_path',
-            'fn_gamepad_nt', 'fn_install_row', 'fn_trust_state', 'fn_remove_row', 'fn_remove_release', 'fn_remove_plan', 'fn_remove_owned_uas', 'warn_uninstall',
+            'fn_gamepad_nt', 'fn_serial_child_current', 'fn_install_row', 'fn_trust_state', 'fn_remove_row', 'fn_remove_release', 'fn_remove_plan', 'fn_remove_owned_uas', 'warn_uninstall',
             'stor_first_edition', 'package_file_rel', 'stor_nusb_detected', 'stor_outcome', 'stor_will_install',
             'stor_note', 'stor_pair_left', 'stor_print_plan',
             'fn_remove_all', 'own_names', 'job_file_for', 'own_remove_in', 'own_remove',
@@ -193,9 +194,10 @@ for route, names in {
             'inst_eng_stor_state', 'inst_eng_stor_short', 'stor_comp_append', 'inst_eng_stor_comp_note', 'inst_eng_stor_summary_final',
             'fn_audio_carried', 'fn_read_files', 'fn_mfr_index', 'fn_carried', 'fn_initial', 'fn_uas_withdraw',
             'inf_only_name', 'inf_only_nt_name', 'inf_only_leaf', 'inf_only_driver_key', 'inf_only_live_path', 'inf_only_original',
-            'inf_only_prior', 'inf_only_recorded', 'inf_only_owned', 'inf_only_nt_path',
-            'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_manual_id',
-            'inf_only_select_manual', 'inf_only_install_nt', 'inf_only_newdev', 'inf_only_refresh_nt', 'inf_only_9x_path',
+            'inf_only_prior', 'inf_only_recorded', 'inf_only_owned', 'inf_only_nt_bound_path', 'inf_only_nt_path',
+            'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_eligible', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_manual_id',
+            'inf_only_select_manual', 'inf_only_class_guid', 'inf_only_serial_value', 'inf_only_serial_receipt', 'inf_only_serial_sweep', 'inf_only_serial_read',
+            'inf_only_serial_comdb', 'inf_only_serial_release', 'inf_only_serial_finish', 'inf_only_serial_binding', 'inf_only_nt_move_ready', 'inf_only_install_nt', 'inf_only_newdev', 'inf_only_refresh_nt', 'inf_only_9x_path', 'serial_adapter_binding_9x',
             'inf_only_target_9x', 'inf_only_pending_name', 'inf_only_pending_values', 'inf_only_sweep_9x', 'inf_only_clear_9x',
             'inf_only_refresh_9x', 'fn_notify_io',
             'fn_pair', 'fn_folder', 'fn_stage_uas', 'fn_image', 'cls_image', 'offer_9x_selected', 'earlier_dir', 'left_removal_selected',
@@ -241,7 +243,7 @@ for route, names in {
     'w95w': ['reject', 'join', 'rel95', 'src95', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
              'audio_owned_path', 'audio_record', 'audio_install',
-             'absent', 'w95_reg_text', 'ctl_read', 'prn_key', 'prn_subkeys', 'prn_owned', 'prn_plan', 'prn_unregister',
+             'absent', 'w95_reg_text', 'ctl_read', 'prn_key', 'prn_subkeys', 'prn_owned', 'serial_port_ready', 'prn_plan', 'prn_unregister',
              'record_read_at', 'record_read', 'record_take_up',
              'remove_copies', 'native_net_recorded', 'retired_net_recorded',
              'w95_read_back', 'net_value', 'net_machine_mode', 'net_write_mode',
@@ -249,11 +251,11 @@ for route, names in {
              'w95_set_delete', 'set_defaults_clear',
              'net_reference_used',
              'net_binding_used', 'net_remove_key', 'remove_net_protocol', 'remove_net_protocols',
-             'remove_net_nodes', 'remove_retired_net', 'audio_recorded',
+             'remove_net_nodes', 'remove_retired_net', 'sum_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
              'uninstall_plan', 'inst_w95_uninstall',
              'w95_env', 'set_check', 'inst_w95_read',
-             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only',
+             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only', 'serial_owed',
              'net_cm_available', 'net_cm_required', 'net_plan95',
              'inst_w95_plan_out', 'inst_w95_ask', 'put_inf_new', 'record_failed',
              'native_net_stage', 'native_net_commit', 'inst_w95_run'],
@@ -279,7 +281,9 @@ for route, names in {
                      'FN_RECORD_CHARS', 'INST_ERROR_NO_DRIVER_SELECTED', 'INF_NT_NO_COMPAT', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
                      'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256',
-                     'PRNMON_KEY', 'PRNMON_DLL']:
+                     'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256',
+                     'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256',
+                     'INST_FNAME_CHARS', 'INST_NAME_REC_CHARS']:
             if name.startswith('PRNMON') and not prnmon_feature(text):
                 continue
             chunks.append(re.search(r'^#define ' + name + r'[^\n]*', text, re.M).group())
@@ -302,6 +306,12 @@ for route, names in {
         chunks.append(re.search(r'^typedef struct _INF_ONLY_ORIGINAL .*?^\} INF_ONLY_ORIGINAL;'
                                 r'\n\ntypedef BOOL .*?PFN_INF_ONLY_ORIGINAL.*?;$',
                                 text, re.M | re.S).group())
+        for declaration in (r'^#define INF_(?:PORTS|MULTIPORT)_GUID [^\n]+',
+                            r'^#define INF_SERIAL_(?:RECEIPT|NAME_CHARS|RELEASE_ATTEMPTED|RESTART_OWED) [^\n]+',
+                            r'^static const char \*const infSerialValues\[\].*?^\};',
+                            r'^typedef struct INF_SERIAL_MOVE .*?^\} INF_SERIAL_MOVE;',
+                            r'^typedef LONG \(WINAPI \*PFN_COMDB_[^\n]+'):
+            chunks.extend(re.findall(declaration, text, re.M | re.S))
         for first in ('INF_REFRESH_PRUNE', 'INF_TARGET_NONE'):
             chunks.append(re.search(r'^enum \{\n    ' + first + r',.*?^\};',
                                     text, re.M | re.S).group())
@@ -322,6 +332,8 @@ for route, names in {
                                 text, re.M | re.S).group())
         chunks.append('#define NTW_UN_SPARE 8')
     if route == 'w95w':
+        chunks.append(re.search(r'^enum \{ W95_BY_NAME_KEEP_SERIAL.*?;$',
+                                text, re.M).group())
         chunks.extend(re.findall(r'^static const char retiredNet[^\n]+', text, re.M))
         chunks.append(re.search(r'^#define RETIRED_NET_VALUE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^#define W95_PAGE[^\n]+', text, re.M).group())
@@ -410,6 +422,9 @@ for route, names in {
         install = function(text, route, 'run_install_nt').split('\nstopped:', 1)[0]
         finish = install.rsplit('    return ', 1)[1]
         chunks.append('static int nt_install_result(void)\n{\n    return ' + finish + '}')
+    if route == 'eng':
+        body = function(text, route, 'names_one')
+        (stage / 'ext_eng_names.h').write_bytes((body + '\n').replace('\n', '\r\n').encode('ascii'))
     if route == 'ntw':
         chunks.extend(nt_boot_steps(text))
     if route == 'eng':
@@ -428,7 +443,7 @@ eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
 wiz = (root / 'src/installer/rdcuwiz.c').read_text(encoding='ascii')
 w95_window = [function(wiz, 'wiz', 'w95_wiz_ask')]
 w95_window += [function(eng, 'eng', name) for name in
-               ('w95_pfw_mailbox_ready', 'w95_pfw_run', 'w95_begin', 'inst_eng_w95_window',
+               ('w95_pfw_mailbox_ready', 'w95_pfw_run', 'w95_remove_serial_ports', 'w95_begin', 'inst_eng_w95_window',
                 'inst_eng_read', 'inst_eng_guard_release', 'inst_eng_plan')]
 (stage / 'ext_eng_w95_window.h').write_bytes(
     ('\n\n'.join(w95_window) + '\n').replace('\n', '\r\n').encode('ascii'))
@@ -687,5 +702,31 @@ if class_dir.is_dir():
             lines = blob.decode("ascii").splitlines(keepends=True)
             text = "\n".join("        " + json.dumps(line) for line in lines)
             prior_rows.append("    { " + json.dumps(name) + ",\n" + text + " },")
+def c_inf(blob):
+    return "\n".join("        " + json.dumps(line.decode("ascii"))
+                     for line in blob.splitlines(keepends=True))
+
+
+serial_prior = "USBDRV/serial/nt-x86/rdcuser2.inf"
+(stage / "serial_previous_inf.h").write_text(
+    c_inf((root / "releases/0.1.9.0" / serial_prior).read_bytes()) + "\n", encoding="ascii")
+# The 0.1.7.0 stand-alone serial kit's INF, kept as a fixture: a pinned
+# class checkout can be a shallow clone without that release commit. Where
+# the checkout has the commit, the fixture must be its exact bytes.
+serial_kit = "b6d5359ca16d76fcfa7c24823cc2a18f9e75d5c4"
+serial_kit_inf = (root / "tests/host/fixtures/serial-kit-0170-rdcuser2.inf.txt").read_bytes()
+if hashlib.sha256(serial_kit_inf).hexdigest() != "befe536712a444b767b9b8bf7bfbaeedef41d6a5172b6da2fc119a81311b4e65":
+    raise SystemExit("tests/host/fixtures/serial-kit-0170-rdcuser2.inf.txt is not the 0.1.7.0 kit's INF")
+serial_kit_path = serial_kit + ":releases/serial/nt-x86/rdcuser2.inf"
+if class_dir.is_dir() and subprocess.run(git + ["cat-file", "-e", serial_kit_path],
+                                          capture_output=True).returncode == 0:
+    blob = subprocess.check_output(git + ["show", serial_kit_path])
+    if blob != serial_kit_inf:
+        raise SystemExit("the 0.1.7.0 kit's INF in the class checkout differs from its fixture")
+elif class_dir.is_dir():
+    print("SKIP 0.1.7.0 serial INF cross-check: the class checkout lacks it; the fixture's digest is used.")
+prior_rows.append('    { "rdcuser2.inf",\n' + c_inf(serial_kit_inf) + " },")
+for path in sorted((root / "releases").glob("*/" + serial_prior)):
+    prior_rows.append('    { "rdcuser2.inf",\n' + c_inf(path.read_bytes()) + " },")
 (stage / "prior_refresh_infs.h").write_bytes(
     ("\n".join(prior_rows) + "\n").replace("\n", "\r\n").encode("ascii"))

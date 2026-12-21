@@ -1441,6 +1441,24 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                         ["CASE 0.100.1: red\nAll 1 cases passed\n", outputs[1]]):
             with self.assertRaises(ValueError):
                 shard(changed, expected)
+        # A case skipped because Windows refused a symbolic link for lack of
+        # privilege counts as seen; a skip for any other reason fails.
+        skipped = ["CASE 0.100.1: red\nSKIP 0.200.1: blue: symbolic links need a privilege this shell lacks\n"
+                   "All 1 cases passed\n", outputs[1]]
+        self.assertEqual(shard(skipped, expected), 3)
+        self.assertEqual(shard([skipped[0].replace("\n", "\r\n"), outputs[1]], expected), 3)
+        with self.assertRaises(ValueError):
+            shard(["CASE 0.100.1: red\nCASE 0.200.1: blue\n"
+                   "SKIP 0.200.1: blue: symbolic links need a privilege this shell lacks\nAll 2 cases passed\n",
+                   outputs[1]], expected)
+        for reason in ("a symbolic link could not be made: access denied", "not run",
+                       "symbolic links need a privilege this shell lacks, and more"):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                shard([skipped[0].replace("symbolic links need a privilege this shell lacks", reason), outputs[1]],
+                      expected)
+        with self.assertRaises(ValueError):
+            shard([skipped[0] + "SKIP 0.200.1: blue: symbolic links need a privilege this shell lacks\n",
+                   outputs[1]], expected)
         suite = SCRIPTS.parent / "tests/test-checks.ps1"
         count_only = subprocess.run(PS(suite, "-CaseInventory", "-WorkDir", self.work / "absent"),
                                     text=True, capture_output=True, check=True)
@@ -1528,7 +1546,15 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             settings = self.work / "settings-fixture.txt"
             settings.write_bytes(b"Settings\r\n")
             files = {name: settings if name.lower() == "settings.txt" else path for name, path in files.items()}
+        if "usbdrv/serial/95/rdcuserw.inf" in files:
+            files["usbdrv/serial/95/rdcuserw.inf"] = self.serial_95_inf()
         return files
+
+    def serial_95_inf(self):
+        path = self.work / "serial95-fixture.inf"
+        path.write_bytes(b"%Port% = RDCUSER.Port,RDCUSER\\PORT\r\n[RDCUSER.Port]\r\nAddReg=RDCUSER.Port.AddReg\r\n"
+                         b"[RDCUSER.Port.AddReg]\r\nHKR,,DevLoader,,*vcomm\r\nHKR,,PortDriver,,rdcusrpd.vxd\r\n")
+        return path
 
     def write_floppies(self, directory, files, version):
         family_files = {name: path.read_bytes() for name, path in files.items()
@@ -1585,7 +1611,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                                    "--release-scope", "full"],
                                   capture_output=True, text=True)
 
-        self.assertEqual(run("good", (SCRIPTS.parent / "docs/using/integrate.txt").read_bytes()).returncode, 0)
+        self.assertEqual(run("good", (SCRIPTS.parent / "releases/0.1.9.0/INTEGRATE.TXT").read_bytes()).returncode, 0)
         with self.subTest(label="unapproved guide with valid hashes"):
             result = run("draft", b"Draft, not approved.\r\n")
             self.assertNotEqual(result.returncode, 0)
@@ -1697,6 +1723,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         result = run("0.1.8.0", {**files, "boot/readme.txt": payload, "INTEGRATE.TXT": historical_guide}, "old")
         self.assertEqual(result.returncode, 0, result.stderr)
         files = self.with_f6(files)
+        files["INTEGRATE.TXT"] = SCRIPTS.parent / "releases/0.1.9.0/INTEGRATE.TXT"
         result = run("0.1.9.0", files, "missing")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Incomplete release base: ['settings.txt']", result.stderr)
@@ -1757,6 +1784,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
         names |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
+        names |= verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"]
         base = self.with_f6(self.with_guide(dict.fromkeys(names | {"SETTINGS.TXT"}, payload)))
         path = self.work / "rdc-usb-windows-1.2.3.4.zip"
         stamp = date(2024, 1, 2)
@@ -1820,6 +1848,8 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             downloads = self.work / ("downloads-" + label)
             downloads.mkdir()
             archive = "rdcu-release.zip" if build else f"rdc-usb-windows-{version}.zip"
+            if version == "0.1.9.0" and not build:
+                files = {**files, "integrate.txt": SCRIPTS.parent / "releases/0.1.9.0/INTEGRATE.TXT"}
             PACK["write_zip"](downloads / archive, files, date(2024, 1, 2))
             images = downloads / "f6/release" if build else downloads
             if tuple(map(int, version.split("."))) >= verify["F6_FROM"] or build:
@@ -2314,6 +2344,64 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                     if not accepted:
                         self.assertIn("unexpected catalog", result.stdout + result.stderr)
 
+    def test_verify_requires_serial_triplet_from_0_2_0_0(self):
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        names = (verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+                 | verify["OLDER_REQUIRED"] |
+                 {"98-me/fe/rdcuxhci.inf", "boot/readme.txt", "integrate.txt", "settings.txt"})
+        serial = verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"]
+        files = self.with_f6(self.with_guide(dict.fromkeys(names, payload)))
+
+        def verify_with(version, present):
+            archive = self.work / "base.zip"
+            archive.unlink(missing_ok=True)
+            members = {**files, **dict.fromkeys(present, payload)}
+            if "usbdrv/serial/95/rdcuserw.inf" in present:
+                members["usbdrv/serial/95/rdcuserw.inf"] = self.serial_95_inf()
+            if version == "0.1.9.0":
+                members["integrate.txt"] = SCRIPTS.parent / "releases/0.1.9.0/INTEGRATE.TXT"
+            PACK["write_zip"](archive, members, date(2024, 1, 2))
+            return verify["verify_versioned_archive"](archive, version, "full")
+
+        for family, members in (("98-me", verify["SERIAL_9X"]), ("nt-x86", verify["SERIAL_NT_X86"])):
+            for missing in sorted(members):
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, f"serial/{family}:"):
+                    verify_with("0.2.0.0", serial - {missing})
+        verify_with("0.1.9.0", serial - {"usbdrv/serial/98-me/rdcusrpd.vxd",
+                                         "usbdrv/serial/nt-x86/rdcuserc.inf"})
+        verify_with("0.1.9.0", set())
+        verify_with("0.2.0.0", serial)
+        for member in sorted(verify["SERIAL_95"]):
+            with self.subTest(member=member):
+                with self.assertRaisesRegex(ValueError, "Incomplete release base: .*" + re.escape(member)):
+                    verify_with("0.2.0.0", serial - {member})
+
+        placeholder = self.work / "placeholder.inf"
+        placeholder.write_bytes(b"; RDCU_SERIAL_PORTS_PLACEHOLDER_BEGIN\r\n")
+        archive = self.work / "placeholder.zip"
+        members = {**files, **dict.fromkeys(serial, payload),
+                   "usbdrv/serial/95/rdcuserw.inf": placeholder}
+        PACK["write_zip"](archive, members, date(2024, 1, 2))
+        with self.assertRaisesRegex(ValueError, "still has the Ports placeholder"):
+            verify["verify_versioned_archive"](archive, "0.2.0.0", "full")
+        for member, data, fault in (
+                ("95/rdcuserw.inf", b"[SerModels]\r\n;95 [RDCUSER.Port]\r\n", "no Ports child in use"),
+                ("95/rdcuserw.inf", self.serial_95_inf().read_bytes() + b";95 x\r\n", "no Ports child in use"),
+                ("95/rdcuserw.inf", self.serial_95_inf().read_bytes().replace(b"*vcomm", b"*WDMKIT"), "no Ports child in use"),
+                ("nt3-4/rdcuserw.inf", b"%Port%=RDCUSER.Port,RDCUSER\\PORT\r\n", "has the Windows 95 Ports child"),
+                ("nt3-4/rdcuserw.inf", b"[SerModels]\r\n[RDCUSER.Port]\r\n", "has the Windows 95 Ports child"),
+                ("95/rdcusrpd.vxd", b"another VxD", "is not the pinned release's")):
+            with self.subTest(fault=fault):
+                placeholder.write_bytes(data)
+                archive.unlink()
+                PACK["write_zip"](archive, {**files, **dict.fromkeys(serial, payload),
+                                            "usbdrv/serial/95/rdcuserw.inf": self.serial_95_inf(),
+                                            "usbdrv/serial/" + member: placeholder}, date(2024, 1, 2))
+                with self.assertRaisesRegex(ValueError, fault):
+                    verify["verify_versioned_archive"](archive, "0.2.0.0", "full")
+
     def test_verify_selects_the_uas_layout_by_version(self):
         verify = PACK["VERIFY"]
         payload = self.work / "payload"
@@ -2558,6 +2646,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         base = self.work / "base"
         verify = PACK["VERIFY"]
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["OLDER_REQUIRED"]
+        names |= verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"]
         names |= {"98-me/fe/rdcuxhci.inf", "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf",
                   "98-me/rdcumsio.pdr"}
         names.update(f"tools/rdcuinst/{name}.exe" for name in
@@ -2567,6 +2656,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             path = base / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
+        shutil.copyfile(self.serial_95_inf(), base / "usbdrv/serial/95/rdcuserw.inf")
         for name, (template, _) in PACK["F6"]["F6_TEMPLATES"].items():
             (base / name).write_bytes((root / template).read_bytes())
         published = root / "releases/0.1.1.0/nt-x64"
@@ -2728,6 +2818,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         names = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
         names |= {"boot/readme.txt", "98-me/fe/rdcuxhci.inf", "integrate.txt"}
         names |= verify["OLDER_REQUIRED"]  # a full download from 0.1.5.0 on
+        names |= verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"]
         out = self.work / "out"
         out.mkdir()
         archive = out / "rdc-usb-windows-1.2.3.4.zip"

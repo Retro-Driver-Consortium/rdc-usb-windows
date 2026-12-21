@@ -908,11 +908,11 @@ int inst_w95_class_pair(int inf, int img)
     return W95_CLS_PARTIAL;
 }
 
-/* Record 0082: no part of an unread or incomplete printer set is used. */
-int inst_w95_prn_set(int inf, int img, int mon)
+/* Keep the printer and serial sets whole even when a member is unreadable. */
+int inst_w95_class_triplet(int inf, int img, int extra)
 {
-    if (inf == 1 && img == 1 && mon == 1) return W95_CLS_CARRY;
-    if (inf == 0 && img == 0 && mon == 0) return W95_CLS_NONE;
+    if (inf == 1 && img == 1 && extra == 1) return W95_CLS_CARRY;
+    if (inf == 0 && img == 0 && extra == 0) return W95_CLS_NONE;
     return W95_CLS_PARTIAL;
 }
 

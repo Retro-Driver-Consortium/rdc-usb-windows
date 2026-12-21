@@ -61,6 +61,7 @@ $faults = New-Object System.Collections.Generic.List[string]
 $writes = @()
 $changes = New-Object System.Collections.Generic.List[string]
 $rowsRead = 0
+foreach ($f in (Get-UnverifiableReparsePoints $Root)) { $faults.Add($f) }
 foreach ($man in $chosen) {
     $m = Read-ArrivalManifest $Root $man
     foreach ($f in $m.Faults) { $faults.Add("  $f") }

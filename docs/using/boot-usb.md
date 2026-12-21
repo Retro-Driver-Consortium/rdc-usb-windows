@@ -1,12 +1,14 @@
 # Booting Windows from a USB disk
 
-The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+The `noboot` download carries no `BOOT` folder, no installed-system
+converter and no driver disk for Windows NT 3.1 to 4.0. The steps
+below apply to builds that carry `BOOT`.
 
-USB boot is planned for release 2. This includes Windows Setup driver media
-and conversion of an installed Windows system. The steps below apply to
-builds that carry BOOT.
+The download carries `txtsetup.oem` in `nt-x86` and `nt-x64` for
+[the F6 floppy](integration.md#the-f6-floppy) for Windows 2000, XP and
+Server 2003.
 
-Extract the release download with `SHA256.TXT`. The
+Extract the package that carries `BOOT`, including `SHA256.TXT`. The
 `BOOT` folder contains the packaged `README.TXT`, the Setup drivers
 in `SETUP-NT`, ready floppy images in `IMAGES` and the NT converter in
 `CONVERT`. Use the ordinary driver folders for a normal installation.
@@ -14,20 +16,25 @@ in `SETUP-NT`, ready floppy images in `IMAGES` and the NT converter in
 Windows Setup driver media and conversion of a running Windows are
 separate operations. In the installer, use the Boot from USB choices on
 Components, or on the Boot from USB page after ticking
-**Show advanced settings**. For Setup media, choose **Create a Setup driver
+**Show advanced settings**.
+
+For Setup media, choose **Create a Setup driver
 disk** and select the target system. For an eligible
 running Windows, choose the conversion operation. You can also use
 the packaged media, the media scripts or the direct converter described
 below.
 
-Booting Windows 98 first edition, 98 SE and ME from a USB disk is planned for release 2.
+The download carries no USB system-disk boot components for Windows 98
+first edition, 98 SE or ME.
 
 ## Prepare Setup media
 
 | Target Windows | Folder under `BOOT\SETUP-NT` | Ready image under `BOOT\IMAGES` |
 |---|---|---|
+| NT 3.1 | `NT31` | `RDCUNT31.IMG` |
 | NT 3.5 and 3.51 | `NT35` | `RDCUNT35.IMG` |
 | NT 4.0 | `NT4` | `RDCUNT4.IMG` |
+| NT 3.1 (xHCI) | `NT31X` | `RDCUN31X.IMG` |
 | NT 3.5 and 3.51 (xHCI) | `NT35X` | `RDCUN35X.IMG` |
 | NT 4.0 (xHCI) | `NT4X` | `RDCUNT4X.IMG` |
 | 2000 x86 | `X86` | `RDCU2K.IMG` |
@@ -56,8 +63,7 @@ another machine or an integration tool.
   determines whether it accepts the driver under its signature policy.
 - **98 SE and ME.** These systems have no F6 media.
 
-Older NT media and conversion using rdc-winwdm are planned for a later
-release. See the [older NT driver disk instructions](install-winwdm.md#installing-windows-nt-from-the-driver-disk).
+For Windows NT 3.1 to 4.0 under rdc-winwdm, see the [older NT driver disk instructions](install-winwdm.md#installing-windows-nt-from-the-driver-disk).
 
 The X86 catalog is unsigned. A locally assembled full
 X86 folder has an unsigned catalog for the exact local files, including
@@ -91,7 +97,7 @@ route in this package.
    separate media for its recovery files. You supply the firmware boot
    path, disk layout and boot loader. The converter leaves the
    partition table, MBR, boot sector, `BOOT.INI` and drive letters alone.
-2. From the extracted release download, run `BOOT\CONVERT\RDCUBOOT.EXE /list`.
+2. From the extracted package that carries `BOOT`, run `BOOT\CONVERT\RDCUBOOT.EXE /list`.
    If several controllers qualify, specify one by PCI
    bus:device.function, for example `/controller:00:1d.0`. The disk
    shown is the disk containing the running Windows volume. The

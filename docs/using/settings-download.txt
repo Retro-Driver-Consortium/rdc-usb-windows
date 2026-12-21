@@ -7,19 +7,19 @@ This file lists the registry settings the RDC USB drivers read: what each one do
 How to change a setting
 -----------------------
 
-The easiest way is the USB Tree's settings window. In the RDC USB Tree, View > Settings... opens "RDC USB Settings"; a right click on a USB controller, on a Thunderbolt or USB4 controller or on their Driver log opens it too, and Settings... on Setup's Components page opens the same settings. The "USB", "Thunderbolt / USB4" and "USB 2.0 and 1.1" tabs are shown where their driver runs a controller. Each lists the settings the hardware uses, with the value in force, the allowed values and the default; "Show advanced settings" (Advanced... in Setup) shows the rest. Apply saves the changes and says what it takes for them to apply.
+The easiest way is the USB Tree's settings window. In the RDC USB Tree, View > Settings... opens "RDC USB Settings"; a right click on a USB controller, on a Thunderbolt or USB4 controller or on their Driver log opens it too, and Settings... on Setup's Components page opens the same settings. The driver and network tabs are shown where the Tree finds settings for the computer. Each lists the settings the hardware uses, with the value in force, the allowed values and the default; "Show advanced settings" (Advanced... in Setup) shows the rest. Apply saves the changes and says what it takes for them to apply.
 
 The USB Tree does the same from a command prompt:
 
   RDCUTR32 /set RdcUsbResumeKeepBot=2     (RDCUTR64 on 64-bit Windows)
 
-/set sets a value for every controller, or with /on <id> for one controller; /set /show lists the settings. RdcUsbForceBulkOnly, RdcUsbBulkOnlyOwnId and RdcUsbInterruptMode are on both the "USB" and the "USB 2.0 and 1.1" tabs: a plain name sets the "USB" tab's where a USB 3 controller runs, unless /on names a USB 2.0 controller, and ehci:Name=Value always sets the "USB 2.0 and 1.1" tab's.
+/set sets a value for every controller, or with /on <id> for one controller; /set /show lists the settings. RdcUsbForceBulkOnly, RdcUsbBulkOnlyOwnId and RdcUsbInterruptMode are on both the "USB" and the "USB 2.0 and 1.1" tabs: a plain name sets the "USB" tab's where a USB 3 controller runs, unless /on names a USB 2.0 controller, and ehci:Name=Value always sets the "USB 2.0 and 1.1" tab's. cm:RdcUsbInterruptMode addresses the same machine-wide value that CM reads. uas:RdcUsbUasMaxRequestKB addresses the hardware override on Windows 98 and ME.
 
 Last, you can change a value with regedit, in the keys listed below.
 
 Most settings take effect when the driver next starts: restart Windows, or disable and enable the controller in Device Manager. A few are read when a device is plugged in, and their entries say so.
 
-Windows NT 3.1 to 4.0: the settings window offers no driver settings there. Use the installer's /set from a command prompt (INSTALL /console, or RDCUSCR.EXE), which writes the machine-wide key, or a device's AddReg key (see below); then start rdc-winwdm's host again or restart Windows. For the USB 2.0 controller driver's values, all but RdcUsbLogVerbosity, use the AddReg key: /set has no effect on them there. An update writes the /set values again; the installer's /defaults clears them, so a later update does not bring them back.
+Windows NT 3.1 to 4.0: Tree Settings and /set write applicable xHCI and CM values to Services\RdcUsb. Tree also offers the installed NT boot controls in their service key. For ordinary EHCI settings, Tree offers the machine fallback only after a complete host walk finds no controller bound to rdcuehci. Use Logging level for RdcUsbLogVerbosity, which Tree writes to Services\RdcUsb on legacy NT.
 
 
 Where the values are
@@ -41,11 +41,11 @@ One key holds values for every controller at once:
 
   HKLM\System\CurrentControlSet\Services\RdcUsb
 
-For the USB 3 controller driver and the connection manager, a value in this machine-wide key wins over the same value in a controller's own key. For the USB 2.0 controller driver it is the other way round (see its section). The installation writes into each controller's own key. The settings window and the USB Tree's /set write where the driver reads: into the machine-wide key where the value is already set there, otherwise into each controller's own key (for the USB 2.0 controller driver, always the controller's key).
+For the USB 3 controller driver and the connection manager, a value in this machine-wide key wins over the same value in a controller's own key. For the USB 2.0 controller driver, a usable controller value wins except for logging. An ordinary EHCI value in the machine key applies only when the controller key lacks a usable DWORD or four-byte binary value.
 
 On Windows 95 the installation writes each value as four bytes of binary, lowest byte first (01 00 00 00 for 1); the drivers read that, or a DWORD, the same way.
 
-On Windows NT 3.1 to 4.0, rdc-winwdm's host copies each device's values from HKLM\SYSTEM\CurrentControlSet\Services\WDMHOST\Drivers\<NAME>\AddReg\<ID>\Driver (each \ in the device id written as #) over the device key at every start, so a value written straight into the device key is lost at the next start. Set a value machine-wide with /set, or for one device in its AddReg key.
+On Windows NT 3.1 to 4.0, rdc-winwdm's host copies installation values from HKLM\SYSTEM\CurrentControlSet\Services\WDMHOST\Drivers\<NAME>\AddReg\<ID>\Driver (each backslash in the model ID written as #) to the controller key during enumeration. A model template can match several controllers. Tree declines ordinary EHCI edits while a controller key is unresolved or the host can replay defaults over it. The saved reports list both sources with their registry types and show the effective reading.
 
 In each entry below, "default" is the value the driver uses when the setting is absent. The installation writes most settings into the controller's key, and where it writes a different number the entry says "installed". It never overwrites a value already there; to go back, set the value again, or delete it and install the driver again. A number out of range is read as the default unless the entry says otherwise.
 
@@ -100,7 +100,7 @@ RdcUsbSelectiveSuspend   (0-1, default 0)
 Interrupts and polling
 
 RdcUsbInterruptMode   (0-4, default 0)
-  How controller events arrive. 0 automatic: a message-signalled interrupt (MSI) on Vista and 7 where granted (except where RdcUsbXhciMsiAvoid applies), else the interrupt line, else polling; a line that never delivers switches to polling. 1 the interrupt line only (no line: the controller fails, Code 10). 2 always poll; on 98 SE this also works round an IRQ another device holds raised. 3 MSI only, Vista and 7 (fails elsewhere). 4 is an unsupported test mode (see "Test and diagnostic settings"). Other values run as 0.
+  How controller events arrive. 0 automatic: a message-signalled interrupt (MSI) on Vista and 7 where granted (except where RdcUsbXhciMsiAvoid applies), else the interrupt line, else polling; a line that never delivers switches to polling. 1 the interrupt line only (no line: the controller fails, Code 10). 2 always poll; on 98 SE this also works round an IRQ another device holds raised. 3 MSI only, Vista and 7 (fails elsewhere). 4 a message-signalled interrupt using MSI4NT (see the RdcUsbInterruptMode 4 prerequisites and settings below). Other values run as 0.
 
 RdcUsbPollIdleMs   (1-5000, default 50)
   Polling period, in ms, with nothing outstanding. 0 is 50; above 5000 is 5000.
@@ -159,6 +159,11 @@ RdcUsbDeviceIsolation   (0-2, default 1)
 
 RdcUsbFailedRetrySec   (0-600, default 5)
   Seconds before the driver retries a controller that stopped after repeated failures; later waits double up to ten minutes. 0 never retries. 1 is read as 5.
+
+Windows keeps RdcUsbIsoQueueMs at 0 and always uses the standard queue size for isochronous transfers, such as USB audio. The drivers do not read this setting from the registry.
+
+RdcUsbXhciExtendedTbc   (0-1, default 0)
+  At controller start, 1 enables extended encoding for all isochronous transfers on supported controllers, allowing more bursts per interval. The default is 0 (off).
 
 RdcUsbXhciCommandTimeoutMs   (1000-60000, default 5000)
   How long, in ms, one controller command may take before it is aborted and, if needed, the controller reset.
@@ -255,7 +260,8 @@ RdcUsbLogDebugView   (0-1, default 0)
 Test and diagnostic settings
 
 RdcUsbUasPerf   (0 or more, default 0)
-  Test only. Nonzero turns on performance counters.
+  The Tree row controls xHCI counters. Hosted class counters require the machine-wide value in Services\RdcUsb.
+  Test only. A nonzero stored DWORD turns on performance counters. Tree accepts 0 and 1.
 
 RdcUsbXhciUasMapPump   (0 or more, default 0)
   Test only. Nonzero turns on the UAS bulk map pump.
@@ -266,7 +272,7 @@ RdcUsbXhciCommandCheck   (0-1, default 1)
 RdcUsbXhciAvgTrbEsit   (0-1, default 0)
   Test only. A comparison switch for interrupt endpoints.
 
-RdcUsbInterruptMode 4 is an unsupported test mode: an MSI on Windows 2000, XP and XP x64, and on NT 3.1 to 4.0 under rdc-winwdm. It has no fallback: if the MSI fails, the controller does not start (Code 10) and a USB keyboard or mouse on it stops working; Last Known Good Configuration (F8) brings the earlier value back. On 98 and ME it runs as 0; on Vista and later the controller does not start. The RdcUsbMsi... values below apply only to it. In all of them but RdcUsbMsiShare, a value the driver cannot use stops the controller from starting, and 0xFFFFFFFF is read as 0.
+RdcUsbInterruptMode 4 is a message-signalled interrupt using MSI4NT: an MSI on Windows 2000, XP and XP x64, and on NT 3.1 to 4.0 under rdc-winwdm. It has no fallback: if the MSI fails, the controller does not start (Code 10) and a USB keyboard or mouse on it stops working; Last Known Good Configuration (F8) brings the earlier value back. On 98 and ME it runs as 0; on Vista and later the controller does not start. The RdcUsbMsi... values below apply only to it. In all of them but RdcUsbMsiShare, a value the driver cannot use stops the controller from starting, and 0xFFFFFFFF is read as 0.
 
 RdcUsbMsiStrategy   (0-1, default 0)
   Test only. 0 takes a spare IRQ for the controller; 1 borrows the controller's own line, asserting no other device is wired to it.
@@ -321,6 +327,7 @@ RdcUsbLogVerbosity   (0-2, default 1)
   How much the driver logs: 0 off, 1 the log, 2 the most detail. One level for all its controllers; the one started last sets it.
 
 RdcUsbEhciSystemOwn   (0-1, default 0)
+  The driver accepts a DWORD or four bytes of binary. Both Tree reports show this installer marker.
   Not set by hand. The installer writes it into HKLM\System\CurrentControlSet\Services\rdcuehci: 1 where Windows' own EHCI driver is installed, and the driver then logs it once.
 
 Test and diagnostic settings
@@ -352,7 +359,7 @@ RdcUsbCmPollIdleMs   (50-5000, default 200)
   How often, in ms, the driver looks at the controller when idle.
 
 RdcUsbCmRingInterrupt   (0-2, default 0)
-  1 uses the controller's interrupt to learn at once that a device came or went, where it works; 0 looks every RdcUsbCmPollIdleMs. 2 uses an MSI on 2000 and XP (unsupported test mode), is 1 on Vista and later and polls on 98 and ME.
+  1 uses the controller's interrupt to learn at once that a device came or went, where it works; 0 looks every RdcUsbCmPollIdleMs. 2 uses a message-signalled interrupt (MSI) on 2000 and XP, is 1 on Vista and later and polls on 98 and ME.
 
 RdcUsbCmCmdTimeoutMs   (1000-60000, default 5000)
   Firmware connection manager: wait for a command's answer, in ms.
@@ -383,6 +390,7 @@ RdcUsbCmNoIrqStart   (0-1, default 1)
 
 RdcUsbCmBridgeReq   (0-2, default 1)
   2000, XP and XP x64: memory windows of PCI bridges a dock brings up while Windows runs: 0 Windows' own, 1 sized for every device behind them, 2 records only.
+  The safe-removal mark service uses the same machine-wide key and driver-key fallback as the connection manager. An unusable machine value holds the default of 1.
 
 RdcUsbCmAsm4242Handover   (0-1, default 1)
   1 sends an ASMedia ASM4242 host the USB4 handover its firmware otherwise sends only to an ACPI system (98, ME) or Windows 11 (2000 to 10), on firmware or a board the driver knows. 0 never.
@@ -415,6 +423,7 @@ USB4 networking values (read by the connection manager)
 
 RdcUsbCmNet   (0-2, default 0)
   1 lets the controller answer another computer joined by a Thunderbolt or USB4 cable and carry the network adapter's traffic. 2 is the native client mode, which Setup writes on Windows 95 only. 0 off. Set by the installer's networking choice; nothing of networking runs at 0.
+  The Tree offers 0 and 2 on Windows 95, 0, 1 and 2 on Windows 98 and ME, and 0 and 1 on NT with a CM controller.
 
 RdcUsbCmNetPollMs   (1-100, default 1)
   How often, in ms, received traffic is looked for without the interrupt.
@@ -451,8 +460,8 @@ The adapter's other settings are the RdcUsbCmNet... values above.
 RdcUsbNetMtu   (1500-65522, default 1500)
   Not read on Windows 95 or NT 3.1 to 4.0. The largest IP packet, in bytes. A string in the adapter's own driver key, set from its Advanced tab. Change it on both computers together.
 
-RdcUsbNetWaitSeconds   (0-3600; default 10 on NT 3.1 to 4.0, 30 on Windows 95)
-  Windows NT 3.1 to 4.0: in the adapter's Parameters key. How long the adapter waits at start for the network interface; 0 is 10, and no more than 60 is used. After start it keeps looking without a limit.
+RdcUsbNetWaitSeconds   (0-3600 on Windows 95 and NT 3.1, 0-60 on NT 3.50 through 4.0; default 30 on Windows 95 and 10 on NT)
+  Windows NT 3.1 to 4.0: in the adapter's Parameters key. How long the adapter waits at start for the network interface; 0 is 10, and no more than 60 is used. After start it keeps looking without a limit. The NT 3.1 configuration reader accepts up to 3600 before the driver applies the startup cap. Tree writes a DWORD and reports the effective startup wait.
   Windows 95: in the adapter's driver key. After that many seconds the adapter logs the delay once and looks once a second; 0 keeps looking at the normal rate. Above 3600 is 3600.
 
 
@@ -496,8 +505,11 @@ RdcUsbUasMaxCommands   (default 0)
 RdcUsbUasFixedTag   (0-1, default 0)
   1 uses one tag for every command, which allows only one at a time.
 
-RdcUsbUasMaxPieceKB   (4-64, default 0, meaning 64)
-  Caps each command piece where the driver uses its own IOS path.
+RdcUsbUasMapper   (0 or 1, absent 0, installed 1 on Windows 98 and ME)
+  1 selects the Windows 9x storage mapper.
+
+RdcUsbUasMaxPieceKB   (Tree accepts 0-64, default 0)
+  Caps each command piece where the driver uses its own IOS path. The driver clamps a nonzero stored DWORD to 4 through 64 KiB and rounds down to a multiple of 4 KiB. At 0 or when absent, pieces follow the effective request ceiling.
 
 RdcUsbUasMaxRequestKB   (64, 128, 256, 512 or 1024, default 64)
   Windows 98 and ME: the largest disk request, in KiB, the driver takes from Windows in one piece. Other values are 64. Takes effect when the drive is plugged in again. The USB Tree sets it under "Show advanced settings".
@@ -524,3 +536,9 @@ The published drivers do not read these; only an unpublished test build does, to
 - USB 2.0 controller: RdcUsbQemuTakeOverHold, RdcUsbQemuStartFailLate, RdcUsbQemuCoreFail.
 - Connection manager: RdcUsbCmQemuIrqDead, RdcUsbCmQemuFailD0, RdcUsbCmQemuFailReenum, RdcUsbCmQemuUnitStop, RdcUsbCmQemuOscNoClear, RdcUsbCmQemuEcamFault, RdcUsbCmQemuWakePowerUpForce, RdcUsbCmQemuForceQueuedRelease, RdcUsbCmQemuFailWorkItemAlloc, RdcUsbQemuThreadRefCm.
 - USB4 networking adapter: RdcUsbQemuThreadRefNet, RdcUsbQemuThreadExitSleep, RdcUsbQemuThreadExitOld.
+
+CLASS DRIVERS IN USB TREE
+
+Storage: RdcUsbStorageMaxTransferKB. Serial: RdcUsbSerialMinPort, RdcUsbSerialRxSize, RdcUsbSerialRxTransfers and RdcUsbSerialVcomm. Audio and MIDI: RdcUsbAudioAltHoldMs, RdcUsbAudioAltReleaseMs, RdcUsbAudioFeedbackLoss, RdcUsbAudioQueueGrow, RdcUsbAudioQueueMs, RdcUsbAudioUac3 and RdcUsbMidiUmp. Game pad: RdcUsbPadDeadzone, RdcUsbPadGuideButton, RdcUsbPadLayout, RdcUsbPadTopUsage, RdcUsbPadTriggerButtons and RdcUsbPadTriggerThreshold. HID: RdcUsbHidTouchHoldTime and RdcUsbHidMouseInterval. The mouse interval accepts 0 through 32, defaults to 0 (the descriptor interval), and is held at 32 above that range. The Device Parameters key takes precedence over the driver key. The reports list candidate RdcUsbHidPollMs values. The HID stand-in reads its first registering minidriver's DriverEntry key once, and Tree cannot confirm the chosen key or applied interval. Printer monitor: RdcUsbPrinterResetOnCancel, read when the monitor deletes a job. The Windows 95 and legacy NT audio INFs seed RdcUsbAudioUac3 at 0. The audio reader uses 1 when the value is absent. See the Class drivers tab for supported bindings. RdcUsbDiskClassAlias is an internal volatile storage class subkey. The reports include the optional UAC1 test driver's RdcUsbAudioLevel and RdcUsbAudioLevelPnn records.
+
+On Windows 98, ME and Windows 2000 and later, MaximumTransferLength is a shared usbstor DWORD for the selected RDC UAS drive's VID/PID. Enter 65535 through 2097120 bytes (reports interpret stored values through 2097152), or choose Default to delete the override. The driver rounds to the nearest 4096 bytes and uses the cap with bus transfer policy. Replug affected drives. Other storage devices with the same VID/PID share the value.

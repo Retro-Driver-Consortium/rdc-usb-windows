@@ -1,6 +1,6 @@
 # Installing with the Setup window
 
-The graphical installer of the RDC USB drivers and tools: the Windows it runs on, the pages it shows, what each choice does, the controllers it offers, the settings and the log it writes, its checks, and what is different on Windows 98 SE and ME. The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+The graphical installer of the RDC USB drivers and tools: the Windows it runs on, the pages it shows, what each choice does, the controllers it offers, the settings and the log it writes, its checks, and what is different on Windows 98 SE and ME.
 
 ## What it is
 
@@ -31,24 +31,24 @@ See [unattended Setup and its switches](install-unattended.md#the-unattended-mod
 
 ## Which Windows it runs on
 
-The [release notes](release-notes.md#the-systems) list the Windows versions covered by release 1 (0.1.1.0).
+See also [the release notes' Windows compatibility list](release-notes.md#the-systems).
 
-Run Setup with compatibility mode off. A compatibility mode can change the Windows version Setup reads, so Setup may refuse to start or offer drivers for the reported version. The release 1 launcher, wizard, console and script installer show "Turn off compatibility mode for Setup and run it again." when Windows reports a Windows 9x platform and the loaded `ntdll.dll` exports `NtClose`. An NT version report goes through the usual system checks. See [Troubleshooting](troubleshooting.md#setup-refused-to-start-or-chose-the-wrong-drivers).
+Run Setup with compatibility mode off. A compatibility mode can change the Windows version Setup reads, so Setup may refuse to start or offer drivers for the reported version.
 
-On Windows 8, 8.1 and 10 the RDC USB 3 (xHCI) driver is offered but is not tested or supported in this release. Windows' own USB 3 driver is expected there; the supported use of this package on these systems is Thunderbolt / USB4.
+The launcher, wizard, console and script installer show "Turn off compatibility mode for Setup and run it again." when Windows reports a Windows 9x platform and the loaded `ntdll.dll` exports `NtClose`. An NT version report goes through the usual system checks. See [Troubleshooting](troubleshooting.md#setup-refused-to-start-or-chose-the-wrong-drivers).
 
-Windows 98 first edition is supported for ordinary USB and EHCI, with the limits under [Windows 98 first edition](#windows-98-first-edition) below. USB4 networking is offered on it. Booting it from a USB system disk is planned for release 2. Windows 95 and Windows NT 3.1 to 4.0 are supported from 0.1.5.0 on rdc-winwdm; see [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md).
+On Windows 8, 8.1 and 10 the RDC USB 3 (xHCI) driver is offered but is not supported in this release. Windows' own USB 3 driver is expected there. The supported use of this package on these systems is Thunderbolt / USB4.
+
+Windows 98 first edition is supported for ordinary USB and EHCI, with the limits under [Windows 98 first edition](#windows-98-first-edition) below. USB4 networking is offered on it. Booting it from a USB system disk is unavailable.
 
 Setup installs on Windows 98 first edition, 98 SE and ME, and on Windows 2000, XP, XP x64, Server 2003, Vista, 7, 8, 8.1 and 10, 32-bit and 64-bit. On 64-bit Windows the 32-bit program starts `RDCUWZ64.EXE` from its own folder. Windows Server 2016, 2019 and 2022 are treated as Windows 10.
 
 On Windows 8, 8.1 and 10, Setup offers the Thunderbolt / USB4 connection manager. The RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them.
 
-Setup installs on Windows 95 and Windows NT 3.1 to 4.0 only where rdc-winwdm is installed (rdc-winwdm 1.5 or later; [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); where it is missing Setup stops before any change, installs nothing, and names rdc-winwdm and where it is found. Setup does not install on:
+Setup requires rdc-winwdm 1.5 or later on Windows 95 and Windows NT 3.1 to 4.0 ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). If rdc-winwdm is missing, Setup stops before any change and tells you where to find it. Setup does not install on:
 
 - Windows 95 with the OSR 2.1 USB supplement: Setup stops before any change and leaves the supplement serving every controller.
 - Windows 11 (build 22000 and later): Setup stops before any change, saying the package does not support this Windows.
-
-See [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md) for the later-release routes.
 
 ## The pages, in order
 
@@ -71,7 +71,13 @@ The title names what Setup will install, with its version. The page shows the Wi
 
 ### Components
 
-1. **RDC USB 3 driver (`rdcuxhci.sys`).** The box is labelled with what Setup found for the xHCI controllers. It starts ticked where no driver serves a controller, and where this package's own driver runs one (an update); it starts unticked where the controllers could not be read. The box also starts unticked where every controller has another driver, including the built-in driver on Windows 8, 8.1 and 10. On those three systems the box is all or nothing: a tick installs on every xHCI controller, so where another driver runs one of them, or has one that is not working, the box starts unticked even where this package's own driver runs another, and an update of it needs the box ticked. A tick there also replaces Windows' own driver on every xHCI controller, including the one the keyboard and mouse may use, after which Windows' own USB notifications and settings no longer apply; another manufacturer's driver is replaced only with the takeover box ticked. Untick the box to skip the USB 3 driver. Earlier RDC USB 3 installs are kept. The USB 2.0 and Thunderbolt / USB4 choices apply independently.
+1. **RDC USB 3 driver (`rdcuxhci.sys`).** The box is labelled with what Setup found for the xHCI controllers. It starts ticked where no driver serves a controller, and where this package's own driver runs one (an update); it starts unticked where the controllers could not be read. The box also starts unticked where every controller has another driver, including the built-in driver on Windows 8, 8.1 and 10.
+
+   On those three systems the box is all or nothing: a tick installs on every xHCI controller, so where another driver runs one of them, or has one that is not working, the box starts unticked even where this package's own driver runs another, and an update of it needs the box ticked.
+
+   A tick there also replaces Windows' own driver on every xHCI controller, including the one the keyboard and mouse may use, after which Windows' own USB notifications and settings no longer apply; another manufacturer's driver is replaced only with the takeover box ticked.
+
+   Untick the box to skip the USB 3 driver. Earlier RDC USB 3 installs are kept. The USB 2.0 and Thunderbolt / USB4 choices apply independently.
 
    Where a manufacturer's driver or the recognised Microsoft backport on Windows 7 runs every USB 3 controller, the label shows the shared provider, service and INF where the details fit, for example "Microsoft USBXHCI (oem4.inf)". Manufacturer details can also appear on Windows 8, 8.1 and 10. For USB 3, "Windows' own driver" refers to the built-in driver on those three systems. To go on from there:
 
@@ -83,17 +89,37 @@ The title names what Setup will install, with its version. The page shows the Wi
 2. **Replace another manufacturer's driver on N USB 3 controllers.** Shown on Windows 2000 to 10 when Setup finds a USB 3 driver eligible for takeover. The line under the box names that driver. Candidates include Microsoft's USB 3 driver on Vista and USBXHCI on Windows 7. On Windows 7, Setup leaves only the recognised Microsoft Windows 8 backport (6.2.9200) outside the takeover among USBXHCI drivers. The box is unticked at first: those controllers are left to that driver. Ticked, Setup replaces it with RDC USB on each, one at a time, and stops at the first that fails; it leaves a controller the Windows disk is behind. USB keyboards and mice on them stop working while each restarts, and can stay unavailable until Windows restarts if the 32-bit boot helper still needs to load. A filter driver of that manufacturer stays on the controller. The uninstall gives the controllers back to that driver. On Windows 98 SE and ME the box is not offered.
 3. **RDC USB 2.0 driver (`rdcuehci.sys`).** The box is labelled with what Setup found for the EHCI controllers. Offered on Windows 98 SE, ME, 2000 before SP4 and 32-bit XP before SP1 when Setup finds an eligible EHCI controller. The box starts ticked. If the RDC driver already serves a controller, the box stays ticked for the update and cannot be unticked. Setup leaves the UHCI and OHCI companions on their drivers. The plan and Summary say what Setup found. Windows' own EHCI driver, NUSB's USB 2.0 part, another EHCI stack or unreadable detection rules out the offer.
 4. **USB Mass Storage drivers (Windows 98 SE).** The box starts ticked when Windows needs the driver. If Setup finds signs of NUSB storage, the box appears unticked. Tick it or use /storage to install RDC's driver with its bridge. Use /nostorage to leave it unticked. Windows may keep NUSB's binding for drives it already knows. To change a drive's driver, choose Update Driver in Device Manager and open the installed USBDRV\bot\98-me folder. To remove an earlier RDC storage install while keeping NUSB, uninstall the RDC package.
-5. **Experimental support for Thunderbolt / USB4 (`rdcucm.sys`).** Tick it if the computer has a Thunderbolt or USB4 port; the next page has its options. The line under the box says whether a controller was found. With the RDC USB drivers selected, the box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router. With the RDC USB drivers left out on a new install, the box starts ticked when Setup finds a Thunderbolt or USB4 host by its controller or a known port. Otherwise it starts unticked unless /thunderbolt was given, or /cmonly was given on Windows 98 first edition through 7. Where Intel's Thunderbolt driver runs the controller, the box starts unticked. On an update with Intel's driver out of use, installed RDC Thunderbolt / USB4 support also makes the box start ticked, even if Setup finds no host. The same holds where a Thunderbolt or USB4 host interface, or a tunnel port, or the xHCI controller of an Intel Thunderbolt 3 or 4 host or of the ASM4242 board, is bound now to xHCI98's driver (any version) or to this package's: Setup reads the bound driver, not the files on disk. If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10. Unticked, a Thunderbolt driver from another manufacturer is kept as it is. The box is greyed where the package has no Thunderbolt / USB4 support for this Windows. On Windows 98 SE and ME, Setup warns at Next when the USB 3 driver is left out. Those systems have no USB 3 driver of their own.
+5. **Experimental support for Thunderbolt / USB4 (`rdcucm.sys`).** Tick it if the computer has a Thunderbolt or USB4 port; the next page has its options. The line under the box says whether a controller was found. With the RDC USB drivers selected, the box starts unticked on a new install. On Windows 98 SE and ME it starts ticked if Setup finds a host by its switch ports before Windows lists its router.
+
+   With the RDC USB drivers left out on a new install, the box starts ticked when Setup finds a Thunderbolt or USB4 host by its controller or a known port. Otherwise it starts unticked unless /thunderbolt was given, or /cmonly was given on Windows 98 first edition through 7. Where Intel's Thunderbolt driver runs the controller, the box starts unticked.
+
+   On an update with Intel's driver out of use, installed RDC Thunderbolt / USB4 support also makes the box start ticked, even if Setup finds no host. The same holds where a Thunderbolt or USB4 host interface, or a tunnel port, or the xHCI controller of an Intel Thunderbolt 3 or 4 host or of the ASM4242 board, is bound now to xHCI98's driver (any version) or to this package's: Setup reads the bound driver, not the files on disk.
+
+   If Secure Boot is on, it suppresses that update default on 32-bit Windows 8, 8.1 and 10.
+
+   Unticked, a Thunderbolt driver from another manufacturer is kept as it is. The box is greyed where the package has no Thunderbolt / USB4 support for this Windows. On Windows 98 SE and ME, Setup warns at Next when the USB 3 driver is left out. Those systems have no USB 3 driver of their own.
 6. **Start RDC USB Tree (tray icon) at login.** Setup installs the RDC USB Tree for this Windows from `tools\rdcutree` in the extracted package. The box controls whether the Tree starts at login. **Notify me when a USB device can run faster** is the Tree's notification for a device on a port slower than it supports.
 7. **Replace the driver files Windows has stored for this package.** Shown on Windows Vista and later; it can be ticked when Windows' driver store holds this version with different files. Ticked, that copy is replaced and the devices are installed again.
 8. **Remove what an earlier xHCI98 left on this computer.** Shown when files and settings of an uninstalled xHCI98 are found. Ticked, Setup removes them; it never removes what Windows or NUSB uses.
-9. **Settings...** opens the USB settings, with the USB drivers ticked. **Change folder...** opens the install folder's dialog. The folder holds the tools and Setup, and on Windows 98 SE and ME the drivers too. The default is `C:\RDCUSB` on the drive Windows is on, or the folder an earlier install used. It must be a full path on a local hard disk, not a drive's root, not inside the Windows folder and not inside the package; on Windows 98 SE and ME each folder name must be an 8.3 name with no spaces, because the hardware wizard uses it for the staged drivers. Setup creates the folder if it is missing, and records it in `HKLM\Software\RdcUsb`, value `InstallDir`.
+9. **Settings...** opens the USB settings, with the USB drivers ticked. **Change folder...** opens the install folder's dialog.
+
+   The folder holds the tools and Setup, and on Windows 98 SE and ME the drivers too. The default is `C:\RDCUSB` on the drive Windows is on, or the folder an earlier install used.
+
+   It must be a full path on a local hard disk, not a drive's root, not inside the Windows folder and not inside the package; on Windows 98 SE and ME each folder name must be an 8.3 name with no spaces, because the hardware wizard uses it for the staged drivers. Setup creates the folder if it is missing, and records it in `HKLM\Software\RdcUsb`, value `InstallDir`.
 
 ### Thunderbolt and USB4
 
 Shown only while the Thunderbolt / USB4 support is ticked.
 
-1. **Find Thunderbolt / USB4 controllers and devices placed above 4 GB.** On Windows 98 SE and ME this is `RDCUPFW.VXD`; on 32-bit Windows 2000, XP, Vista, 7, 8, 8.1 and Windows 10 from version 2004 it is `RDCUPFW.SYS`. No 64-bit Windows is offered it. It is ticked whenever the Thunderbolt / USB4 support is ticked, and you may untick it. At each start it closes the PCI bridge windows above 4 GB that this Windows cannot use, so the controllers and devices behind them are found; it changes nothing where there are none. On Windows 2000 and XP it closes nothing while more than one processor runs, because it cannot pause the others: start Windows with `/NUMPROC=1` in `BOOT.INI` on a computer that needs it. On 32-bit Vista, 7, 8, 8.1 and 10, where the firmware setup offers "Above 4G Decoding", turn it off: with it on, those systems can stop at start on a board with a lot of memory space above 4 GB, and nothing in this package can help; with it off, `RDCUPFW.SYS` closes the windows the firmware still leaves above 4 GB. On Windows 8, 8.1 and 10 it acts only at a full start: restart Windows after installing or updating.
+1. **Find Thunderbolt / USB4 controllers and devices placed above 4 GB.** On Windows 98 SE and ME this is `RDCUPFW.VXD`; on 32-bit Windows 2000, XP, Vista, 7, 8, 8.1 and Windows 10 from version 2004 it is `RDCUPFW.SYS`. No 64-bit Windows is offered it. It is ticked whenever the Thunderbolt / USB4 support is ticked, and you may untick it.
+
+   At each start it closes the PCI bridge windows above 4 GB that this Windows cannot use, so the controllers and devices behind them are found; it changes nothing where there are none.
+
+   On Windows 2000 and XP it closes nothing while more than one processor runs, because it cannot pause the others: start Windows with `/NUMPROC=1` in `BOOT.INI` on a computer that needs it.
+
+   On 32-bit Vista, 7, 8, 8.1 and 10, where the firmware setup offers "Above 4G Decoding", turn it off: with it on, those systems can stop at start on a board with a lot of memory space above 4 GB, and nothing in this package can help; with it off, `RDCUPFW.SYS` closes the windows the firmware still leaves above 4 GB.
+
+   On Windows 8, 8.1 and 10 it acts only at a full start: restart Windows after installing or updating.
 2. **When a Thunderbolt / USB4 device is plugged in (`RdcUsbCmApprove`).** "Connect PCIe devices automatically" is the default: each device plugged in is connected and can read and write this computer's memory, so plug in only devices you trust; some controller firmware can control this instead. "Do not connect PCIe devices" makes no new PCIe connection; a device may still work over USB, and connections made before Windows starts are kept unless `RdcUsbCmPreOsCleanup` is set. A change takes effect only after restart.
 3. **Thunderbolt networking.** Greyed when the package has no network driver for this Windows. Ticked, the network adapter appears after restart; unticked later, it is removed after the next restart.
 4. **Settings...** opens the Thunderbolt / USB4 settings.
@@ -139,8 +165,12 @@ Setup offers its driver for the USB 3 (xHCI) controllers it finds: the controlle
 The USB 3 box follows the rule that a controller another driver runs is left to it:
 
 - No driver runs a controller: the box starts ticked.
-- This package's own driver runs one: the box starts ticked, and Setup updates it. On Windows 8, 8.1 and 10 that holds only where no other xHCI controller is run by another driver and none has a driver that is not working: there a tick installs on every xHCI controller, so where another driver runs one of them, or has one that is not working, the box starts unticked and the default run does not update this package's driver. Tick it to update it; on these systems the tick also replaces Windows' own driver on the other controllers (not tested or supported in this release), and another manufacturer's only with the takeover box.
-- Windows' own driver runs them (Windows 8, 8.1 and 10): the box starts unticked and Windows' own USB 3 driver is expected to stay. Replacing it with this package's driver is not tested or supported in this release.
+- When this package's own driver runs a controller, the box starts ticked and Setup updates it.
+
+  On Windows 8, 8.1 and 10, a tick installs on every xHCI controller. If another driver runs an xHCI controller or any xHCI controller has a driver that is not working, the box starts unticked. The default run then does not update this package's driver.
+
+  Tick it to update it; on these systems the tick also replaces Windows' own driver on the other controllers (unsupported), and another manufacturer's only with the takeover box.
+- Windows' own driver runs them (Windows 8, 8.1 and 10): the box starts unticked and Windows' own USB 3 driver is expected to stay. Replacing it with this package's driver is unsupported.
 - When another driver supplies USB 3, Setup leaves the controller on that driver by default. The takeover box starts unticked where offered. Ticked, it replaces that driver one controller at a time, as the Components page describes.
 - The controllers could not be read: the box starts unticked.
 
@@ -210,10 +240,14 @@ Windows 98 first edition (version 4.10.1998, the original release) takes the ste
 
 - It has no USB 2.0 (EHCI) driver, no USB mass storage driver, no USB composite driver and no USB serial driver of its own. NUSB does not install on it. Setup offers the RDC EHCI driver on a controller that has none, and installs the RDC Bulk-Only and UAS storage drivers where no USB storage driver is found (the first edition has none of its own). Its own UHCI and OHCI drivers stay on those controllers.
 - Its audio and video frameworks (`ks.sys`, `portcls.sys`, `stream.sys`) are older than those of 98 SE and export fewer functions. The RDC audio, MIDI and webcam drivers import only functions the first edition's files export; a device that needs a function it lacks does not start.
-- The UAS driver is offered; UAS disks are not yet read on this edition.
-- Booting from a USB system disk is planned for release 2 and is not offered. Setup's boot conversion is for 98 SE and ME and refuses the first edition.
+- The UAS driver is offered.
+- Setup in this download offers no USB system-disk conversion. In builds that carry the Windows 9x conversion route, Setup converts 98 SE and ME and refuses the first edition.
 - Setup does not need rdc-winwdm on this edition: the drivers load through the edition's own `NTKERN.VXD`.
-- The USB 3 (xHCI) controller installs with no extra step. The first edition has no `usbui.dll`, so Setup gives it a copy of `rdcuxhci.inf` (the package's `98-me\fe` folder) that does not copy that file; an unattended Setup does not wait at an "Insert Disk" box. The controller's Device Manager property pages that `usbui.dll` provides are missing on this edition. This removes the `usbui.dll` request only: Windows can still ask for its own files, such as `usbd.sys`, as in the last item below. To install the xHCI controller by hand with Have Disk on this edition, browse to the package's `98-me\fe` folder, not `98-me`, whose INF asks for `usbui.dll`.
+- The USB 3 (xHCI) controller installs with no extra step. The first edition has no `usbui.dll`, so Setup gives it a copy of `rdcuxhci.inf` (the package's `98-me\fe` folder) that does not copy that file; an unattended Setup does not wait at an "Insert Disk" box. The controller's Device Manager property pages that `usbui.dll` provides are missing on this edition.
+
+  This removes only the `usbui.dll` request. Windows can still ask for its own files, such as `usbd.sys`, as in the last item below.
+
+  To install the xHCI controller by hand with Have Disk on this edition, browse to the package's `98-me\fe` folder, not `98-me`, whose INF asks for `usbui.dll`.
 - For the other files Windows asks for, as 98 SE does, use the Windows CD's `WIN98` folder: see [When Windows asks for its installation files](#windows-installation-files).
 
 ## Installing by hand
@@ -243,13 +277,41 @@ When Setup installs the USB 2.0 (EHCI) driver from `rdcuehci.inf` or the USB 3 (
 
 Insert the CD for the Windows version you are running and click **OK**. In **Copy files from**, type the path to the folder with the Windows cabinet files (`*.CAB`) or use **Browse** to select it. For Windows 98 SE, use the CD's `WIN98` folder (for example, `E:\WIN98`). For ME, use `WIN9X` (for example, `E:\WIN9X`). If the cabinets are on your hard disk, use the folder Windows was installed from. Common locations are `C:\WINDOWS\OPTIONS\CABS` on Windows 98 SE and `C:\WINDOWS\OPTIONS\INSTALL` on ME. Click **OK** to continue.
 
-When Setup upgrades from xHCI98 on Windows 98 SE (read on 98 SE; ME runs the same code), it asks Windows to skip copying the controller's files when `usbd.sys`, `usbui.dll` and the package driver are verified in place. If Windows still asks for installation files, answer the prompt as above. Windows can also ask for files for a child device, such as a USB input device.
+When Setup upgrades from xHCI98 on Windows 98 SE and ME, it asks Windows to skip copying the controller's files when `usbd.sys`, `usbui.dll` and the package driver are verified in place. If Windows still asks for installation files, answer the prompt as above. Windows can also ask for files for a child device, such as a USB input device.
 
 During stage 1 of the xHCI98 upgrade, a cancelled helper job stops the upgrade and Setup puts back what it can. If Setup says the controller may be without a driver, open **Device Manager**, select the controller and use **Update Driver** to install xHCI98 or this package.
 
-During an ordinary install, if you cancel and Windows cancels the device install, Setup reports a failure for the EHCI controller or lists the xHCI controller under **Steps left for you**. If Windows skips the copy and continues, USB devices that need `usbd.sys` may fail to start. If the webcam install skips a needed file, run the camera's hardware wizard again with the Windows source available. If the wizard asks for the RDC webcam driver files staged by Setup, browse to `USBDRV\98-ME` under the install folder (by default, `C:\RDCUSB\USBDRV\98-ME`). If the device install is left for you, follow the steps Setup gives after restarting. Otherwise, run Setup again with the Windows source available.
+During an ordinary install, if you cancel and Windows cancels the device install, Setup reports a failure for the EHCI controller or lists the xHCI controller under **Steps left for you**. If Windows skips the copy and continues, USB devices that need `usbd.sys` may fail to start.
+
+If the webcam install skips a needed file, run the camera's hardware wizard again with the Windows source available. If the wizard asks for the RDC webcam driver files staged by Setup, browse to `USBDRV\98-ME` under the install folder (by default, `C:\RDCUSB\USBDRV\98-ME`). If the device install is left for you, follow the steps Setup gives after restarting. Otherwise, run Setup again with the Windows source available.
+
+On Windows 98 first edition, Windows 98 Second Edition and ME, the
+Have Disk folder for a USB serial adapter is
+`USBDRV\serial\98-me`, with `rdcuser9.inf`, `rdcuser.sys` and
+`rdcusrpd.vxd` together. If Windows asks for the serial files after Setup
+has staged them, browse to `USBDRV\98-ME` under the install folder.
+See [USB serial ports](serial-ports.md).
+
+On Windows 95, USB serial ports need rdc-winwdm 1.6 or later. With an earlier version, Setup installs the rest and leaves USB serial as it is.
 
 ### Windows 2000 and 32-bit Windows XP
+
+Keep `rdcuser2.inf`, `rdcuserc.inf` and `rdcuser.sys` together in
+`USBDRV\serial\nt-x86`. Install the adapter with Have Disk using
+`rdcuser2.inf`. Setup stages `rdcuserc.inf` when USB serial ports is ticked
+on the function drivers page (a Class driver, ticked on a first install) or
+`/drv:rdcuser` is given. Windows can then open the Found New Hardware
+wizard for each COM port. If it opens, the port works after you finish its
+wizard. Let it install the software automatically and click
+**Continue Anyway** at the Windows Logo message. Without Setup, point the
+wizard to the same folder.
+When upgrading from 0.1.9.0, Setup moves a recognised adapter to
+**Multi-port serial adapters**. A restart may be needed. The wizard can
+open for each COM port then too, and Setup does not wait for it. Its ports appear
+under **Ports (COM & LPT)**. At the upgrade, each port takes the lowest free
+COM number starting at `RdcUsbSerialMinPort`, usually the one it had, and saves it for the adapter. Check the COM number in Device Manager.
+CDC-ACM devices use Windows' own `usbser.sys` through `rdcucdc.inf`.
+See [USB serial ports](serial-ports.md).
 
 Windows can also ask for its installation files on these systems. The EHCI INF queues `usbd.sys`, and the xHCI INF queues both `usbd.sys` and `usbui.dll`, through `layout.inf`. If Windows asks for the source and offers a location field, point it to the folder containing the requested file, such as the matching CD's `I386` folder (`E:\I386`) or the folder where you keep the Windows source files.
 

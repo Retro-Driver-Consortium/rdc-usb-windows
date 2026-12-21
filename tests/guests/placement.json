@@ -15,6 +15,6 @@
     "box3": "C:\\remote-usage",
     "box2": "D:\\remote-usage"
   },
-  "tcg_only_guests": ["95", "98", "98se", "me", "nt31", "nt35", "nt351", "nt4", "nt40",
+  "tcg_only_guests": ["95", "98", "98fe", "98se", "me", "nt31", "nt35", "nt351", "nt4", "nt40",
                       "2000", "xp64", "2003x64", "vista64"]
 }

@@ -40,6 +40,14 @@ Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 if ($Source -and ($Date -ne "" -or $Release)) { Write-Err "-Source reads the tracked form: -Date and -Release do not go with it"; exit 2 }
+if ($Release) {
+    $serialInf = Join-Path $Root "src\wdm\class\rdcuserw.inf"
+    if ((Test-Path -LiteralPath $serialInf -PathType Leaf) -and
+        (Select-String -LiteralPath $serialInf -SimpleMatch "RDCU_SERIAL_PORTS_PLACEHOLDER" -Quiet)) {
+        Write-Err "serial/95: rdcuserw.inf still has the Ports placeholder"
+        exit 1
+    }
+}
 if ($Release -and $Date -eq "") {
     if ([string]::IsNullOrEmpty($env:RDCU_DRIVERVER_DATE)) {
         Write-Err "-Release requires -Date or RDCU_DRIVERVER_DATE (MM/dd/yyyy)"

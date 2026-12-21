@@ -11,7 +11,7 @@ Where Setup finds xHCI98 installed, each front end shows the upgrade and
 asks before anything is changed: the window has a page of its own, the
 console prints the same plan and asks its question, and the unattended
 mode and the script installer need the `/upgrade` switch to go on. Without
-the switch those two stop as Setup did before, exit 5, naming nothing
+the switch those two stop with exit code 5 and report that nothing
 changed. Where a part of xHCI98 is installed that this package has no
 replacement for, Setup stops, exit 5, and names the part. The xHCI98 upgrade
 proceeds without checking which controller serves the Windows disk.
@@ -56,15 +56,22 @@ writes there, and those in xHCI98's machine-wide, mark service, filter and
 Tree notice keys (no INF writes those, so a value there was set). Each is
 given with its scope and its name, its value as it was, whole, and this
 project's name where one exists, so that a user who had tuned a value can
-set it again in this project's USB Tree. A number (a value of exactly four
-bytes of the number type) is written as its digits; a string (the plain
-string type, not an expandable one) that is not empty, holds only printable
-characters and no double quote, has no space at either end and ends with
-exactly one terminating character, between double quotes; any other value
-(an expandable string, a string that is none of those things, binary data)
-as its registry type's number, a colon and its bytes in hex. A name of other
-characters than letters, digits and `_` is written as `#` and its bytes in hex. A long value goes on over lines
-that begin `(continued)`. If Setup cannot read every one of these settings, or cannot
+set it again in this project's USB Tree.
+
+The log writes the values in these forms.
+
+- A number of exactly four bytes of the number type is written as digits.
+- A nonempty plain string is written in double quotes if it holds only
+  printable characters, contains no double quote, has no space at either
+  end and ends with exactly one terminating character.
+- Any other value, including an expandable string or binary data, is
+  written as its registry type's number, a colon and its bytes in hex.
+
+A name with characters other than letters, digits and `_` is written as
+`#` and its bytes in hex. A long value continues on lines that begin
+`(continued)`.
+
+If Setup cannot read every one of these settings, or cannot
 write them to the log, it stops before changing anything of xHCI98's, and
 says so. The result of the upgrade names the log.
 

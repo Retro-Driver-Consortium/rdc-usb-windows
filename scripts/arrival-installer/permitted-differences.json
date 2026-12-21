@@ -32771,6 +32771,26 @@
       "arrived": "    test_driver_index_job();",
       "set": "0146",
       "reason": "Design record 0146: check the index job without a device and require a successful completed index before late UAS repair."
+    },
+    {
+      "file": "xhciinst/inst_core.c",
+      "lines": [
+        2701,
+        2700
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "arrived": "    { \"RdcUsbXhciExtendedTbc\", INST_INF_XHCI, INST_APPLY_ANY_XHCI,\n      0x0UL, 0x3UL,\n      \"use extended encoding for all isochronous transfers on supported \"\n      \"controllers (read at controller start)\",\n      NULL, 0,\n      { \"off\", \"on\", NULL, NULL, NULL },\n      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,\n      INST_G_CHK, INST_VK_DWORD, 0 },",
+      "reason": "Core record 0063, section 14.6: expose the default-off ETE opt-in in setup."
+    },
+    {
+      "file": "xhcitr/tr_set.c",
+      "lines": [
+        139,
+        138
+      ],
+      "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "arrived": "    { \"RdcUsbXhciExtendedTbc\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_LIST, 0x3UL, 0UL, 0UL, NULL },",
+      "reason": "Core record 0063, section 14.6: display the ETE registry opt-in in USB Tree."
     }
   ],
   "line_rules": [
@@ -32803,6 +32823,14 @@
       "source": "^(\\s*<assemblyIdentity version=\")3\\.6\\.0\\.0(\".*)$",
       "arrived": "\\g<1>@RDCU_WINDOWS_VERSION@\\g<2>",
       "reason": "Design record 0113: the build stamps the manifest assembly version from rdcu_version.h. The Common Controls dependency keeps its Windows version."
+    },
+    {
+      "files": [
+        "xhcitr/tr_set.c"
+      ],
+      "source": "^    \"RdcUsbCancelStatus\",$",
+      "arrived": "    \"RdcUsbXhciExtendedTbc\",\n    \"RdcUsbCancelStatus\",",
+      "reason": "The USB Tree settings inventory includes the new row."
     }
   ]
 }

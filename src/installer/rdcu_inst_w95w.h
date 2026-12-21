@@ -51,6 +51,11 @@ typedef struct INST_W95_OPS {
      * job whose end was not seen (its verdict may still be one read
      * whole), or a cancel. Asked after every job. */
     int (*HelperStopped)(void);
+    /* 1 done, 0 removal failed, -1 scan incomplete. */
+    int (*RemoveSerialPorts)(int *restart);
+    /* rdc-winwdm is one that can serve USB serial ports here
+     * (inst_wwdm_serial_95). */
+    int SerialHost;
     /* The run changed something: the end asks for the restart. */
     void (*Changed)(void);
     /* Validate the package VxD, or run its owned-file transaction. */

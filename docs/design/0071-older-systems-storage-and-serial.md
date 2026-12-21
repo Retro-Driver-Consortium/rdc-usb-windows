@@ -18,6 +18,8 @@
 
 ## 2. The two INFs
 
+Section 9 gives the expanded serial models and the current Windows 95 serial default.
+
 Each in design record 0053, question 1108's form (a), as `rdcuhdu.inf` is: one INF for the driver, its undecorated models section alone, `DevLoader` `*WDMKIT` and `NTMPDriver` for Windows 95, an `.NT` install section with its service for `HOSTCTL` on NT, no decorated models section, no `*NTKERN`. Held by `scripts/check-wwinf.ps1` with the other INFs of `src/wdm/class`.
 
 - **`rdcumscw.inf`** (storage): binds the bare class 08 id, which the hub drivers give every interface of that class whatever its subclass and protocol (`ClassIds`, `BusQueryCompatibleIDs`; `XhciFuncCompatCount` keeps the bare id for class 08), as the bare class 03 id serves the HID minidriver. The front end's own match (`RdcuMsMatch`) refuses the protocols it does not serve, so one id covers the interfaces it serves and leaves the rest. It writes `RdcUsbStorageMaxTransferKB` at its default (0). Class `USB`, the class key made by `rdcuxhcw.inf`. On Windows 95 the image's I/O Supervisor side is loaded through `DevLoader` `*WDMKIT` and `NTMPDriver`, as the other class INFs'; the port driver file that carries each unit to the I/O Supervisor is rdc-usb-class-drivers' `rdcumsio.pdr`, bound by its own `rdcumsio.inf`, which names Windows 95 under `WINWDM.386` (that repository's record 0034, section 2.16; question 1807) and is carried and installed beside this INF (section 8). The UAS driver on Windows 95 is not part of these tasks.
@@ -64,3 +66,35 @@ The installer's install of section 5's files, which design record 0057, sections
 **On NT 3.1 to 4.0** (`rdcu_inst_ntw.c`, its rules `rdcu_inst_nt.c`). The class drivers join the route's table of hosted drivers beside the controllers: `rdcuhdu` (rdcuhdu.inf), `rdcumsc` (rdcumscw.inf) and `rdcuser` (rdcuserw.inf). Each is installed where the package carries it (its INF in `winwdm\`), as the controllers are: the image copied to `System32\drivers`, the key `Services\WDMHOST\Drivers\<name>` written in the form rdc-winwdm's `HOSTCTL` writes the controllers' (`ImagePath`, `HardwareIds`, no `Start`, `AddReg\<ID>` for each id), and the INF kept in the install folder, each recorded for the uninstall and replaced by an update. No box filters a class driver: its ids are the devices' own (`USB\Class_`, `USB\VID_`), which the new rule `inst_nt_drv_in` keeps whatever the boxes, so a class driver is always installed where carried. `hidclass.sys`, the HID class stand-in the minidriver imports (question 1209), is copied to `System32\drivers` beside `rdcuhdu.sys` when the minidriver is installed, with no key and no INF, and recorded. The uninstall takes them all away by the record; where the record is lost, the class binaries go by name (they carry no version resource) and the controllers and usbd.sys by version resource; `Services\<NAME>` of each class driver is held by question 1321's check as the controllers' are.
 
 **On Windows 95** (`rdcu_inst_w95w.c`, its rules `rdcu_inst_w95.c`). The class INFs the route carries are put in the Windows folder's `INF\OTHER` and the images in `SYSTEM32\DRIVERS`, where the device installer finds them, as the route puts the controllers' INFs (question 1329); no device is installed here, since a class driver's devnode appears only with its device and is matched from the INF Windows finds (question 1108's form). A class driver's INF and image are a pair, carried whole or not at all: a package with one half only, or with the HID minidriver but no `hidclass.sys`, is refused before any change (`inst_w95_class_pair`, `inst_w95_hid_extra`). The storage set is its four files - `rdcumscw.inf`, `rdcumsio.inf`, `rdcumsc.sys` and `rdcumsio.pdr` - carried whole or not at all (`inst_w95_msc_set`), its two INFs in `INF\OTHER`, its image in `SYSTEM32\DRIVERS` and its port driver file in `SYSTEM\IOSUBSYS` (question 1807). Each file's bytes are recorded in the install's record's SUM lines, several per name: an update appends the current package's beside the earlier generation's (a name and hash already recorded add nothing), so the give-back and the uninstall still find the older copies. `sums_prune` runs at the end of a run and again before an update's files are added, and drops a hash only once no installed file holds those bytes - not the file at the name's install place, and not, for an INF, a copy SETUPX made under another name in `INF` or `INF\OTHER`, the folders the uninstall and the give-back list - so a name whose file is now this package's bytes keeps its new hash alone while a SETUPX copy still holds an older one, and the record does not grow with each update. A hash is retired only on positive evidence of absence (question 1809): a file whose bytes could not be read, or a folder of copies that could not be listed to its end, keeps every hash of the name, so a temporary sharing violation or a directory read error never retires the hash of a copy still installed; `inst_w95_own_name` is widened to the class files for the record-lost case. An update deletes an older copy of one of the package's INFs that SETUPX left under another name in `INF` or `INF\OTHER` - a file whose bytes are a recorded hash of this project's own INF that is not the current package's hash for that INF, the hash this run computed from the package's file - with its .PNF, as the uninstall deletes such copies; an INF's older copies are deleted only where that INF's own replacement copy was put in place and read back as the package's bytes, so a replacement that failed keeps every older copy and its hash, and the run reports the failure; the prune then retires a deleted copy's hash once no file holds those bytes, and a delete that fails leaves the file and its hash. The record is sized for this (question 1810): `W95_SUM_MAX` 64 and `W95_REC_BYTES` 16384 hold the current package, one older generation of each file and the copies a failed delete can leave, and where the record is still full the update stops before any change with a message rather than lose ownership of a file still installed.
+
+## 9. Serial bridge IDs for function drivers 0.2.0.0
+
+The NT models include every bridge VID/PID from the serial modules' AC_ID
+tables. Keep the CDC ACM compatible ID and use it for CDC boards. The
+manual model used by the later Windows packages has no route here.
+
+Include MI IDs for the serial interfaces on split bridges. The EHCI and
+xHCI hub drivers use the function's first interface in the ID. FTDI and
+CP210x put a UART on each interface. Exar uses CDC control and data pairs,
+so the serial function ID starts at the control interface. A split Exar
+function must retain both interfaces of the pair. The hub splitter groups
+IADs and does not group a CDC Union by itself. A whole-device Exar binding
+can see all the pairs. MosChip has multiple UART endpoint pairs on one
+interface. WDMHOST loads the NT side, which publishes each port as a COM
+device directly from the serial front end. The native PnP port child INF is
+for later systems.
+
+All rows use the existing serial install and service. Windows 95 Setup
+can match the expanded models and still writes RdcUsbSerialVcomm zero
+for the debugger-log side. Windows 95 serial ports remain unsupported.
+
+The class build compares the hosted serial models with the selected
+function-driver commit's tables. The check requires the bare IDs and the
+known split IDs. Its self-tests drop a bare ID, add an unknown ID, and drop
+an MI row. The NT installer host test reads all rows and checks the
+HardwareIds value it would write. The Windows 95 host suite checks the
+shared file's existing staging and ownership rules. The full NT conversion
+provider uses the same INF parser and includes the generated driver keys.
+The EHCI and xHCI Setup floppy providers carry the controller, HID and
+storage images and keys. The serial model list adds no bytes to those
+floppies.

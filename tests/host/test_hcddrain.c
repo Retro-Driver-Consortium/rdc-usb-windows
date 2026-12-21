@@ -184,6 +184,7 @@ static void hcdRearmPeek(PHCD_CONTROLLER hc)
 #include "test_hcddrain.inc"
 
 static RDCU_STATUS StartStatus;
+static RDCU_SETTING ExtendedTbcRow;
 
 /* Host fixture, no kernel IRQL or lock. Model the core's coarse delivery. */
 RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
@@ -191,6 +192,16 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
 {
     (void)ctl;
     (void)started;
+    CHECK_EQ(start->SettingCount, 10, "contract table count");
+    CHECK_EQ(start->SettingsVersion, 5, "contract table version");
+    ExtendedTbcRow = start->Settings[RDCU_SET_XHCI_EXTENDED_TBC];
+    if (start->SettingCount > RDCU_SET_ISO_QUEUE_MS) {
+        const RDCU_SETTING *queue = &start->Settings[RDCU_SET_ISO_QUEUE_MS];
+
+        CHECK_EQ(queue->Id, 9, "isochronous queue row index");
+        CHECK_EQ(queue->Value, 0, "isochronous queue default");
+        CHECK_EQ(queue->State, RDCU_SET_ABSENT, "isochronous queue absent");
+    }
     if (start->IrqMode == RDCU_IRQ_NONE) {
         Core.Counters.IntrDelivery = XHCI_POLL_DELIVERY_POLL;
     } else if (start->IrqMode == RDCU_IRQ_LINE) {
@@ -213,6 +224,20 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
 #define XhciLogNote(ext, note, value) ((void)(ext), (void)(note), (void)(value))
 #define hcdLogLineFallback(hc) ((void)(hc))
 #define HcdBmeNotes(hc) ((void)(hc))
+typedef LONG NTSTATUS;
+#define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
+#define STATUS_OBJECT_TYPE_MISMATCH ((long)-2)
+static long ExtendedTbcStatus = -1;
+static ULONG ExtendedTbcValue;
+
+static long hcdReadDword(PHCD_CONTROLLER hc, const wchar_t *name, ULONG *value)
+{
+    (void)hc;
+    (void)name;
+    *value = ExtendedTbcValue;
+    return ExtendedTbcStatus;
+}
+
 #include "test_hcdstart.inc"
 
 /* Host fixture, no kernel IRQL or lock. */
@@ -403,6 +428,27 @@ static void test_perf_drain(void)
 }
 
 /* Host process entry, no kernel IRQL or lock. */
+static void test_start_settings(void)
+{
+    HCD_CONTROLLER hc;
+
+    memset(&hc, 0, sizeof(hc));
+    hc.Core = &Core;
+    hcdStartContract(&hc);
+    CHECK_EQ(ExtendedTbcRow.Id, 8, "ETE row index");
+    CHECK_EQ(ExtendedTbcRow.State, RDCU_SET_ABSENT, "unset ETE");
+    CHECK_EQ(ExtendedTbcRow.Value, 0, "unset ETE value");
+    ExtendedTbcStatus = 0;
+    ExtendedTbcValue = 2;
+    hcdStartContract(&hc);
+    CHECK_EQ(ExtendedTbcRow.State, RDCU_SET_FOUND, "present ETE DWORD");
+    CHECK_EQ(ExtendedTbcRow.Value, 2, "core receives the original DWORD");
+    ExtendedTbcStatus = STATUS_OBJECT_TYPE_MISMATCH;
+    hcdStartContract(&hc);
+    CHECK_EQ(ExtendedTbcRow.State, RDCU_SET_INVALID, "invalid registry type");
+    CHECK_EQ(ExtendedTbcRow.Value, 0, "no value for invalid registry type");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -412,6 +458,7 @@ int main(void)
     test_debt_after_claim();
     test_deferred_owner();
     test_perf_drain();
+    test_start_settings();
     printf("test_hcddrain: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

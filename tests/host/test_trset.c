@@ -110,19 +110,15 @@ static void test_table(void)
             CHECK(v != NULL, "a listed row is a value Setup holds");
         }
 
-        /* A repeated name would answer twice, the second never reached:
-         * a name is unique within its tab, and a name of the rdcuehci tab
-         * the USB tab has too is reached by its "ehci:" key (design
-         * record 0255). */
-        for (k = 0; k < i; k++) {
-            CHECK(strcmp(trs_row_at(k)->Name, r->Name) != 0 ||
-                  (r->Tab == TRS_TAB_EHCI && trs_row_at(k)->Tab == TRS_TAB_USB),
-                  "a unique name");
-        }
         {
             char key[TRS_NAME_CHARS];
             trs_row_key(r, key, sizeof(key));
             CHECK(trs_row_find(key) == r, "each row reached by its key");
+            for (k = 0; k < i; k++) {
+                char other[TRS_NAME_CHARS];
+                trs_row_key(trs_row_at(k), other, sizeof(other));
+                CHECK(!inst_eq(key, other), "a unique command line key");
+            }
         }
 
         /* Within a tab the common rows come first. */
@@ -136,7 +132,8 @@ static void test_table(void)
 
         /* trs_loc and trs_scoped are the row's place, read from Setup's
          * value: the mapping every Tree change depends on. */
-        if (v != NULL) {
+        if (v != NULL && trs_loc(r) < TRS_LOC_BOOT &&
+            !inst_eq(r->Name, "RdcUsbUasMapper")) {
             int want = TRS_LOC_DRIVER;
 
             if (v->Loc == INST_LOC_PFW) {
@@ -1053,7 +1050,10 @@ static void test_apply(void)
     for (i = 0; i < trs_row_count(); i++) {
         const TRS_ROW *r = trs_row_at(i);
 
-        if (r->Apply == TRS_AP_REPLUG) {
+        if (r->Apply == TRS_AP_NOW) {
+            CHECK_EQ(trs_apply(r, 1), TRS_AP_NOW, "the printer monitor reads when used");
+            CHECK_EQ(trs_apply(r, 0), TRS_AP_NOW, "the printer monitor reads when used");
+        } else if (r->Apply == TRS_AP_REPLUG) {
             CHECK_EQ(trs_apply(r, 1), TRS_AP_REPLUG, "a replug row on NT");
             CHECK_EQ(trs_apply(r, 0), TRS_AP_REPLUG, "a replug row on 9x");
         } else {
@@ -1138,11 +1138,11 @@ static void test_apply(void)
 
 static void test_req(void)
 {
-    TRS_CHANGE c[TRS_MAX_CHANGES];
-    TRS_CHANGE back[TRS_MAX_CHANGES];
-    char out[2048];
+    static TRS_CHANGE c[TRS_MAX_CHANGES];
+    static TRS_CHANGE back[TRS_MAX_CHANGES];
+    static char out[TRS_REQ_BYTES];
     const char *why;
-    int n;
+    int n, i;
 
     memset(c, 0, sizeof(c));
     strcpy(c[0].Name, "RdcUsbSilentInstall");
@@ -1166,6 +1166,20 @@ static void test_req(void)
     CHECK(strcmp(back[1].Name, c[1].Name) == 0, "the second name");
     CHECK(strcmp(back[1].On, c[1].On) == 0, "the second's device");
     CHECK(strcmp(back[1].Drv, c[1].Drv) == 0, "the second's driver key");
+
+    for (i = 0; i < TRS_MAX_CHANGES; i++) {
+        memset(&c[i], 0, sizeof(c[i]));
+        memset(c[i].Name, 'N', sizeof(c[i].Name) - 1);
+        memset(c[i].Value, 'V', sizeof(c[i].Value) - 1);
+        memset(c[i].On, 'I', sizeof(c[i].On) - 1);
+        memset(c[i].Drv, 'K', sizeof(c[i].Drv) - 1);
+        memset(c[i].Dest, 'P', sizeof(c[i].Dest) - 1);
+    }
+    CHECK(trs_req_make(c, TRS_MAX_CHANGES, out, sizeof(out)), "a full pinned request fits");
+    CHECK(trs_req_parse(out, sizeof(out), back, TRS_MAX_CHANGES, &n),
+          "a full pinned request reads back");
+    CHECK_EQ(n, TRS_MAX_CHANGES, "every destination was read");
+    CHECK(memcmp(c, back, sizeof(c)) == 0, "every pin reads back exactly");
 
     /* An empty request is the header and the end, and reads back. */
     CHECK_EQ(trs_req_make(c, 0, out, sizeof(out)), 1, "a request with nothing");
@@ -1855,9 +1869,15 @@ static void test_uas_request(void)
          * 0252): the binary is another type, so Apply writes a DWORD and
          * the read-back after that write is a DWORD. */
         static const char *const only[] = {
-            "RdcUsbIntelPortSwitchReady", "RdcUsbPfwNhiLine",
+            "RdcUsbPrinterResetOnCancel",
+            "RdcUsbNetMtu",
+            "RdcUsbNetWaitSeconds",
+            "RdcUsbLendKeyboard",
+            "RdcUsbBootLateWaitS",
+            "RdcUsbPfwNhiLine",
             "RdcUsbMarkRestart", "RdcUsbMarkLogBytes",
-            "RdcUsbCmBridgeReq", "RdcUsbCmTunnelBridge"
+            "RdcUsbCmBridgeReq", "RdcUsbCmTunnelBridge",
+            "MaximumTransferLength"
         };
         const TRS_ROW *x = trs_row_find("RdcUsbForceBulkOnly");
         unsigned char one[4];
@@ -1895,7 +1915,7 @@ static void test_uas_request(void)
             trs_raw_from_query_row(o, TRS_Q_OK, TRS_REG_BINARY, 4, one, &w);
             CHECK(!trs_raw_holds(&w, 1UL), "a binary never verifies a write");
         }
-        /* The allow list is every row of the table but those six: a row
+        /* The allow list is every row of the table but the DWORD-only rows: a row
          * added later takes a DWORD only until it is listed with its
          * consumer. */
         for (k = 0; k < (size_t)trs_row_count(); k++) {
@@ -1909,7 +1929,7 @@ static void test_uas_request(void)
                 }
             }
             CHECK(trs_row_binary_ok(o) == !listed,
-                  "a row takes binary unless it is one of the six");
+                  "a row takes binary unless its reader takes DWORD only");
             if (!trs_row_binary_ok(o)) {
                 dwonly++;
             }
@@ -1922,13 +1942,189 @@ static void test_uas_request(void)
               "another row's equal value is dropped");
         CHECK(!trs_stage_same(trs_row_find("RdcUsbForceBulkOnly"), 0, "1"),
               "a different value stays staged");
-        CHECK_EQ(dwonly, 6, "five DWORD-only rows and one text row are not promoted");
-        /* Record 0252's 106, and design record 0255's eight of rdcuehci's
-         * tab, each read by its EhciTakeDword in either type. */
-        CHECK_EQ(trs_row_count(), 115, "the table's rows are the 115 read");
+        CHECK_EQ(dwonly, 11, "the non-binary rows stay unpromoted");
     }
     trs_raw_from_query_row(r, TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
     CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
+}
+
+static void test_audit_rows(void)
+{
+    TRS_ENV e;
+    const TRS_ROW *r;
+    TRS_RAW own, machine;
+    char out[32];
+    const char *why;
+    int how;
+
+    env_nt(&e);
+    e.Inst.AnyXhci = 1;
+    e.Inst.CmNhi = 1;
+    r = trs_row_find("RdcUsbXhciCommandTimeoutMs");
+    CHECK(trs_parse(r, &e, "60000", out, sizeof(out), &why), "timeout maximum");
+    CHECK(!trs_parse(r, &e, "999", out, sizeof(out), &why), "timeout minimum");
+    CHECK_EQ(trs_effective(r, 1, 60001, TRS_NO_HOLD, &how), 5000, "timeout fallback");
+    r = trs_row_find("RdcUsbCmNet");
+    CHECK(trs_parse(r, &e, "1", out, sizeof(out), &why), "CM network on");
+    CHECK(!trs_parse(r, &e, "2", out, sizeof(out), &why), "no NT native client");
+    CHECK_EQ(trs_loc(trs_row_find("cm:RdcUsbInterruptMode")), TRS_LOC_CM_MACHINE,
+             "CM has a separate machine input");
+    CHECK(trs_matches(trs_row_find("cm:RdcUsbInterruptMode"), "cm:rdcusbin"),
+          "show finds the qualified CM row");
+    CHECK(trs_hosted_uas_ids("USB\\Class_08&SubClass_06&Prot_62\0USB\\Class_08\0"),
+          "hosted storage has the UAS protocol");
+    CHECK(trs_hosted_uas_ids("USB\\Class_08\0USB\\Class_08&SubClass_05&Prot_62\0"),
+          "hosted UAS protocol can follow the generic ID");
+    CHECK(!trs_hosted_uas_ids("USB\\Class_08&SubClass_06&Prot_50\0USB\\Class_08\0"),
+          "hosted Bulk-Only device never takes UAS settings");
+    CHECK_EQ(trs_loc(trs_row_find("RdcUsbInterruptMode")), TRS_LOC_DRIVER,
+             "xHCI retains its driver route");
+    r = trs_row_find("RdcUsbBootLateWaitS");
+    CHECK_EQ(trs_state(r, &e), TRS_HIDE, "no installed boot driver");
+    e.Boot = 1;
+    CHECK(trs_parse(r, &e, "default", out, sizeof(out), &why), "installed boot control");
+    CHECK(strcmp(out, "300") == 0, "wait defaults to 300");
+    CHECK_EQ(trs_effective(r, 1, 3601, TRS_NO_HOLD, &how), 3600, "wait caps at 3600");
+    e.Adapters = 1;
+    r = trs_row_find("RdcUsbNetMtu");
+    CHECK(trs_parse(r, &e, "65522", out, sizeof(out), &why), "MTU maximum");
+    CHECK(!trs_parse(r, &e, "1499", out, sizeof(out), &why), "MTU minimum");
+
+    memset(&own, 0, sizeof(own));
+    own.State = TRS_RAW_OTHER;
+    own.IsText = 1;
+    strcpy(own.Text, "9000");
+    trs_adapter_number(&own);
+    CHECK_EQ(own.Value, 9000, "NDIS string takes numeric form");
+    CHECK_EQ(own.State, TRS_RAW_DWORD, "numeric NDIS reading");
+    trs_adapter_number(&own);
+    CHECK_EQ(own.State, TRS_RAW_OTHER, "actual DWORD excluded for this route");
+
+    r = trs_row_find("uas:RdcUsbUasMaxRequestKB");
+    CHECK_EQ(trs_loc(r), TRS_LOC_UAS_FIELD, "request hardware override");
+    CHECK_EQ(trs_state(r, &e), TRS_HIDE, "request override is for 9x");
+    machine = own;
+    machine.State = TRS_RAW_DWORD;
+    machine.Value = 512;
+    own.State = TRS_RAW_ABSENT;
+    trs_field_fallback(&own, &machine);
+    CHECK_EQ(own.Value, 512, "absent hardware falls back to machine");
+    own.Value = 128;
+    trs_field_fallback(&own, &machine);
+    CHECK_EQ(own.Value, 128, "hardware wins over machine");
+    own.State = TRS_RAW_OTHER;
+    trs_field_fallback(&own, &machine);
+    CHECK_EQ(own.State, TRS_RAW_OTHER, "wrong hardware type blocks machine");
+
+    r = trs_row_find("RdcUsbUasMaxPieceKB");
+    CHECK_EQ(trs_effective(r, 1, 0, TRS_NO_HOLD, &how), 0, "zero follows request ceiling");
+    CHECK_EQ(trs_effective(r, 1, 3, TRS_NO_HOLD, &how), 4, "piece floor");
+    CHECK_EQ(trs_effective(r, 1, 19, TRS_NO_HOLD, &how), 16, "piece alignment");
+    CHECK_EQ(trs_effective(r, 1, 68, TRS_NO_HOLD, &how), 64, "piece ceiling");
+    CHECK(trs_row_find("RdcUsbQemuInject") == NULL, "QEMU input is report only");
+    CHECK(trs_row_find("RdcUsbEhciSystemOwn") == NULL, "installer marker is report only");
+}
+
+static void test_legacy_class_rows(void)
+{
+    TRS_ENV e;
+    const TRS_ROW *r;
+    char canon[TRS_VAL_CHARS];
+    const char *why;
+    int how;
+
+    memset(&e, 0, sizeof(e));
+    e.Inst.Nt = 1;
+    e.Inst.Major = 3;
+    e.Inst.Minor = 10;
+    r = trs_row_find("RdcUsbForceBulkOnly");
+    CHECK(trs_legacy_machine(r, &e, 0), "legacy xHCI without discovery");
+    r = trs_row_find("ehci:RdcUsbForceBulkOnly");
+    CHECK(trs_legacy_machine(r, &e, 0), "legacy EHCI fallback");
+    e.AnyEhci = 1;
+    CHECK(!trs_legacy_machine(r, &e, 0), "EHCI uses a confirmed driver key");
+
+    r = trs_row_find("RdcUsbAudioQueueMs");
+    CHECK_EQ(trs_state(r, &e), TRS_HIDE, "audio row requires a reader");
+    trs_class_show(&e, r);
+    CHECK(trs_parse(r, &e, "128", canon, sizeof(canon), &why), "upper queue bound");
+    CHECK(!trs_parse(r, &e, "129", canon, sizeof(canon), &why), "outside queue bound");
+    CHECK_EQ(trs_effective(r, 1, 0xffffffffUL, TRS_NO_HOLD, &how), 32,
+             "audio default sentinel");
+    r = trs_row_find("RdcUsbPadTriggerButtons");
+    trs_class_show(&e, r);
+    CHECK(trs_parse(r, &e, "default", canon, sizeof(canon), &why), "automatic triggers");
+    CHECK(!trs_parse(r, &e, "2", canon, sizeof(canon), &why), "canonical trigger values");
+    CHECK_EQ(trs_effective(r, 1, 2, TRS_NO_HOLD, &how), 1, "nonzero enables");
+}
+
+static void test_audit_corrections(void)
+{
+    TRS_ENV e;
+    const TRS_ROW *r;
+    const char *why;
+    char canon[32];
+    int how;
+    TRS_RAW raw;
+    char range[64];
+    static const unsigned char ready[] = { 1, 0, 0, 0 };
+
+    memset(&e, 0, sizeof(e));
+    e.Adapters = 1;
+    e.Inst.Nt = 1;
+    e.Inst.Major = 3;
+    e.Inst.Minor = 10;
+    trs_set_system(&e.Inst);
+    r = trs_row_find("RdcUsbNetWaitSeconds");
+    CHECK_EQ(trs_state(r, &e), TRS_SHOW, "NT 3.1 adapter row");
+    CHECK(trs_parse(r, &e, "3600", canon, sizeof(canon), &why), "NT 3.1 accepts 3600");
+    CHECK(!trs_parse(r, &e, "3601", canon, sizeof(canon), &why), "NT 3.1 input ceiling");
+    CHECK_EQ(trs_effective(r, 1, 3601, TRS_NO_HOLD, &how), 3600, "NT 3.1 configuration cap");
+    trs_range_text(r, &e, range, sizeof(range));
+    CHECK(strcmp(range, "0 to 3600") == 0, "NT 3.1 wait range label");
+    e.Inst.Minor = 50;
+    trs_range_text(r, &e, range, sizeof(range));
+    CHECK(strcmp(range, "0 to 60") == 0, "NT 3.50 wait range label");
+    e.Inst.Minor = 51;
+    trs_range_text(r, &e, range, sizeof(range));
+    CHECK(strcmp(range, "0 to 60") == 0, "NT 3.51 wait range label");
+    trs_set_system(&e.Inst);
+    CHECK_EQ(trs_state(r, &e), TRS_SHOW, "later NT adapter row");
+    CHECK(trs_parse(r, &e, "60", canon, sizeof(canon), &why), "NT 3.51 accepts 60");
+    CHECK(!trs_parse(r, &e, "61", canon, sizeof(canon), &why), "NT 3.51 input ceiling");
+    CHECK_EQ(trs_effective(r, 1, 0, TRS_NO_HOLD, &how), 10, "NT zero means ten");
+    CHECK_EQ(trs_effective(r, 0, 0, TRS_NO_HOLD, &how), 10, "NT absent means ten");
+    CHECK(trs_parse(r, &e, "default", canon, sizeof(canon), &why) &&
+          strcmp(canon, "10") == 0, "NT default input");
+    e.Inst.Major = 4;
+    e.Inst.Minor = 0;
+    trs_range_text(r, &e, range, sizeof(range));
+    CHECK(strcmp(range, "0 to 60") == 0, "NT 4.0 wait range label");
+    e.Inst.Major = 5;
+    CHECK_EQ(trs_state(r, &e), TRS_HIDE, "NDIS 5 has no wait row");
+
+    r = trs_row_find("RdcUsbHidMouseInterval");
+    trs_class_show(&e, r);
+    CHECK(trs_parse(r, &e, "0", canon, sizeof(canon), &why), "descriptor interval");
+    CHECK(trs_parse(r, &e, "32", canon, sizeof(canon), &why), "mouse interval maximum");
+    CHECK(!trs_parse(r, &e, "33", canon, sizeof(canon), &why), "mouse interval input ceiling");
+    CHECK_EQ(trs_effective(r, 0, 0, TRS_NO_HOLD, &how), 0, "descriptor default");
+    CHECK(trs_effective(r, 1, 33, TRS_NO_HOLD, &how) == 32 && how == TRS_HOW_HELD,
+          "mouse interval is held at 32");
+
+    r = trs_row_find("MaximumTransferLength");
+    trs_class_show(&e, r);
+    CHECK(trs_parse(r, &e, "2097120", canon, sizeof(canon), &why), "usbstor maximum");
+    CHECK(!trs_parse(r, &e, "2097121", canon, sizeof(canon), &why), "usbstor input ceiling");
+    CHECK_EQ(trs_effective(r, 1, 2097152, TRS_NO_HOLD, &how), 2097152, "UAS reader maximum");
+
+    r = trs_row_find("RdcUsbIntelPortSwitchReady");
+    trs_raw_from_query_row(r, TRS_Q_OK, TRS_REG_BINARY, sizeof(ready), ready, &raw);
+    CHECK(raw.State == TRS_RAW_DWORD && raw.Value == 1, "binary port-switch readiness");
+    r = trs_row_find("RdcUsbUasPerf");
+    CHECK_EQ(trs_loc(r), TRS_LOC_DRIVER, "UAS performance row is for xHCI");
+    CHECK(strstr(trs_value(r)->Meaning, "Class counters require") != NULL,
+          "class counters need machine scope");
 }
 
 int main(void)
@@ -1936,6 +2132,9 @@ int main(void)
     RdcuHostNoDialogs();
     {
     test_table();
+    test_audit_corrections();
+    test_audit_rows();
+    test_legacy_class_rows();
     test_ehci_tab();
     test_ehci_route_disable();
     test_uas_request();

@@ -1,6 +1,10 @@
 # The link-state channel, for authors of NVMe drivers
 
-`rdcucm.sys`, the Thunderbolt and USB4 connection manager, can tell an NVMe driver about the connection to a drive behind a tunnel: that the tunnel to the drive is up and which tunnel it is, and, where it can read it, that the tunnel went down and its PCI Express path was closed. A driver that reads this can complete its held requests at once instead of waiting for its own timeout, and can tell a drive that came back from a new one. It is the channel xHCI98's connection manager has with Stor98, carried here unchanged (design record 0028). No driver this project ships or points to reads it; this page is for those who would write one. The maintainers approved the wording inventoried at the revision named in roadmap question 30.
+`rdcucm.sys`, the Thunderbolt and USB4 connection manager, can tell an NVMe driver about the connection to a drive behind a tunnel: that the tunnel to the drive is up and which tunnel it is, and, where it can read it, that the tunnel went down and its PCI Express path was closed.
+
+A driver that reads this can complete its held requests at once instead of waiting for its own timeout, and can tell a drive that came back from a new one.
+
+It is the channel xHCI98's connection manager has with Stor98, carried here unchanged (design record 0028). No driver this project ships or points to reads it; this page is for those who would write one.
 
 The interface is defined by one header, `src/wdm/cm/rdcu_linkstate.h`. It is licensed on its own under the BSD-3-Clause licence at its head, apart from the code of either side, so that a driver under another licence can include it. Its rules are numbered (R1 to R12, MD-1 to MD-6) and are the contract; this page is a guide to them, and where the two differ the header stands.
 
@@ -32,19 +36,20 @@ An entry is written as a sequence lock: `Sequence` is odd while it is written. R
 3. **The wait for the answer.** The connection manager waits for that acknowledgement before it starts Windows' removal of the device, for at most 5 s on 2000 to 10 and 3 s on 98 SE and ME, and only while a driver has asked for the table (on 98 SE and ME, read the proof). A driver that never answers delays the removal by that much and no more.
 4. **Down without `QUIESCED`, or an older generation,** is ignored: an entry whose `UP` is cleared with no `DOWN_QUIESCED` says only that the function is gone, not that the path is closed.
 
-On 98 SE and ME interface 3 adds a removal transaction for an orderly removal (`RemoveSequence`, `RemoveAck`; R9): the driver answers whether it can let the drive go.
+On 98 SE and ME interface 3 provides a removal transaction for an orderly removal (`RemoveSequence`, `RemoveAck`; R9): the driver answers whether it can let the drive go.
 
 ## Where the down statement is made
 
-The statement in step 2 is made only where the connection manager can read for itself that the tunnel's slot emptied after the path closed, and only on the systems where that reading was first qualified. There are two such admissions, both of an emulator:
+The connection manager sets `DOWN_QUIESCED` only after it reads back for itself that the tunnel slot is empty after the path closes. It does so only in the following configurations.
 
-- **An emulator's hot-plug tunnel bridge** (an SHPC bridge with no PCI Express capability behind QEMU's vendor id `1B36h`), under the controller's firmware connection manager or the driver's own USB4 one: on Windows 2000, XP x64, 98 SE and ME.
-- **An emulator's q35 PCI Express port**, under the driver's own USB4 connection manager, in the case xHCI98's record 34, section 3.11 qualified (the case D1 of a root port): on Windows 98 SE, ME, 2000, XP and XP x64.
+- **QEMU hot-plug tunnel bridge.** An SHPC bridge with no PCI Express capability behind vendor ID `1B36h`, under the controller's firmware connection manager or the driver's own USB4 connection manager, on Windows 2000, XP x64, 98 SE and ME.
+- **QEMU q35 PCI Express port.** A root port in case D1 (xHCI98 record 34, section 3.11), under the driver's own USB4 connection manager, on Windows 98 SE, ME, 2000, XP and XP x64.
 
-On Thunderbolt and USB4 hardware, and everywhere else, the statement is not made: the entry's `UP` is cleared once the function no longer answers, with no `DOWN_QUIESCED`, and the driver relies on its own detection of a vanished controller, as it must without the channel.
-On Vista and later the table is published and its entries written as on the others, with no `DOWN_QUIESCED` under either admission.
+On Thunderbolt and USB4 hardware and in all other configurations, the connection manager clears `UP` when the function stops responding and leaves `DOWN_QUIESCED` clear. The driver detects the vanished controller on its own.
 
-So on real hardware today the channel gives a driver the binding and the generation of each tunnel: enough to tell a drive that came back, or a new drive, from the one it was bound to, and nothing that replaces its own timeout.
+On Vista and later, the connection manager publishes the table and writes its entries with `DOWN_QUIESCED` always clear.
+
+On hardware, use the tunnel binding and generation to tell a drive that came back or a new drive from the one the driver was bound to. The driver still needs its own timeout.
 
 ## What it does not do
 

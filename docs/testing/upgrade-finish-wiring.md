@@ -39,3 +39,15 @@ Items 1 to 5 are of the commit `93fc3f2f`, this branch's merge of the developmen
 6. **Guest reading** (an emulator reading, single): the XP SP3 upgrade from xHCI98 3.6.0.0 installed with `/thunderbolt`, on the upgrade rig with xHCI98's Thunderbolt part (`inst_run.py --upgrade --upgrade-tb --upgrade-expect 1132`, the rig as it stood at the commit `94490ac5` of its own branch), with a package of the programs of item 5 and the drivers of the reading in section "What was read" of the record (the same images), on the second machine; 1088 s. The script installer's run exit 3. At the first finishing start the finishing program's log said "upgrade: check passed", then "device entry USB\XHCI98_ROOT_HUB\4&2D36090E&0&0: removed", xHCI98's settings deleted one by one from the moved controller's driver key, the leftovers' removal ("23 removed, 0 at the restart, 5 kept, 0 failed"; among the removed, the services `xhci98`, `xhcihlpr` and `xhcipfw`, their images and the four staged INFs; kept, the folders `C:\XHCI98`, `C:\WINDOWS\XHCI98` and its subfolder, which hold other files, and `Software\xhci98` with them), then "ROOT\LEGACY_XHCIHLPR\0000 is started; left" and "ROOT\LEGACY_XHCIPFW\0000 is started; left", each followed by "the legacy device node ...: not removed; it loads nothing and is left", then "upgrade: removals: ended", "upgrade: done" and "upgrade journal: closed". The rig then found the trigger gone after that first finishing start. Of the rig's 45 checks, 44 passed, among them the check passed, the journal ended, `xhcipfw`'s key gone after the first finishing start, the trigger removed, and the keyboard and the stick (written and read back) at the first finishing start, read twice in it. One was not read: whether `xhci98` was running at the first finishing start, which the rig reads from `sc query xhci98`, whose answer was "QueryServiceStatus FAILED 2" once the finish had deleted the service's key in that start (the rig takes only a `STATE` line as an answer). The controller was on `rdcuxhci`, started, with its root hub started, at the same start.
 
 Not read: the start with the attempts spent, since the removals now end at the first start (question 1347's counts are host-tested only); an upgrade without the Thunderbolt part; 98 SE and ME, and 7 x64. The two legacy nodes are left (read started at that start); whether they still read started after the next start, with their services gone, is not read. Not run here: the MSVC 6.0 host suites and the whole build, which the batch runs.
+
+## First-scan device list
+
+For design record 0282, the x86 upgrade host suite on a 64-bit Windows
+host passed 1125 checks. The new cases cover first allocation, growth
+while preserving earlier entries, a full list and an allocation size
+that cannot be represented, a list that cannot grow, and a first capacity
+that is not positive. The source checks cover slot reservation in
+the configuration manager walk, the registry pass and the NT scan.
+
+The host run of the suites that link the installer core also passed
+with zero skips. The first restart in a guest was not exercised.

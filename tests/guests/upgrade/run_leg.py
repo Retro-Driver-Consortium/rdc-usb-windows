@@ -33,12 +33,14 @@ import pad_xusb
 from judge import (PICO_INF_DIR, PICO_INF_NAME, assess, driver_hashes, exit_for, flake_proved,
                    guest_shutdown, judge_leg, serial)
 from package_input import Package, archive_matches, certificate_thumbprint, file_sha, package_problem
-from profiles import (INSTALL_FOLDER, NEW_MODEL, NEW_MODEL_FLAG, disks, drivers, new_model_enabled,
-                      previous_bindings, previous_bind_command, previous_route, setup_options)
+from profiles import (HOSTED_SERIAL_UPGRADES, INSTALL_FOLDER, NEW_MODEL, NEW_MODEL_FLAG,
+                      SERIAL_UPGRADES, WIN9X_GUESTS,
+                      disks, drivers, new_model_enabled, previous_bindings, previous_bind_command,
+                      previous_route, serial_port_image, setup_options, xp_serial_split)
 from qmp_events import shutdown_event, watch_shutdown
 from wizard import XPWatcher
 
-BOOT_WAIT = {"98se": 1100, "xp": 420, "764": 500, "1064": 600}
+BOOT_WAIT = dict.fromkeys(WIN9X_GUESTS, 1100) | {"xp": 420, "764": 500, "1064": 600}
 PORTS = {"serial": 4, "cdc": 4, "midi": 5, "gamepad": 6, "serial-new": 7}
 FD_CERT = "USBDRV\\rdc-usb-function-drivers.cer"
 HOST_CERT = "nt-x64\\rdcutest.cer"
@@ -98,7 +100,8 @@ def boot_budget(guest, recipe):
     return BOOT_WAIT[guest] + sum(
         int(line.split()[1]) if line.startswith("sleep ") else
         425 if line.startswith("exec ") else 65 if line.startswith("disk ") else
-        120 if line.startswith(("bind ", "manual-bind ")) else 20
+        120 if line.startswith(("bind ", "manual-bind ")) else
+        int(line.split()[2]) + 20 if line.startswith("install-idle ") else 20
         for line in recipe)
 
 
@@ -120,6 +123,9 @@ def probe_recipe(lines):
 
 
 BS = chr(92)
+# Windows XP can open the Found New Hardware wizard for each serial port
+# after Setup has exited. Do not switch off or read the devices during it.
+XP_INSTALL_IDLE = "install-idle 45 300"
 
 
 class Redirect(pad_xusb.Pad):
@@ -198,8 +204,20 @@ class Reading:
     def __init__(self, args, leg, site, result, accel=None):
         self.a, self.leg, self.site, self.result = args, leg, site, result
         self.work, self.guest = args.work, leg["os"]
-        self.nine, self.wide = self.guest == "98se", self.guest in ("764", "1064")
-        self.profile = (run_e0 if self.nine else run_rdcu).PROFILES[self.guest]
+        self.nine, self.wide = self.guest in WIN9X_GUESTS, self.guest in ("764", "1064")
+        self.hosted = leg["id"] in HOSTED_SERIAL_UPGRADES
+        self.family = "95" if self.hosted else "98-me" if self.nine else "nt-x64" if self.wide else "nt-x86"
+        self.cd_source = "WIN9X" if self.guest == "me" else "WIN98"
+        if self.hosted:
+            self.profile = dict(run_e0.PROFILES["98se"],
+                                hw=["-machine", "pc,acpi=off", "-cpu", "pentium", "-m", "64"])
+        elif self.guest == "98fe":
+            self.profile = dict(run_e0.PROFILES["98se"],
+                                hw=["-machine", "pc,acpi=off", "-cpu", "pentium3", "-m", "256",
+                                    # NDIS stops the start on a faster guest clock.
+                                    "-icount", "shift=1"])
+        else:
+            self.profile = (run_e0 if self.nine else run_rdcu).PROFILES[self.guest]
         self.qemu = site["qemu"]
         if self.guest == "1064":
             model = site.get("qemu_storejet")
@@ -223,7 +241,7 @@ class Reading:
     def prepare(self):
         bases = Path(self.site["bases"])
         self.cd = None
-        if self.nine:
+        if self.nine and not self.hosted:
             isos = self.site.get("isos")
             iso = isos.get(self.guest) if isinstance(isos, dict) else None
             if not isinstance(iso, str) or not iso.strip():
@@ -236,7 +254,8 @@ class Reading:
         self.overlay = self.work / "system.qcow2"
         self.scratch_files.append(self.overlay)
         shutil.copyfile(seed, self.overlay)
-        subprocess.run([self.qimg, "rebase", "-u", "-f", "qcow2", "-F", "qcow2",
+        base_format = "raw" if self.base.suffix.lower() == ".img" else "qcow2"
+        subprocess.run([self.qimg, "rebase", "-u", "-f", "qcow2", "-F", base_format,
                         "-b", str(self.base), str(self.overlay)], check=True)
         for index, (role, marker) in enumerate([("evidence", "UPGOUT.TAG")] + [
                 (r, r.upper() + ".TAG") for r in disks(self.leg["id"])]):
@@ -253,7 +272,7 @@ class Reading:
                 ("REGEDIT4" + chr(13) + chr(10) + chr(13) + chr(10) +
                  "[HKEY_LOCAL_MACHINE" + chr(92) + "Software" + chr(92) + "Microsoft" + chr(92) + "Windows" + chr(92) +
                  "CurrentVersion" + chr(92) + "Setup]" + chr(13) + chr(10) +
-                 '"SourcePath"="F:' + chr(92) + chr(92) + 'WIN98' + chr(92) + chr(92) + '"' + chr(13) + chr(10)).encode("ascii"))
+                 '"SourcePath"="F:' + chr(92) + chr(92) + self.cd_source + chr(92) + chr(92) + '"' + chr(13) + chr(10)).encode("ascii"))
         with Package(self.work / "previous.zip") as package:
             rows = previous_bindings(self.leg["id"], package)
         if self.nine and self.cd:
@@ -335,6 +354,9 @@ class Reading:
                 trace = "events=" + str(events)
             args += ["-trace", trace, "-D", str(self.work / (phase + "-uas.log"))]
         for role in fixtures:
+            if role == "serial" and self.guest == "xp":
+                args += ["-chardev", "null,id=serial"]
+                continue
             index = PORTS[role]
             args += ["-chardev", f"socket,id={role},host=127.0.0.1,port={self.port + index}"]
         if not self.nine:
@@ -358,6 +380,10 @@ class Reading:
             else:
                 devices.extend(self.uas_devices())
         for role in fixtures:
+            if role == "serial" and self.guest == "xp":
+                devices.append(dict(driver="usb-serial", id="serialdev", chardev="serial",
+                                    bus="xh.0", port="8", **{"always-plugged": "on"}))
+                continue
             devices.append(dict(driver="usb-redir", id=role + "dev", chardev=role, bus="xh.0",
                                 port=str(PORTS[role])))
         return devices
@@ -464,12 +490,18 @@ class Reading:
 
         def log(message):
             print(f"{phase}: {message}", flush=True)
+            if (message.startswith("XP Found New Hardware wizard: ") or
+                    message.startswith("Found New Hardware offers an Internet search: Escape sent ")):
+                after_setup = exit_for(serial(self.work, phase), "CAND.OUT") is not None
+                timing = "after-setup" if after_setup else "before-setup-exit"
+                with (self.work / "xp-wizard.log").open("a", encoding="ascii") as out:
+                    out.write(f"{phase}\t{timing}\t{message}\n")
 
         if self.nine:
             watcher = run_e0.screens.Watcher(self.port, layout, "9x", self.work, log,
                                              require_ready_wizard=True, input_sender=self.send_input)
             watcher.restart_key = "alt-n"
-            watcher.copy_dirs = [r"F:\WIN98", r"E:\WIN98", r"C:\WINDOWS\OPTIONS\CABS"]
+            watcher.copy_dirs = [rf"F:\{self.cd_source}", rf"E:\{self.cd_source}", r"C:\WINDOWS\OPTIONS\CABS"]
         elif self.guest == "xp":
             watcher = XPWatcher(self.port, layout, "xp", self.work, log, any_size_logo=True)
         else:
@@ -514,6 +546,8 @@ class Reading:
 
     def start_fixtures(self, stage, phase, roles, orderly_end):
         for role in roles:
+            if role == "serial" and self.guest == "xp":
+                continue
             log = self.logs / f"{phase}-{role}.jsonl"
             port = self.port + PORTS[role]
             if role == "gamepad":
@@ -723,7 +757,7 @@ class Reading:
         previous = phase == "previous"
         label = "PREV" if previous else "CAND"
         options = setup_options(self.leg["id"], previous)
-        if previous and self.leg["id"] == "98se-upg" and not (self.a.inputs / "wizard-control.flag").is_file():
+        if previous and self.leg["id"] in SERIAL_UPGRADES and not (self.a.inputs / "wizard-control.flag").is_file():
             with Package(self.work / "previous.zip") as package:
                 options = setup_options(self.leg["id"], previous, package)
         exe = "RDCUIN64.EXE" if self.wide else "RDCUINST.EXE"
@@ -736,11 +770,13 @@ class Reading:
         recipe += [
             f"cwd {label}",
             fr"exec {label}.OUT @:\{label}\TOOLS\RDCUINST\{exe} " +
-            f"/dir {'98-me' if self.nine else 'nt-x64' if self.wide else 'nt-x86'} " +
+            f"/dir {self.family} " +
             options + fr" /log C:\{label}.LOG",
             fr"save {label}.LOG C:\{label}.LOG",
         ]
-        if self.nine:
+        if self.guest == "xp" and not previous:
+            recipe.append(XP_INSTALL_IDLE)
+        if self.nine and not self.hosted:
             recipe.append(f"media-path {label}.DIR {INSTALL_FOLDER}")
         if self.nine and not previous:
             recipe.append("pending C")
@@ -801,8 +837,10 @@ class Reading:
         self.wizard_mode = True
         self.boot("bind", recipe)
 
-    def collect(self, phase, tag):
+    def collect(self, phase, tag, serial_port=False):
         recipe = ["sleep 75"]
+        if self.guest == "xp" and tag == "B":
+            recipe.append(XP_INSTALL_IDLE)
         recipe += [f"disk {role} {tag}" for role in disks(self.leg["id"])]
         pico = phase == "final" and new_model_enabled(self.leg["id"], self.work)
         if pico:
@@ -822,6 +860,14 @@ class Reading:
                        r"save MAINDIR.TXT C:\MAINDIR.TXT"]
             for name, key in (("PICOENUM", rf"Enum\{NEW_MODEL.instance}&MI_00"),
                               ("PICOCLAS", r"System\CurrentControlSet\Services\Class\Ports")):
+                path = rf"C:\{name}.REG"
+                recipe += [rf"exec {name}.TXT regedit /e {path} HKEY_LOCAL_MACHINE\{key}",
+                           f"save {name}.REG {path}"]
+        if serial_port:
+            recipe.append("serial-port open")
+        if serial_port and self.nine:
+            for name, key in (("SERPORT", r"Enum\RDCUSER\PORT"),
+                              ("SERCLASS", r"System\CurrentControlSet\Services\Class\Ports")):
                 path = rf"C:\{name}.REG"
                 recipe += [rf"exec {name}.TXT regedit /e {path} HKEY_LOCAL_MACHINE\{key}",
                            f"save {name}.REG {path}"]
@@ -906,7 +952,23 @@ class Reading:
         self.setup("candidate")
         if exit_for(serial(self.work, "candidate"), "CAND.OUT") not in (0, 3):
             return
-        self.collect("final", "B")
+        with Package(self.work / "candidate.zip") as candidate:
+            serial_port = serial_port_image(self.leg["id"], candidate)
+            xp_serial = xp_serial_split(self.leg["id"], candidate)
+        self.collect("final", "B", serial_port=bool(serial_port or xp_serial))
+        if not (serial_port or xp_serial):
+            return
+        self.boot("uninstall", [
+            "sleep 75",
+            "cwd CAND",
+            rf"exec REMOVE.OUT @:\CAND\TOOLS\RDCUINST\RDCUINST.EXE /dir {self.family} "
+            r"/uninstall /yes /nopause /log C:\REMOVE.LOG",
+            r"save REMOVE.LOG C:\REMOVE.LOG",
+        ])
+        if serial_port and exit_for(serial(self.work, "uninstall"), "REMOVE.OUT") in (0, 3):
+            self.boot("uninstalled", [
+                "serial-port removed",
+            ], controller=False)
 
     def cleanup(self):
         # Base images and templates are outside this list.

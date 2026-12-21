@@ -124,6 +124,46 @@ typedef DWORD DI_FUNCTION;
 #define ERROR_CALL_NOT_IMPLEMENTED 120
 
 static void fixture_setup_marker(void) {}
+#define SPDRP_CLASSGUID 8
+#ifndef FILE_WRITE_ATTRIBUTES
+#define FILE_WRITE_ATTRIBUTES 0x100
+#endif
+#ifndef FILE_SHARE_WRITE
+#define FILE_SHARE_WRITE 2
+#endif
+#ifndef FILE_READ_ATTRIBUTES
+#define FILE_READ_ATTRIBUTES 0x80
+#endif
+#ifndef ERROR_PATH_NOT_FOUND
+#define ERROR_PATH_NOT_FOUND 3
+#endif
+typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME;
+/* The staged INF's date renewal (other_stage_fresh_nt): the clock, the PNF's
+ * date and the dates set, by path. */
+static FILETIME fakeNow, fakePnfTime;
+static int fakePnfDated, fakeSetTimes;
+static char fakeTimedPath[260];
+static FILETIME fakeTimedValue;
+static void GetSystemTimeAsFileTime(FILETIME *t) { *t = fakeNow; }
+static int fakeInfDated = 1, fakeSetFails;
+static DWORD fakeReadbackShift;
+static int fakeStoredValid;
+static FILETIME fakeStoredTime;
+static FILETIME fakeInfTime;
+static BOOL fake_get_file_time(HANDLE h, FILETIME *c, FILETIME *a, FILETIME *w);
+static BOOL fake_set_file_time(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w);
+static HMODULE GetModuleHandleA(const char *name)
+{
+    CHECK(inst_eq(name, "kernel32.dll"), "the file-time routines come from kernel32");
+    return (HMODULE)5;
+}
+#define REG_BINARY 3UL
+static BOOL fixture_reg_marker(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD prop,
+                               const BYTE *buf, DWORD size)
+{
+    (void)set; (void)data; (void)prop; (void)buf; (void)size;
+    return FALSE;
+}
 static BOOL fixture_get_di(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DEVINSTALL_PARAMS_A *ip);
 static BOOL fixture_call_ci(DI_FUNCTION code, HDEVINFO set, SP_DEVINFO_DATA *data);
 static int find_in_set(HDEVINFO set, const char *id, SP_DEVINFO_DATA *data);
@@ -148,7 +188,8 @@ static struct {
     DWORD (*Status)(DWORD *, DWORD *, DWORD, DWORD);
     DWORD (*Reenum)(DWORD, DWORD);
     DWORD (*Property)(DWORD, DWORD, DWORD *, char *, DWORD *, DWORD);
-    void (*SetCiParams)(void), (*SetRegProp)(void);
+    void (*SetCiParams)(void);
+    BOOL (*SetRegProp)(HDEVINFO, SP_DEVINFO_DATA *, DWORD, const BYTE *, DWORD);
     BOOL (*CallCi)(DI_FUNCTION, HDEVINFO, SP_DEVINFO_DATA *);
     BOOL (*GetDiParams)(HDEVINFO, SP_DEVINFO_DATA *, SP_DEVINSTALL_PARAMS_A *);
     int (*EnumInfo)(void), (*GetInstanceId)(void);
@@ -205,7 +246,7 @@ typedef struct {
     char Service[32], Id[32], Driver[32], Desc[64], VersionText[32];
     char Upper[32];
     DWORD UpperBytes;
-    int InfPathState;
+    int InfPathState, KeyGone;
     char InfPath[64];
     const char *Hw, *Compat;
     DWORD HwBytes, CompatBytes;
@@ -319,9 +360,28 @@ static HKEY transactionHandle = (HKEY)&transactionOpen;
 static char xpRefreshReceipt[144];
 static int stagedRow;
 static int releaseFixture, releaseCopyFailure, mediaPurges, mediaInventoryUnreadable;
+static int serialNt, serialClassSet, serialRefuse, serialInstalled, serialReleased;
+static INF_SERIAL_MOVE serialReceipt;
+static int serialReceiptPresent, serialReceiptRefuse, serialReceiptFlushed;
+static int serialFailInstall, serialFailBuild, serialUnreadable, serialOther, serialPending;
+static int serialMissingInfPath, serialInfReads, serialFailInfRead;
+static int serialDriverReadError, serialSettingReadError, serialPortReadError;
+static int serialPortDeleteError, serialReleaseError, serialUnstageError, serialKeepEmptyRow;
+static int serialOpened, serialPortName, serialSetCount, serialCopyFail;
+static int serialCompat, serialPeerPort;
+static DWORD serialOldValues[] = { 5, 8, 8192 };
+static DWORD serialNewValues[3];
+static const char serialOldBinding[] = "C:\\WIN\\INF\\oem11.inf";
+static const char serialChildOem[] = "C:\\WIN\\INF\\oem90.inf";
+static const char serialNextOem[] = "C:\\WIN\\INF\\oem92.inf";
+static char serialOldToken[16], serialOldStage[512];
+static HKEY serialOldStageKey = (HKEY)913, serialPeerParams = (HKEY)914;
+static const char serialParentOem[] = "C:\\WIN\\INF\\oem91.inf";
+static const char serialPortKey[] = "SYSTEM\\CurrentControlSet\\Enum\\1\\Device Parameters";
+static HKEY serialOldKey = (HKEY)910, serialNewKey = (HKEY)911, serialParams = (HKEY)912;
 static int devTruncated, lastScanOk, mediaDeletionBlocked;
 static DWORD mediaScanSize;
-static const char *padNtMpDriver, *padInfSection;
+static const char *padNtMpDriver, *padInfSection, *hostedLoader;
 static const char *padImagePath;
 static const char *applyImagePath, *monitorDriver;
 static char applyQueuedNt[INST_PATH_CHARS], applyQueued9x[INST_PATH_CHARS * 2];
@@ -467,10 +527,16 @@ static int ReadFile(HANDLE h, void *bytes, DWORD cap, DWORD *got, void *o)
     return 1;
 }
 static int FlushFileBuffers(HANDLE h) { (void)h; return 1; }
+static void SetLastError(DWORD error);
+static int fakePnfMissing = 1;
 static HANDLE CreateFileA(const char *p, DWORD a, DWORD b, void *c, DWORD d,
                            DWORD e, HANDLE f)
 {
     (void)a; (void)b; (void)c; (void)e; (void)f;
+    if (fakePnfMissing && strlen(p) > 4 && inst_eq(p + strlen(p) - 4, ".pnf")) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
     if (d == CREATE_NEW && file_state(p)) return INVALID_HANDLE_VALUE;
     if (lateFixture && d == CREATE_NEW) {
         FX_FILE *entry = fx_add(p, oldHash);
@@ -482,6 +548,41 @@ static HANDLE CreateFileA(const char *p, DWORD a, DWORD b, void *c, DWORD d,
 }
 
 static int CloseHandle(HANDLE h) { (void)h; return 1; }
+static BOOL fake_get_file_time(HANDLE h, FILETIME *c, FILETIME *a, FILETIME *w)
+{
+    int inf = strlen(tmpName) > 4 && inst_eq(tmpName + strlen(tmpName) - 4, ".inf");
+
+    (void)h; (void)c; (void)a;
+    if (inf && fakeStoredValid && inst_eq(tmpName, fakeTimedPath)) {
+        *w = fakeStoredTime;
+        return TRUE;
+    }
+    if (inf ? !fakeInfDated : !fakePnfDated) {
+        return FALSE;
+    }
+    *w = inf ? fakeInfTime : fakePnfTime;
+    return TRUE;
+}
+static BOOL fake_set_file_time(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
+{
+    (void)h; (void)c; (void)a;
+    if (fakeSetFails) {
+        return FALSE;
+    }
+    fakeSetTimes++;
+    strcpy(fakeTimedPath, tmpName);
+    fakeTimedValue = *w;
+    /* What the file system keeps for this path only: the value set, or
+     * one moved back by fakeReadbackShift (rounding, or a value it did not
+     * take), with the borrow. */
+    fakeStoredValid = 1;
+    fakeStoredTime = *w;
+    if (fakeStoredTime.dwLowDateTime < fakeReadbackShift) {
+        fakeStoredTime.dwHighDateTime--;
+    }
+    fakeStoredTime.dwLowDateTime -= fakeReadbackShift;
+    return TRUE;
+}
 static const char *imageInf, *imageInfShort, *imageInfSource, *imageInfMedia;
 static const char *imageInfNewShort;
 static int imageInfMoves, imageInfCopies, refreshUnavailable, refreshLoseInf;
@@ -555,7 +656,12 @@ static UN9X uasNodes[4], *un9x = uasNodes;
 static int un9xCount, uasDisk;
 static const char otherInfDir[] = "C:\\WIN\\INF\\OTHER";
 static const char ownedUasInf[] = "Retro Driver Consortiumrdcuas.inf";
-static int find9x, failPlacedDelete, unreadUasSelection;
+static const char *const otherInfNames[] = {
+    ownedUasInf, "other.inf", "rdcuxhci.inf",
+    "Retro Driver Consortiumrdcuser9.inf", "kit.inf", "shipped.inf"
+};
+static unsigned find9x;
+static int failPlacedDelete, unreadUasSelection;
 static const char unaCabsGlob[] = "\\\\SERVER\\WIN98\\*.CAB";
 static int unaFixtureCabs, unaFixtureTimeout, unaFixtureStarts;
 static DWORD unaFixtureWait;
@@ -606,10 +712,22 @@ static void other_key(int set, char *key, size_t cap)
 static const char legacyRecord[] = "C:\\RDC\\EXTDRV.REC";
 static int other_key_text(int set, const char *value, char *buf, DWORD cap)
 { (void)set; inst_copy(buf, inst_eq(value, "Dir") ? dir : legacyRecord, cap); return 1; }
+static int serial_old_token(const char *path)
+{
+    return serialOldToken[0] && path != NULL && strstr(path, serialOldToken) != NULL;
+}
 static int other_staged_enum(int set, DWORD i, char *name, DWORD nc,
                              char *data, DWORD dc)
 {
     (void)set;
+    if (serial_old_token(othDriver)) {
+        if (i || !serialOldStage[0]) {
+            return 0;
+        }
+        inst_copy(name, "rdcuserc.inf", nc);
+        inst_copy(data, serialOldStage, dc);
+        return 1;
+    }
     if (i >= (DWORD)stageCount) { return 0; }
     inst_copy(name, stageName[i], nc);
     inst_copy(data, stageData[i], dc);
@@ -638,7 +756,7 @@ static unsigned refreshCalls;
 static char refreshPending[6][64];
 static const char *refreshBinding[6];
 static const char *refreshOriginal;
-static int refreshActive, refreshCancel, refreshHelperLost, refreshNoReadback;
+static int refreshActive, refreshCancel, refreshHelperLost, refreshNoReadback, refreshWaits;
 static int refreshStoreOld;
 static int legacyRefresh, legacyBinds, legacyUnstages;
 static const char *refreshToken;
@@ -689,6 +807,11 @@ static LONG RegEnumValueA(HKEY key, DWORD index, char *name, DWORD *size,
         }
         return ERROR_NO_MORE_ITEMS;
     }
+    if (serialNt && key == journalHandle && index == 0 && serialReceiptPresent) {
+        inst_copy(name, INF_SERIAL_RECEIPT "1", *size);
+        *size = (DWORD)strlen(name);
+        return ERROR_SUCCESS;
+    }
     if (key != refreshJournal) {
         return ERROR_NO_MORE_ITEMS;
     }
@@ -736,6 +859,18 @@ static unsigned uas_mw_bit(const char *name)
 
 static LONG RegDeleteValueA(HKEY key, const char *name)
 {
+    if (serialNt && key == journalHandle && inst_eq(name, INF_SERIAL_RECEIPT "1")) {
+        serialReceiptPresent = serialReceiptFlushed = 0;
+        return ERROR_SUCCESS;
+    }
+    if (key == serialParams && inst_eq(name, "PortName")) {
+        CHECK(serialInstalled, "clear the old parent PortName after successful install");
+        if (serialPortDeleteError) {
+            return ERROR_ACCESS_DENIED;
+        }
+        serialPortName = 0;
+        return ERROR_SUCCESS;
+    }
     if (key == prnPlacedKey && inst_eq(name, PRN_DLL_NAME)) {
         if (prnForget != ERROR_SUCCESS) {
             return prnForget;
@@ -822,6 +957,28 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
 
     (void)z;
     (void)access;
+    if (serialNt && inst_eq(key, INST_DIR_KEY "\\Class\\Drivers\\rdcuser")) {
+        *outKey = journalHandle;
+        return stageCount || serialReceiptPresent || selection[0] || serialKeepEmptyRow ?
+               ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
+    if (serialNt && serialPeerPort &&
+        inst_eq(key, "SYSTEM\\CurrentControlSet\\Enum\\2\\Device Parameters")) {
+        *outKey = serialPeerParams;
+        return ERROR_SUCCESS;
+    }
+    if (serialNt && inst_eq(key, serialPortKey)) {
+        *outKey = serialParams;
+        return ERROR_SUCCESS;
+    }
+    if (serialNt && inst_eq(key, INST_CLASS_ROOT_NT "\\1")) {
+        *outKey = serialInstalled ? serialNewKey : serialOldKey;
+        if (serialDriverReadError && access == KEY_QUERY_VALUE) {
+            return ERROR_ACCESS_DENIED;
+        }
+        return serialUnreadable || (serialClassSet && !serialInstalled && !serialMissingInfPath && !serialOther) ?
+               ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
+    }
     if (inst_eq(key, PRN_KEY_PATH) && (prnFixture || monitorDriver == NULL)) {
         if (!prnFixture || prnKeyOpen != ERROR_SUCCESS) {
             return prnFixture ? prnKeyOpen : ERROR_FILE_NOT_FOUND;
@@ -953,6 +1110,10 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
         *outKey = stagedHandle;
         return stagedOpen;
     }
+    if (serial_old_token(key)) {
+        *outKey = serialOldStageKey;
+        return serialOldStage[0] ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+    }
     if (leaf != NULL && inst_eq(leaf, "\\Staged")) {
         if (xpRefreshReceipt[0] && strstr(key, "\\12345678\\Staged") != NULL) {
             *outKey = (HKEY)&xpRefreshReceipt;
@@ -986,11 +1147,12 @@ static LONG RegOpenKeyExA(HKEY h, const char *key, DWORD z, DWORD access, HKEY *
                 *outKey = transactionsHandle;
                 return stageCount ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
             }
-            if (stagedRow == INST_FN_AUDIO && inst_eq(suffix, "\\Transactions\\00000000")) {
+            if ((stagedRow == INST_FN_AUDIO && inst_eq(suffix, "\\Transactions\\00000000")) ||
+                (serialNt && inst_starts(suffix, "\\Transactions\\"))) {
                 *outKey = audioTokenHandle;
                 return stageCount ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
             }
-            if (suffix[0] == '\0' && stageCount) {
+            if (suffix[0] == '\0' && (stageCount || serialReceiptPresent)) {
                 *outKey = journalHandle;
                 return ERROR_SUCCESS;
             }
@@ -1098,7 +1260,7 @@ static LONG RegQueryInfoKeyA(HKEY key, char *cls, DWORD *clsLen, DWORD *reserved
     journalQueries++;
     if (journalInfo == ERROR_SUCCESS) {
         *subkeys = stagedRow >= 0 && stageCount ? 1 : journalSubkeys;
-        *values = journalValues;
+        *values = journalValues + (serialNt && serialReceiptPresent);
     }
     return journalInfo;
 }
@@ -1131,6 +1293,43 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
                              DWORD *type, BYTE *data, DWORD *bytes)
 {
     (void)reserved;
+    if (serialNt && key == journalHandle && inst_eq(name, INF_SERIAL_RECEIPT "1")) {
+        return serialReceiptPresent ?
+               mock_reg_query(&serialReceipt, sizeof(serialReceipt), REG_BINARY, type, data, bytes) :
+               ERROR_FILE_NOT_FOUND;
+    }
+    if (serialNt && key == serialPeerParams && inst_eq(name, "PortName")) {
+        return serialPeerPort == 2 ? ERROR_ACCESS_DENIED :
+               mock_reg_text(serialPeerPort == 1 ? "com5" : "COM6", type, data, bytes);
+    }
+    if (key == serialParams && inst_eq(name, "PortName")) {
+        return serialPortReadError ? ERROR_ACCESS_DENIED :
+               serialPortName ? mock_reg_text("COM5", type, data, bytes) : ERROR_FILE_NOT_FOUND;
+    }
+    if (key == serialOldKey || key == serialNewKey) {
+        unsigned i;
+        if (inst_eq(name, "InfPath")) {
+            if (++serialInfReads == serialFailInfRead) {
+                return ERROR_ACCESS_DENIED;
+            }
+            if (serialMissingInfPath && !serialInstalled) {
+                return ERROR_FILE_NOT_FOUND;
+            }
+            return mock_reg_text(serialOther ? "oem93.inf" : key == serialOldKey ? "oem11.inf" : "oem91.inf",
+                                 type, data, bytes);
+        }
+        for (i = 0; i < 3; i++) {
+            if (inst_eq(name, infSerialValues[i])) {
+                const DWORD *values = key == serialOldKey ? serialOldValues : serialNewValues;
+                if (key == serialOldKey && i == 1 && serialSettingReadError) {
+                    return ERROR_ACCESS_DENIED;
+                }
+                return mock_reg_query(&values[i], sizeof(values[i]),
+                                      key == serialOldKey && i == 2 ? REG_BINARY : REG_DWORD,
+                                      type, data, bytes);
+            }
+        }
+    }
     if (key == prnKey && inst_eq(name, "Driver")) {
         if (prnDriverQuery != ERROR_SUCCESS) {
             return prnDriverQuery;
@@ -1269,6 +1468,10 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
         inst_eq(name, "InfSection") && padInfSection == NULL) {
         return ERROR_ACCESS_DENIED;
     }
+    if (inst_eq(name, "DevLoader") && hostedLoader != NULL) {
+        return hostedLoader[0] == '\0' ? ERROR_ACCESS_DENIED :
+               mock_reg_text(hostedLoader, type, data, bytes);
+    }
     if ((inst_eq(name, "NTMPDriver") && padNtMpDriver != NULL) ||
         (inst_eq(name, "InfSection") && padInfSection != NULL)) {
         const char *value = inst_eq(name, "NTMPDriver") ? padNtMpDriver : padInfSection;
@@ -1283,6 +1486,9 @@ static LONG RegQueryValueExA(HKEY key, const char *name, DWORD *reserved,
     }
     if (key == (HKEY)&xpRefreshReceipt) {
         return mock_reg_text(xpRefreshReceipt, type, data, bytes);
+    }
+    if (key == serialOldStageKey && inst_eq(name, "rdcuserc.inf")) {
+        return mock_reg_text(serialOldStage, type, data, bytes);
     }
     if (key == transactionHandle || key == selectionsHandle ||
         (txFixture && key == journalHandle)) {
@@ -1356,6 +1562,14 @@ static LONG RegEnumKeyExA(HKEY key, DWORD index, char *name, DWORD *len,
         *len = (DWORD)strlen(name);
         return ERROR_SUCCESS;
     }
+    if (key == transactionsHandle && serialOldToken[0]) {
+        if (index != 0 || !serialOldStage[0]) {
+            return ERROR_NO_MORE_ITEMS;
+        }
+        inst_copy(name, serialOldToken, *len);
+        *len = 8;
+        return ERROR_SUCCESS;
+    }
     if (key == transactionsHandle && index == 0 && stageCount) {
         audioRetireReads += stagedRow == INST_FN_AUDIO;
         if (uasRestageFixture) {
@@ -1372,6 +1586,12 @@ static LONG RegEnumKeyExA(HKEY key, DWORD index, char *name, DWORD *len,
 static LONG RegDeleteKeyA(HKEY root, const char *key)
 {
     (void)root;
+    if (serialKeepEmptyRow && inst_eq(key, INST_DIR_KEY "\\Class\\Drivers\\rdcuser")) {
+        CHECK(!serialReceiptPresent && !stageCount && !selection[0],
+              "prune the serial row after withdrawal and receipt deletion");
+        serialKeepEmptyRow = 0;
+        return ERROR_SUCCESS;
+    }
     if (inst_eq(key, INST_PLACED9X_KEY)) {
         CHECK(!prnReceipt[0] && prnReceiptQuery == ERROR_SUCCESS,
               "the placement key goes only when empty");
@@ -1443,6 +1663,29 @@ static LONG RegDeleteKeyA(HKEY root, const char *key)
 static LONG RegSetValueExA(HKEY h, const char *n, DWORD z, DWORD t, const BYTE *b, DWORD count)
 {
     (void)z;
+    if (serialNt && h == journalHandle && inst_eq(n, INF_SERIAL_RECEIPT "1")) {
+        if (serialReceiptRefuse) {
+            return ERROR_ACCESS_DENIED;
+        }
+        CHECK(t == REG_BINARY && count == sizeof(serialReceipt), "write the serial receipt in one value");
+        memcpy(&serialReceipt, b, count);
+        serialReceiptPresent = 1;
+        serialReceiptFlushed = 0;
+        return ERROR_SUCCESS;
+    }
+    if (h == serialNewKey) {
+        unsigned i;
+        for (i = 0; i < 3; i++) {
+            if (inst_eq(n, infSerialValues[i]) && t == REG_DWORD && count == sizeof(DWORD)) {
+                CHECK(serialReceiptFlushed && (serialReceipt.Flags & INF_SERIAL_RESTART_OWED),
+                      "persist restart before carrying the first setting");
+                memcpy(&serialNewValues[i], b, sizeof(DWORD));
+                serialSetCount++;
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_INVALID_DATA;
+    }
     if (h == prnPlacedKey && inst_eq(n, PRN_DLL_NAME)) {
         CHECK(count > 0 && t == REG_SZ && b[count - 1] == 0,
               "the monitor receipt is one REG_SZ hash");
@@ -1511,6 +1754,9 @@ static void refresh_foreign_inf(void)
 
 static LONG RegFlushKey(HKEY h)
 {
+    if (serialNt && h == journalHandle && serialReceiptPresent) {
+        serialReceiptFlushed = 1;
+    }
     if (h == HKEY_LOCAL_MACHINE && refreshPending[1][0]) {
         if (refreshLoseInf) {
             refresh_foreign_inf();
@@ -1562,6 +1808,25 @@ static int other_key_str(int set, const char *sub, const char *n, const char *v)
         inst_copy(stagedFolder, n, sizeof(stagedFolder));
         return 1;
     }
+    if (serialNt) {
+        int i;
+        if (serialCopyFail == 2 && inst_eq(n, "rdcuserc.inf") && inst_starts(v, "own ")) {
+            serialCopyFail = 0;
+            return 0;
+        }
+        for (i = 0; i < stageCount && !inst_eq(stageName[i], n); i++) {
+        }
+        if (i >= (int)(sizeof(stageName) / sizeof(stageName[0]))) {
+            return 0;
+        }
+        if (i == stageCount) {
+            stageCount++;
+        }
+        strcpy(stageName[i], n);
+        strcpy(stageData[i], v);
+        transactionOpen = ERROR_SUCCESS;
+        return 1;
+    }
     CHECK(stageCount == 0 || inst_eq(stageName[0], n), "update stays within its OEM value");
     if (!stageCount) { strcpy(stageName[stageCount++], n); }
     transactionOpen = ERROR_SUCCESS;
@@ -1572,7 +1837,9 @@ static int other_key_del_value(int set, const char *sub, const char *n)
 {
     int i;
     (void)set;
-    if (inst_eq(sub, "Selections")) {
+    if (serial_old_token(othDriver) && inst_eq(n, "rdcuserc.inf")) {
+        serialOldStage[0] = '\0';
+    } else if (inst_eq(sub, "Selections")) {
         completed[inst_eq(n, sibling)] = 0;
     } else {
         for (i = 0; i < stageCount; i++) {
@@ -1590,6 +1857,14 @@ static int other_key_del_value(int set, const char *sub, const char *n)
 }
 static int other_store_holds(const char *n, const char *hash)
 {
+    if (serialNt && (inst_eq(n, "oem90.inf") || inst_eq(n, "oem91.inf") ||
+                     inst_eq(n, "oem92.inf"))) {
+        char actual[65];
+        const char *path = inst_eq(n, "oem90.inf") ? serialChildOem :
+                           inst_eq(n, "oem91.inf") ? serialParentOem : serialNextOem;
+        int r = other_hash(path, actual);
+        return r == 1 ? inst_eq(actual, hash) : r;
+    }
     if (inst_eq(n, "oem87.inf") || inst_eq(n, "oem88.inf")) {
         char actual[65];
         const char *path = inst_eq(n, "oem87.inf") ? midiOem : midiNewOem;
@@ -1631,6 +1906,13 @@ static int store_delete(const char *path)
 {
     int *present;
 
+    if (serialNt && inst_starts(path, "C:\\WIN\\inf\\oem9")) {
+        if (fx_delete(path)) {
+            return 1;
+        }
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
     if (mediaDeletionBlocked && inst_eq(path, "C:\\LEGACY\\EFAEE446\\rdcumidi.sys")) {
         SetLastError(ERROR_ACCESS_DENIED);
         return 0;
@@ -1661,6 +1943,16 @@ static int other_inventory(const char *hash, DWORD size, char *names, size_t cap
     const char *name = "oem41.inf";
 
     inst_copy(names, "", cap);
+    if (serialNt) {
+        if (other_store_holds("oem90.inf", hash) == 1) {
+            inst_copy(names, "oem90.inf", cap);
+        } else if (other_store_holds("oem91.inf", hash) == 1) {
+            inst_copy(names, "oem91.inf", cap);
+        } else if (other_store_holds("oem92.inf", hash) == 1) {
+            inst_copy(names, "oem92.inf", cap);
+        }
+        return 1;
+    }
     if (releaseFixture) {
         DWORD actual;
         mediaScanSize = size;
@@ -1787,12 +2079,16 @@ static int refuse(const char *a, const char *b)
     say("%s%s\n", a, b != NULL ? b : "");
     return 0;
 }
-static int go_on(void) { return !imageCancel && (!refreshCancel || !refreshCalls); }
+static int go_on(void)
+{
+    refreshWaits++;
+    return !imageCancel && (!refreshCancel || !refreshCalls);
+}
 
 static UINT GetWindowsDirectoryA(char *p, UINT cap)
 { inst_copy(p, "C:\\WIN", cap); return strlen(p); }
 static int fn_unstage_row(int row, const char *token, const char *hash,
-                          const char *name, const char *keep, int *gone);
+                          const char *name, const char *keep, const char *childHash, int *gone);
 static int cls_remove_in(const char *dir);
 static int cls_folder(const char *from, const char *n, char *to, size_t cap)
 { join(to, cap, from, n); return INST_CLS_D_FOLDER; }
@@ -1894,21 +2190,19 @@ static HANDLE FindFirstFileA(const char *glob, WIN32_FIND_DATAA *data)
         return (HANDLE)4;
     }
     if (!envNow.Nt && inst_eq(glob, "C:\\WIN\\INF\\OTHER\\*.INF")) {
-        find9x = 1;
-        if (find_inf_9x(data, ownedUasInf)) {
-            return (HANDLE)2;
-        }
-        find9x = 2;
-        if (find_inf_9x(data, "other.inf")) {
-            return (HANDLE)2;
-        }
-        if (find_inf_9x(data, "rdcuxhci.inf")) {
-            return (HANDLE)2;
+        for (find9x = 0; find9x < sizeof(otherInfNames) / sizeof(otherInfNames[0]);
+             find9x++) {
+            if (find_inf_9x(data, otherInfNames[find9x])) return (HANDLE)2;
         }
         SetLastError(ERROR_FILE_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
     if (!envNow.Nt && inst_eq(glob, "C:\\WIN\\INF\\*.INF")) {
+        if (file_state("C:\\WIN\\INF\\rdcuser9.inf") == 1) {
+            memset(data, 0, sizeof(*data));
+            inst_copy(data->cFileName, "rdcuser9.inf", sizeof(data->cFileName));
+            return (HANDLE)7;
+        }
         SetLastError(ERROR_FILE_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
@@ -1942,10 +2236,9 @@ static int FindNextFileA(HANDLE h, WIN32_FIND_DATAA *data)
         find_release_dir(data);
         return 1;
     }
-    if (h == (HANDLE)2 && find9x == 1) {
-        find9x++;
-        if (find_inf_9x(data, "other.inf")) {
-            return 1;
+    if (h == (HANDLE)2) {
+        while (++find9x < sizeof(otherInfNames) / sizeof(otherInfNames[0])) {
+            if (find_inf_9x(data, otherInfNames[find9x])) return 1;
         }
     }
     if (h == (HANDLE)3 && inst_eq(data->cFileName, "oem21.inf") && file_state(sweepXhci) == 1) {
@@ -2062,6 +2355,8 @@ static int fn_stage_io(void *ctx);
 static int fn_complete_io(void *ctx);
 static void copies_remove(const char *dir, int all);
 static void fn_retire_media(int row, const char *current, int plan);
+static const char *fn_media_inf(const char *dir, const char *name, int row,
+                                int retry, char *unread, int *members);
 static const char *flatList = "RDCUINST.LST";
 static const char *flatOld = "RDCUINST.OLD";
 static const char *flatWork = "RDCUINST.NEW";
@@ -2329,7 +2624,8 @@ static int fn_begin_io(void *v)
     fnBegan++;
     if (releaseFixture && inst_fn_release(c->Row)) {
         /* The store fixture represents the transaction currently being staged. */
-        if (c->Row == INST_FN_GAMEPAD || c->Row == INST_FN_MIDI) {
+        if (c->Row == INST_FN_GAMEPAD || c->Row == INST_FN_MIDI ||
+            c->Row == INST_FN_SERIAL) {
             stageCount = inStore = 0;
         }
         own_variant(c->Path, ".FBO", c->Backup, sizeof(c->Backup));
@@ -2371,6 +2667,12 @@ int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
 {
     (void)kind; (void)msg; (void)mcap; (void)log; (void)lcap;
     return WWDM_FOUND;
+}
+static int serialHost95;
+int inst_wwdm_serial_95(char *text, size_t cap)
+{
+    inst_copy(text, serialHost95 ? "1.6" : "1.5", cap);
+    return serialHost95;
 }
 int inst_wwdm_system(int nt, unsigned long major, unsigned long minor,
                      unsigned long build)
@@ -2438,7 +2740,7 @@ static int fn_value(int row, const char *phase, const char *name, char *v, size_
         inst_copy(v, refreshPending[i], cap);
         return v[0] != '\0';
     }
-    if (releaseFixture && inst_fn_release(row)) {
+    if (releaseFixture && !serialNt && inst_fn_release(row)) {
         inst_copy(v, inst_eq(name, "Selection") ? releaseSelection[row] : "", cap);
         return v[0] != '\0';
     }
@@ -2542,7 +2844,7 @@ static int fn_write(int row, const char *name, const char *v)
         inst_copy(refreshPending[i], v == NULL ? "" : v, sizeof(refreshPending[i]));
         return 1;
     }
-    if (releaseFixture && inst_fn_release(row)) {
+    if (releaseFixture && !serialNt && inst_fn_release(row)) {
         if (inst_eq(name, "Selection")) {
             inst_copy(releaseSelection[row], v != NULL ? v : "", sizeof(releaseSelection[row]));
         }
@@ -2596,7 +2898,7 @@ static int fn_undo_io(void *ctx)
 {
     FNCTX *c = (FNCTX *)ctx;
 
-    if (storageFixture && c->Row == INST_FN_STORAGE) {
+    if (serialNt || (storageFixture && c->Row == INST_FN_STORAGE)) {
         fnRecovered++;
         return !frontUndoFails && fn_recover(ctx, "undo");
     }
@@ -2708,6 +3010,12 @@ static void sys_9x_short(const char *path, char *out, size_t cap)
     inst_copy(out, strstr(path, "Consortiumrdcupad9.inf") != NULL ?
               "C:\\WIN\\INF\\OTHER\\RETROD~2.INF" : path, cap);
 }
+static const char *serialEnumMfg;
+static int keygone_ours(const DEVREC *d)
+{
+    return inst_keygone_ours9x(d->Id, serialEnumMfg);
+}
+
 static int driver_key_path(const DEVREC *d, char *path, size_t cap)
 {
     if (refreshActive) {
@@ -2746,7 +3054,16 @@ static int walk_enum_9x(int (*visit)(const char *, void *), void *context)
 static int replace_image_nt(const char *src, const char *dst, int *replaced);
 static int sys_9x_entry(const char *dst, const char *tmp);
 static int fn_apply_image(int row, const char *inf, const char *oem);
+static int inf_only_prior(const char *name, const char *text, DWORD bytes);
 static int fn_apply_flat_file(const char *rel, char *source);
+static int fn_apply_serial_port_9x(const char *win);
+static int serial_port_blocked_9x(int report);
+static int serial_image_file_9x(const char *win, const char *dir, int list);
+static int serial_adapter_binding_9x(const DEVREC *d);
+static int serialPortBlocked;
+static int serial_port_file_9x(const char *win, int list);
+static int inf_only_serial_sweep(int clear);
+static int file_remove_9x(const char *path, const char *fn, int list, const char *proof);
 static int fn_apply_monitor_9x(const char *dst);
 static int fn_apply_result(const char *image, int state);
 static int fn_gamepad_result(int state);
@@ -2794,7 +3111,11 @@ static int enum_value(const char *id, const char *value, DWORD type, char *text,
                       DWORD cap, DWORD *bytes)
 {
     int i;
-    (void)value; (void)type; (void)bytes;
+    (void)type; (void)bytes;
+    if (serialNt && inst_eq(value, "ClassGUID")) {
+        inst_copy(text, serialClassSet || serialInstalled ? INF_MULTIPORT_GUID : INF_PORTS_GUID, cap);
+        return 1;
+    }
     for (i = 0; i < devCount; i++) {
         if (inst_eq(id, devs[i].Id)) {
             inst_copy(text, devs[i].Service, cap);
@@ -2805,7 +3126,11 @@ static int enum_value(const char *id, const char *value, DWORD type, char *text,
 }
 static int enum_driver(const char *id, char *driver)
 {
-    strcpy(driver, id);
+    if (serialCompat && serialClassSet && !serialInstalled && inst_eq(id, "1") &&
+        serialCompat != 3) {
+        return serialCompat == 1 ? 0 : -1;
+    }
+    strcpy(driver, serialNt && inst_starts(id, "RDCUSER\\PORT\\") ? "2" : id);
     return 1;
 }
 static void dev_driver_values(DEVREC *d)
@@ -3076,13 +3401,49 @@ static BOOL signer_close(HANDLE msg) { (void)msg; signerClosed++; return 1; }
 static BOOL signer_free(const void *signer) { (void)signer; signerFreed++; return 1; }
 static HMODULE inst_sys_load(const char *name)
 {
+    if (serialNt && inst_eq(name, "msports.dll")) {
+        return (HMODULE)2;
+    }
     CHECK(inst_eq(name, "crypt32.dll"), "load the system CryptoAPI library");
     return (HMODULE)1;
 }
+static LONG WINAPI serial_com_open(HANDLE *db)
+{
+    *db = (HANDLE)3;
+    return ERROR_SUCCESS;
+}
+
+static LONG WINAPI serial_com_release(HANDLE db, DWORD port)
+{
+    CHECK(db == (HANDLE)3 && port == 5 && !serialInstalled && serialPortName,
+          "release the old parent's COM claim before starting the adapter");
+    CHECK(serialReceiptFlushed && (serialReceipt.Flags & INF_SERIAL_RELEASE_ATTEMPTED),
+          "persist release attempt before calling ComDB");
+    serialReleased++;
+    return serialReleaseError ? ERROR_ACCESS_DENIED : ERROR_SUCCESS;
+}
+
+static LONG WINAPI serial_com_close(HANDLE db)
+{
+    CHECK(db == (HANDLE)3, "close the opened COM name database");
+    return ERROR_SUCCESS;
+}
+
 typedef void (*FIXTURE_PROC)(void);
 static FIXTURE_PROC GetProcAddress(HMODULE lib, const char *name)
 {
-    (void)lib;
+    if (lib == (HMODULE)5) {
+        if (inst_eq(name, "GetFileTime")) { return (FIXTURE_PROC)fake_get_file_time; }
+        if (inst_eq(name, "SetFileTime")) { return (FIXTURE_PROC)fake_set_file_time; }
+        if (inst_eq(name, "GetSystemTimeAsFileTime")) { return (FIXTURE_PROC)GetSystemTimeAsFileTime; }
+        return NULL;
+    }
+    if (lib == (HMODULE)2) {
+        if (inst_eq(name, "ComDBOpen")) { return (FIXTURE_PROC)serial_com_open; }
+        if (inst_eq(name, "ComDBReleasePort")) { return (FIXTURE_PROC)serial_com_release; }
+        if (inst_eq(name, "ComDBClose")) { return (FIXTURE_PROC)serial_com_close; }
+        return NULL;
+    }
     if (inst_eq(name, "CryptQueryObject")) { return (FIXTURE_PROC)signer_query; }
     if (inst_eq(name, "CryptMsgGetParam")) { return (FIXTURE_PROC)signer_param; }
     if (inst_eq(name, "CryptMsgGetAndVerifySigner")) { return (FIXTURE_PROC)signer_verify; }
@@ -4216,7 +4577,7 @@ static int unfilter_nt(HDEVINFO s, DEVREC *d)
 static int find_in_set(HDEVINFO s, const char *id, SP_DEVINFO_DATA *d)
 {
     (void)s;
-    if (refreshOriginal != NULL) {
+    if (refreshOriginal != NULL || serialNt) {
         refreshInstance = id;
         if (inst_eq(id, "1") && !devs[0].Present &&
             (fixtureDeviceFlags & DIGCF_PRESENT)) {
@@ -4746,7 +5107,8 @@ static void reset(int nt)
     stagedFolder[0] = '\0';
     usbInclude = clsRead = 1;
     memset(&envNow, 0, sizeof(envNow));
-    envNow.Nt = nt; envNow.Major = 4; envNow.Minor = 10;
+    envNow.Nt = nt; envNow.Major = 4; envNow.Minor = 10; envNow.Build = 2222;
+    serialPortBlocked = 0;
     envNow.Arch = INST_ARCH_X86;
     memset(&osv, 0, sizeof(osv));
     osv.dwPlatformId = nt ? VER_PLATFORM_WIN32_NT : VER_PLATFORM_WIN32_WINDOWS;
@@ -4764,6 +5126,18 @@ static void reset(int nt)
     fixtureSigner = signerClosed = signerFreed = 0;
     mediaHashFault = NULL;
     releaseFixture = mediaPurges = mediaInventoryUnreadable = devTruncated = mediaDeletionBlocked = 0;
+    serialNt = serialClassSet = serialRefuse = serialInstalled = serialReleased = 0;
+    serialReceiptPresent = serialReceiptRefuse = serialReceiptFlushed = 0;
+    serialOldToken[0] = serialOldStage[0] = '\0';
+    serialFailInstall = serialFailBuild = serialUnreadable = serialOther = serialPending = 0;
+    serialMissingInfPath = serialInfReads = serialFailInfRead = 0;
+    serialDriverReadError = serialSettingReadError = serialPortReadError = 0;
+    serialPortDeleteError = serialReleaseError = serialUnstageError = serialKeepEmptyRow = 0;
+    serialOpened = serialPortName = serialSetCount = serialCopyFail = 0;
+    serialCompat = serialPeerPort = 0;
+    serialNewValues[0] = 3;
+    serialNewValues[1] = 8;
+    serialNewValues[2] = 4096;
     releaseCopyFailure = -1;
     mediaScanSize = 0;
     memset(mediaCopies, 0, sizeof(mediaCopies));
@@ -5381,7 +5755,7 @@ static void test_function_routes(void)
     stageCount = 2;
     strcpy(devicePath, "C:\\RDC\\USBDRV\\storage\\98-me;C:\\RDC\\USBDRV\\storage\\RDC-STG");
     CHECK(other_unstage(INST_SET_EXT, toolDir, image, sizeof(image), 1, NULL,
-                        0, NULL, stageName[1]) &&
+                        0, NULL, stageName[1], NULL) &&
           inst_eq(devicePath, "C:\\RDC\\USBDRV\\storage\\RDC-STG") && stageCount == 1,
           "retirement drops the old path even if both share a legacy token");
 
@@ -5415,9 +5789,14 @@ static void test_release_offers(void)
     static const struct {
         int Nt, Major, Minor, Arch;
         const char *Inf[4];
+        unsigned long Build;
     } systems[] = {
-        { 0, 4, 0, INST_ARCH_X86, { NULL } },
-        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", "rdcuser9.inf" } },
+        { 0, 4, 0, INST_ARCH_X86, { NULL }, 0 },
+        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", "rdcuser9.inf" }, 1998 },
+        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", "rdcuser9.inf" }, 2222 },
+        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", NULL }, 1999 },
+        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", NULL }, 2221 },
+        { 0, 4, 10, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", "rdcuprn.inf", NULL }, 0 },
         { 0, 4, 90, INST_ARCH_X86, { "rdcupad9.inf", "rdcumidi.inf", NULL, "rdcuser9.inf" } },
         { 1, 4, 0, INST_ARCH_X86, { NULL } },
         { 1, 5, 0, INST_ARCH_X86, { "rdcupad2.inf", "rdcumidi.inf", NULL, "rdcuser2.inf" } },
@@ -5444,6 +5823,7 @@ static void test_release_offers(void)
         envNow.Major = systems[i].Major;
         envNow.Minor = systems[i].Minor;
         envNow.Arch = systems[i].Arch;
+        envNow.Build = systems[i].Build;
         pkgFam = inst_family(envNow.Nt, envNow.Arch);
         strcpy(root, "C:\\PKG");
         for (k = 0; k < 3; k++) {
@@ -5474,7 +5854,7 @@ static void test_release_offers(void)
                 continue;
             }
             CHECK(inst_eq(inst_fn_release_file(row, &envNow, 0), inf), "correct INF variant");
-            count = (envNow.Arch == INST_ARCH_AMD64 || j == 2) ? 3 : 2;
+            count = (envNow.Arch == INST_ARCH_AMD64 || j == 2 || j == 3) ? 3 : 2;
             for (k = 0; k < count; k++) {
                 if (k + 1 == count) {
                     fn_read_files();
@@ -5504,6 +5884,13 @@ static void test_release_offers(void)
                 fnReleaseRow = -1;
             } else {
                 CHECK(offer_9x_selected(fn_9x_offer(row)), "9x uses its selected INF on DevicePath");
+                if (row == INST_FN_SERIAL) {
+                    for (k = 0; k < count; ++k) {
+                        file = inst_fn_release_file(row, &envNow, k);
+                        CHECK(offer_9x_selected(inst_pkg_rel(pkgFam, file)),
+                              "98 FE, SE and ME select all three serial files for staging");
+                    }
+                }
             }
         }
         inst_fn_all(&fnChoice, &envNow, NULL, 0);
@@ -5589,7 +5976,7 @@ static void test_release_install(void)
     release_source("C:\\MEDIA\\rdcuser", INST_FN_SERIAL);
     cls_install();
     CHECK(inst_fn_record_parse(releaseSelection[INST_FN_GAMEPAD], &record) &&
-          record.Mode == 'S' && copies == 2 && othDriver == NULL &&
+          record.Mode == 'S' && copies == 3 && othDriver == NULL &&
           file_state("C:\\LEGACY\\CLASS\\rdcupad.inf") &&
           !file_state("C:\\RDC\\CLASS\\rdcupad.inf"),
           "real gamepad install stages from its media and copies its fixed CLASS marker");
@@ -5597,8 +5984,9 @@ static void test_release_install(void)
           record.Mode == 'S' && file_state("C:\\LEGACY\\CLASS\\rdcumidi.inf"),
           "the Audio and MIDI choice stages MIDI through its release transaction");
     CHECK(inst_fn_record_parse(releaseSelection[INST_FN_SERIAL], &record) &&
-          record.Mode == 'C' && file_state("C:\\LEGACY\\CLASS\\rdcuser.inf"),
-          "real serial install records copy-only mode");
+          record.Mode == 'C' && file_state("C:\\LEGACY\\CLASS\\rdcuser.inf") &&
+          stageCount == 1 && inst_eq(stageName[0], "rdcuserc.inf"),
+          "serial stages the child and keeps copy-only mode for the parent");
     CHECK(mediaCopies[INST_FN_GAMEPAD] == 1 && mediaCopies[INST_FN_MIDI] == 1 &&
           mediaCopies[INST_FN_SERIAL] == 1 && fnReleaseRow == -1 &&
           inst_eq(srcDir, "C:\\LOCAL"),
@@ -5850,7 +6238,7 @@ static void test_release_media_bounds(void)
     sprintf(list, "%s\r\nEND\r\n", oversizedReleaseName);
     join(path, sizeof(path), srcDir, FN_RETIRED_LIST);
     release_text(path, list, newHash);
-    CHECK(fn_media_inf(srcDir, "00000000", INST_FN_GAMEPAD, 1, NULL) == NULL,
+    CHECK(fn_media_inf(srcDir, "00000000", INST_FN_GAMEPAD, 1, NULL, NULL) == NULL,
           "an oversized release member cannot overrun the expected media list");
     releaseTableFixture = 0;
 }
@@ -6091,7 +6479,8 @@ static void test_fd_trust_bound(void)
         }
         trustReadFault = mode == 3;
         lastScanOk = 0;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         CHECK(run_uninstall_nt() == INST_EXIT_REFUSED &&
@@ -6143,7 +6532,8 @@ static void test_fd_trust_without_journal(void)
         opts.Uninstall = opts.Yes = 1;
         certMask = 3;
         certOwned = 2;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         api.StoreLocation = fixture_midi_store;
@@ -6235,7 +6625,8 @@ static void test_fd_trust_release_evidence(void)
         opts.Uninstall = opts.Yes = 1;
         certMask = 3;
         certOwned = 2;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         if (mode == 9) {
@@ -6310,7 +6701,8 @@ static void test_fd_trust_partial_uninstall(void)
         stageCount = inStore = keptRetry = 0;
         certMask = 3;
         certOwned = 2;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         release_tagged("2C600899", pad64, "old", oldHash);
@@ -7660,6 +8052,38 @@ static int project_offer_9x(const char *rel, const char *inf)
     return ok && MoveFileA(staged, inf);
 }
 
+/* Windows 95: the driver key alone shows the adapter, its INF copy there or
+ * not. */
+static void hosted_serial_binding(void)
+{
+    DWORD minor = envNow.Minor;
+    const char *image = padNtMpDriver;
+    DEVREC d = devs[0];
+
+    envNow.Minor = 0;
+    inst_copy(d.Id, "USB\\VID_0403&PID_6001\\1", sizeof(d.Id));
+    inst_copy(d.Driver, "1", sizeof(d.Driver));
+    d.InfPathState = 0;
+    d.InfPath[0] = '\0';
+    hostedLoader = "*WDMKIT";
+    padNtMpDriver = "rdcuser.sys";
+    CHECK(serial_adapter_binding_9x(&d) == 1, "an adapter under rdc-winwdm is ours without its INF");
+    inst_copy(d.Id, "PCI\\VEN_1&DEV_1\\1", sizeof(d.Id));
+    CHECK(serial_adapter_binding_9x(&d) == 0, "only a USB device is a serial adapter");
+    inst_copy(d.Id, "USB\\VID_0403&PID_6001\\1", sizeof(d.Id));
+    hostedLoader = "*ntkern";
+    CHECK(serial_adapter_binding_9x(&d) == 0, "another loader's adapter is left");
+    hostedLoader = "*WDMKIT";
+    padNtMpDriver = "rdcuser.oem.sys";
+    CHECK(serial_adapter_binding_9x(&d) == 0, "another image's adapter is left");
+    padNtMpDriver = "rdcuser.sys";
+    hostedLoader = "";
+    CHECK(serial_adapter_binding_9x(&d) == -1, "an unread loader stops the uninstall");
+    hostedLoader = NULL;
+    padNtMpDriver = image;
+    envNow.Minor = minor;
+}
+
 static void test_function_image_9x(void)
 {
     static const int rows[] = {
@@ -7697,6 +8121,7 @@ static void test_function_image_9x(void)
     for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         for (mode = 0; mode < (rows[i] == INST_FN_SERIAL ? 21 : 15); mode++) {
             refresh_reset(0);
+            if (rows[i] == INST_FN_SERIAL) envNow.Build = 1998;
             strcpy(root, "C:\\PKG");
             strcpy(srcDir, "C:\\RDC");
             fnChoice.Tick[rows[i]] = 1;
@@ -7717,6 +8142,10 @@ static void test_function_image_9x(void)
                     image->Copy9x, image->Sys, image->Add9x, image->Sys, "");
             sprintf(projected, offer, image->Section9x, image->Copy9x, image->Add9x,
                     image->Copy9x, image->Sys, image->Add9x, image->Sys, quoted);
+            if (rows[i] == INST_FN_SERIAL) {
+                strcat(original, "[RDCUSER.Port.Copy]\r\nrdcusrpd.vxd\r\n");
+                strcat(projected, "[RDCUSER.Port.Copy]\r\nrdcusrpd.vxd\r\n");
+            }
             inst_sha256((const unsigned char *)original, strlen(original), hash);
             release_text(pkg, original, hash);
             if (!project_offer_9x(infRel, inf)) {
@@ -7796,6 +8225,14 @@ static void test_function_image_9x(void)
                 strcpy(refreshPending[2], "RETROD~4.INF");
             }
             padInfSection = image->Section9x;
+            if (rows[i] == INST_FN_SERIAL && mode == 0) {
+                strcpy(devs[0].Driver, "1");
+                devs[0].InfPathState = 1;
+                strcpy(devs[0].InfPath, refreshBinding[1]);
+                CHECK(serial_adapter_binding_9x(&devs[0]) == 1,
+                      "uninstall recognizes the FE adapter with its old INF alias");
+                hosted_serial_binding();
+            }
             residentFixture = 1;
             if (rows[i] == INST_FN_PRINTER) {
                 monitorDriver = "rdcuprmn.dll";
@@ -7970,6 +8407,72 @@ static void test_unverified_printer_monitor(void)
     }
 }
 
+static void test_serial_stale_port(void)
+{
+    DEVREC d;
+
+    reset(0);
+    memset(&d, 0, sizeof(d));
+    strcpy(d.Id, "RDCUSER\\PORT\\0000");
+    strcpy(d.Driver, "Ports\\0001");
+    d.KeyGone = 1;
+    serialEnumMfg = INST_MFG_9X;
+    CHECK(serial_port_binding_9x(&d) == 1, "a stale RDC serial child is owned");
+    serialEnumMfg = NULL;
+    CHECK(serial_port_binding_9x(&d) == 0, "a stale child without ownership proof is skipped");
+}
+
+/* Record 0280: stage, replace and withdraw the native serial VxD. */
+static void test_serial_port_file(void)
+{
+    static const char path[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char side[] = "C:\\WIN\\SYSTEM\\rdcusrpd.IN$";
+    static const char media[] = "C:\\RDC\\USBDRV\\98-ME\\rdcusrpd.vxd";
+    static const char source[] = "C:\\PKG\\USBDRV\\serial\\98-me\\rdcusrpd.vxd";
+    static const char *const owned[] = { FN_SERIAL_PORT_SHA256, FN_SERIAL_PORT_PREVIOUS_SHA256 };
+    char what[80];
+    int i;
+
+    reset(0);
+    strcpy(root, "C:\\PKG");
+    strcpy(srcDir, "C:\\RDC");
+    CHECK(fn_apply_serial_port_9x("C:\\WIN") == 0 && !file_state(path),
+          "a first install leaves the VxD copy to the Ports child");
+    release_text("C:\\RDC\\RDCUINST.LST", "USBDRV\\98-ME\\rdcusrpd.vxd\r\nEND\r\n", oldHash);
+    fx_add(media, newHash);
+    fx_add(source, newHash);
+    fx_add(path, oldHash);
+    CHECK(serial_port_blocked_9x(1) &&
+          !inf_only_refresh_9x(INST_FN_SERIAL, "C:\\RDC\\USBDRV\\98-ME\\rdcuser9.inf"),
+          "INF refresh must keep SetupX away from a foreign VxD");
+    CHECK(fn_apply_serial_port_9x("C:\\WIN") == 0 && queue9x == 0 &&
+          !file_state(side) && !same_file(media, path),
+          "update leaves a foreign VxD in place");
+    CHECK(serial_port_file_9x("C:\\WIN", 0) && file_state(path) == 1,
+          "a foreign VxD survives uninstall");
+    for (i = 0; i < (int)(sizeof(owned) / sizeof(owned[0])); ++i) {
+        reset(0);
+        strcpy(root, "C:\\PKG");
+        strcpy(srcDir, "C:\\RDC");
+        release_text("C:\\RDC\\RDCUINST.LST", "USBDRV\\98-ME\\rdcusrpd.vxd\r\nEND\r\n", oldHash);
+        fx_add(media, newHash);
+        fx_add(source, newHash);
+        fx_add(path, owned[i]);
+        residentFixture = frontLocked = 1;
+        CHECK(fn_apply_serial_port_9x("C:\\WIN") < 0 && queue9x == 1 && flagRestart &&
+              same_file(media, side) && !same_file(media, path),
+              "a trusted previous or current VxD is replaced through the restart side file");
+        CHECK(fn_apply_pending_9x("C:\\WIN", what, sizeof(what)) == 1 &&
+              inst_eq(what, "rdcusrpd.vxd"), "the pending scan checks SYSTEM");
+    }
+    reset(0);
+    fx_add(path, FN_SERIAL_PORT_SHA256);
+    CHECK(serial_port_file_9x("C:\\WIN", 1) && file_state(path) == 1,
+          "list previews an owned VxD");
+    CHECK(serial_port_file_9x("C:\\WIN", 0) && file_state(path) == 0,
+          "uninstall deletes an owned VxD");
+}
+
 /* Record 0250: the 98 FE, SE and ME uninstall of the RDC monitor. */
 static const char prnStaged[] = "C:\\RDC\\USBDRV\\98-ME\\rdcuprmn.dll";
 static const char prnJournal[] = "C:\\RDC\\RDCUINST.LST";
@@ -8006,7 +8509,11 @@ static int fx9_rename(char *what, size_t cap) { (void)cap; what[0] = '\0'; retur
 static int fx9_orphan(int remove) { fx9Changes += remove && !opts.List; return 0; }
 static int fx9_trigger(const char *command) { (void)command; fx9Changes += !opts.List; return 1; }
 static int fx9_dp(const char *update) { (void)update; fx9Changes += !opts.List; return 1; }
-static int fx9_infs(int list, void *a, void *b) { (void)a; (void)b; fx9Changes += !list; return 1; }
+static int fx9_infs(int list, const char *hash, const DWORD *size)
+{
+    fx9Changes += !list;
+    return infs_9x(list, hash, size);
+}
 static int fx9_pfw(int mode) { (void)mode; fx9Changes += !opts.List; return 1; }
 static void fx9_files(int list) { fx9Changes += !list; }
 static int fx9_none(int row) { (void)row; return 0; }
@@ -8586,7 +9093,8 @@ static void test_release_uninstall(void)
         padPending = blocked == 0;
         padPendingFault = blocked != 0;
         keptRetry = 0;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         CHECK(run_uninstall_nt() == INST_EXIT_STEPS &&
@@ -8618,7 +9126,8 @@ static void test_release_uninstall(void)
         }
         opts.Uninstall = opts.Yes = 1;
         padRename = 1;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         CHECK_EQ(run_uninstall_nt(), blocked ? INST_EXIT_FAILED : INST_EXIT_DONE,
@@ -8634,7 +9143,8 @@ static void test_release_uninstall(void)
     envNow.Arch = INST_ARCH_AMD64;
     envNow.Major = 6;
     envNow.Minor = 0;
-    api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+    api.SetCiParams = fixture_setup_marker;
+    api.SetRegProp = fixture_reg_marker;
     fixtureUasDeferred = 1;
     keptRetry = serviceSweep = 0;
     certMask = 3;
@@ -8650,6 +9160,270 @@ static void test_release_uninstall(void)
     CHECK(!fn_remove_row(INST_FN_MFR) &&
           strstr(output, "Remove the device using the Manufacturer driver in Device Manager"),
           "the Manufacturer retry names Device Manager when its INF is in use");
+}
+
+static int count_serial_media(const char *rel, void *ctx)
+{
+    if (inst_starts(rel, "USBDRV\\serial\\")) {
+        ++*(int *)ctx;
+    }
+    return 1;
+}
+
+static int namedPresent;
+static char namedNow[INST_FNAME_CHARS];
+static char namedRecord[INST_NAME_REC_CHARS];
+
+static int names_rec_get(const char *id, char *buf, DWORD cap)
+{
+    (void)id;
+    inst_copy(buf, namedRecord, cap);
+    return buf[0] != '\0';
+}
+
+static int names_rec_put(const char *id, const char *name)
+{
+    (void)id;
+    inst_copy(namedRecord, name, sizeof(namedRecord));
+    return 1;
+}
+
+static void names_rec_del(const char *id) { namedRecord[0] = '\0'; (void)id; }
+static int names_now(HDEVINFO set, const char *id, char *buf, DWORD cap)
+{
+    (void)set; (void)id;
+    if (!namedPresent) return 0;
+    inst_copy(buf, namedNow, cap);
+    return 1;
+}
+static int names_write(HDEVINFO set, const char *id, const char *name)
+{
+    (void)set; (void)id;
+    inst_copy(namedNow, name == NULL ? "" : name, sizeof(namedNow));
+    return 1;
+}
+static int names_x98_get(const char *id, char *buf, DWORD cap)
+{
+    (void)id; (void)buf; (void)cap;
+    return INST_NAME_X98_ABSENT;
+}
+static void names_say(const char *what, const char *name, const char *id)
+{
+    (void)what; (void)name; (void)id;
+}
+#include "ext_eng_names.h"
+
+static void test_name_migration(void)
+{
+    static const char old[] = "xHCI98 USB 3 Controller (ASMedia ASM1042)";
+    static const char canon[] = "USB 3 Controller (ASMedia ASM1042) (RDC)";
+    static const char id[] = "PCI\\CONTROLLER";
+    HDEVINFO set = INVALID_HANDLE_VALUE;
+    int upgrade, i;
+
+    for (upgrade = 0; upgrade < 2; upgrade++) {
+        reset(0);
+        namedPresent = 1;
+        strcpy(namedNow, old);
+        namedRecord[0] = '\0';
+        upgBegun = upgrade;
+        if (upgrade) {
+            CHECK(names_one(set, id, 1, canon, 0, 1) &&
+                  strcmp(namedNow, old) == 0 && !namedRecord[0],
+                  "the install tail leaves the original name available for rollback");
+            upgBegun = 0;
+        }
+        CHECK(names_one(set, id, 1, canon, upgrade, 1) &&
+              strcmp(namedNow, canon) == 0 && strstr(namedRecord, old) != NULL,
+              "migration saves the original and sets the table name");
+        CHECK(names_one(set, id, 0, canon, 0, 1) && strcmp(namedNow, old) == 0,
+              "a later restore puts the original FriendlyName back");
+
+        namedRecord[0] = '\0';
+        CHECK(names_one(set, id, 1, canon, upgrade, 1), "migrate again for user edit fixture");
+        strcpy(namedNow, "User name");
+        CHECK(names_one(set, id, 1, canon, 0, 1) && !strcmp(namedNow, "User name"),
+              "a user edit keeps the migration record");
+        namedPresent = 0;
+        CHECK(names_one(set, id, 0, canon, 0, 1) && strstr(namedRecord, old) != NULL,
+              "an absent instance keeps its migration record");
+        namedPresent = 1;
+        strcpy(namedNow, old);
+        for (i = 0; i < 2; i++) {
+            CHECK(names_one(set, id, 1, canon, upgrade, 1) && !strcmp(namedNow, old) &&
+                  strstr(namedRecord, old) != NULL,
+                  "a restored xHCI98 name survives each later run");
+        }
+    }
+}
+
+static void test_serial_inf_sweep(void)
+{
+    static char serialInf[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                              "[RDCUSER.AddReg]\r\nHKR,,NTMPDriver,,rdcuser.sys\r\n"
+                              "[SourceDisksNames]\r\n1=%Disk%,rdcuser.sys,,\r\n";
+    static const char published[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuser9.inf";
+    static const char pnf[] = "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcuser9.PNF";
+    static const char kit[] = "C:\\WIN\\INF\\OTHER\\kit.inf";
+    static const char shipped[] = "C:\\WIN\\INF\\OTHER\\shipped.inf";
+    static const char shippedPnf[] = "C:\\WIN\\INF\\OTHER\\shipped.PNF";
+    const char *rel = inst_pkg_rel(INST_FAM_9X, "rdcuser9.inf");
+    static const char work[] = "C:\\RDC\\RDCUINST.NEW";
+    char rows[256], wrongRow[256], path[INST_PATH_CHARS], expected[INST_PATH_CHARS];
+    char hash[65], kitHash[65], kitBytes[512];
+    char *projected;
+    COPY_CTX copy;
+
+    reset(0);
+    strcpy(root, "C:\\PKG");
+    pkgFam = INST_FAM_9X;
+    pkg_src(rel, path, sizeof(path));
+    release_text(path, serialInf, FN_SERIAL_INF_SHA256);
+    copy.List = fopen("serial-copy-receipt.lst", "w+");
+    CHECK(copy.List != NULL, "open staging receipt");
+    if (copy.List == NULL) return;
+    copy.Dir = work;
+    copy.Count = 0;
+    CHECK(copy_one(rel, &copy) && copy.Count == 1, "stage the serial INF");
+    flat_join(path, sizeof(path), work, rel);
+    CHECK(other_hash(path, hash) == 1 && !serial_inf_shipped(hash),
+          "the path-adjusted INF has different bytes");
+    rewind(copy.List);
+    inst_copy(rows, "", sizeof(rows));
+    CHECK(fgets(rows, sizeof(rows), copy.List) != NULL, "read staging receipt");
+    fclose(copy.List);
+    remove("serial-copy-receipt.lst");
+    join(expected, sizeof(expected), work, INST_FLAT_LIST);
+    release_text(expected, rows, oldHash);
+    CHECK(flat_move_in(work) && !file_state(path), "publish the journaled serial INF");
+    flat_join(path, sizeof(path), toolDir, rel);
+    join(expected, sizeof(expected), toolDir, INST_FLAT_LIST);
+    projected = read_file(path, NULL);
+    CHECK(projected != NULL, "read the published staging bytes");
+    if (projected == NULL) return;
+    release_text(published, projected, hash);
+    fx_add(pnf, oldHash);
+    release_text(shipped, serialInf, FN_SERIAL_INF_SHA256);
+    fx_add(shippedPnf, oldHash);
+    CHECK(inst_9x_inf_media(serialInf, "C:\\KIT", kitBytes, sizeof(kitBytes)) > 0,
+          "project the stand-alone kit's INF");
+    inst_sha256((const unsigned char *)kitBytes, strlen(kitBytes), kitHash);
+    release_text(kit, kitBytes, kitHash);
+
+    sprintf(wrongRow, INST_9X_OFFER_DIR "\\rdcuser9.inf|%s\r\nEND\r\n",
+            FN_SERIAL_INF_SHA256);
+    release_text(expected, wrongRow, oldHash);
+    release_text(path, serialInf, FN_SERIAL_INF_SHA256);
+    CHECK(infs_9x(0, NULL, NULL) && file_state(shipped) == 1 && file_state(shippedPnf) == 1,
+          "keep the shipped bytes even when they match the staged file and journal");
+
+    release_text(path, projected, hash);
+    sprintf(wrongRow, INST_9X_OFFER_DIR "\\rdcuser9.inf|%s\r\nEND\r\n", kitHash);
+    release_text(expected, wrongRow, oldHash);
+    CHECK(infs_9x(0, NULL, NULL) && file_state(published) == 1 && file_state(pnf) == 1,
+          "keep the published copy when the staged bytes differ from the journal");
+    release_text(expected, rows, oldHash);
+    CHECK(infs_9x(0, NULL, NULL) && !file_state(published) && !file_state(pnf) &&
+          file_state(shipped) == 1 && file_state(shippedPnf) == 1 && file_state(kit) == 1,
+          "remove the matching published INF and PNF, keeping shipped and kit copies");
+    CHECK(flat_remove_list(toolDir, INST_FLAT_LIST) && !file_state(path),
+          "the projected receipt authorizes uninstall of the staged INF");
+    free(projected);
+}
+
+static void test_serial_9x_update(void)
+{
+    static char prior[] = "USBDRV\\98-ME\\rdcuser9.inf\r\n"
+                          "USBDRV\\98-ME\\rdcuser.sys\r\nEND\r\n";
+    static const char vxd[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char inf[] = "C:\\RDC\\USBDRV\\98-ME\\rdcuser9.inf";
+    static const unsigned long builds[] = { 1998, 1998, 1998, 1998, 0, 2221 };
+    int i, count;
+    const char *notice;
+
+    for (i = 0; i < sizeof(builds) / sizeof(builds[0]); ++i) {
+        refresh_reset(0);
+        envNow.Build = builds[i];
+        strcpy(root, "C:\\PKG");
+        strcpy(pkgDir, "C:\\PKG\\98-me");
+        pkgFam = INST_FAM_9X;
+        release_text("C:\\PKG\\98-me\\rdcuxhci.sys", "host", oldHash);
+        classOwned = 1;
+        release_text("C:\\RDC\\RDCUINST.LST", prior, oldHash);
+        release_text("C:\\PKG\\USBDRV\\serial\\98-me\\rdcuser9.inf", "new INF", newHash);
+        fx_add("C:\\PKG\\USBDRV\\serial\\98-me\\rdcuser.sys", newHash);
+        fx_add("C:\\PKG\\USBDRV\\serial\\98-me\\rdcusrpd.vxd", newHash);
+        refresh_dev(1, "RETROD~4.INF", 1);
+        strcpy(devs[0].Service, "rdcuser");
+        if (i == 1) fx_add(vxd, FN_SERIAL_PORT_SHA256);
+        if (i == 2 || i == 3) fx_add(vxd, oldHash)->state = i == 2 ? 1 : -1;
+        CHECK(fn_read(), "read the old 9x serial installation");
+        CHECK_EQ(fn_9x_offer(INST_FN_SERIAL) != NULL, i < 4,
+                 "only a positively identified edition offers serial");
+        if (i == 2 || i == 3) {
+            fnChoice.Tick[INST_FN_SERIAL] = 0;
+            haveDiskCopy = 1;
+            count = 0;
+            CHECK(package_files(count_serial_media, &count) && count == 0 &&
+                  !flagSteps && strstr(output, INST_SERIAL_FOREIGN) == NULL,
+                  "Have Disk silently omits blocked serial media with serial unticked");
+            haveDiskCopy = 0;
+            fnChoice.Tick[INST_FN_SERIAL] = 1;
+        }
+        count = 0;
+        CHECK(package_files(count_serial_media, &count), "enumerate serial staging media");
+        CHECK_EQ(count, i < 2 ? 3 : 0, "only FE with an absent or owned VxD stages the triplet");
+        haveDiskCopy = 1;
+        count = 0;
+        CHECK(package_files(count_serial_media, &count), "enumerate Have Disk media");
+        CHECK_EQ(count, i < 2 ? 3 : 0, "Have Disk obeys the same edition and VxD gate");
+        haveDiskCopy = 0;
+        if (i < 4) {
+            CHECK(fnHad[INST_FN_SERIAL] && fnChoice.Tick[INST_FN_SERIAL],
+                  "FE selects the previously recorded serial row");
+        }
+        if (i >= 2) {
+            CHECK(fn_apply_image(INST_FN_SERIAL, inf, NULL) == 0 &&
+                  refreshCalls == 0 && queue9x == 0 &&
+                  inst_eq(refreshBinding[1], "RETROD~4.INF"),
+                  "a blocked or unknown build leaves the existing binding alone");
+        }
+        notice = strstr(output, INST_SERIAL_FOREIGN);
+        CHECK((i == 2 || i == 3) ? flagSteps && notice != NULL &&
+              strstr(notice + 1, INST_SERIAL_FOREIGN) == NULL : notice == NULL,
+              "only foreign and unreadable VxDs report steps, once");
+        refresh_end();
+    }
+}
+
+static void test_serial_fe_uninstall(void)
+{
+    static const char sys[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys";
+    static const char vxd[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char media[] = "C:\\RDC\\USBDRV\\serial\\98-me\\rdcuser9.inf";
+    char manual[256];
+
+    reset(0);
+    strcpy(root, "C:\\PKG");
+    envNow.Build = 1998;
+    opts.Uninstall = 1;
+    sprintf(manual, "USBDRV\\serial\\98-me\\rdcuser9.inf|%s\r\n"
+                    "USBDRV\\serial\\98-me\\rdcuser.sys|%s\r\nEND\r\n",
+            FN_SERIAL_INF_PREVIOUS_SHA256, newHash);
+    release_text("C:\\RDC\\RDCUHD.LST", manual, oldHash);
+    fx_add("C:\\RDC\\USBDRV\\serial\\98-me\\rdcuser.sys", newHash);
+    fx_add(sys, newHash);
+    fx_add(vxd, FN_SERIAL_PORT_SHA256);
+    fx_add(media, FN_SERIAL_INF_PREVIOUS_SHA256);
+    release_text("C:\\WIN\\INF\\rdcuser9.inf",
+                 "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                 "[RDCUSER.AddReg]\r\nHKR,,NTMPDriver,,rdcuser.sys\r\n",
+                 FN_SERIAL_INF_PREVIOUS_SHA256);
+    CHECK(real_run_uninstall_9x_locked() == INST_EXIT_DONE &&
+          !file_state(sys) && !file_state(vxd) && file_state("C:\\WIN\\INF\\rdcuser9.inf"),
+          "Have Disk alone removes the matching image and owned VxD and keeps the separate INF");
+    CHECK(have_disk_remove(toolDir) && !file_state(media),
+          "Have Disk removes its exact matching staged INF");
 }
 
 static void test_release_9x_choices(void)
@@ -9365,7 +10139,8 @@ static void test_copy_all(void)
         { 3, "gamepad", "rdcupad9.inf" }, { 4, "gamepad", "rdcupadx.inf" },
         { 7, "gamepad", "rdcupad.sys" }, { 7, "midi", "rdcumidi.inf" },
         { 7, "midi", "rdcumidi.sys" }, { 7, "serial", "rdcuser.sys" },
-        { 3, "serial", "rdcuser9.inf" }, { 4, "serial", "rdcuser2.inf" },
+        { 3, "serial", "rdcuser9.inf" }, { 3, "serial", "rdcusrpd.vxd" },
+        { 4, "serial", "rdcuser2.inf" }, { 4, "serial", "rdcuserc.inf" },
         { 7, "audio", "rdcuaud.inf" }, { 7, "audio", "rdcuaud.sys" },
         { 7, "video", "rdcuvdu.inf" }, { 7, "video", "rdcuvdu.sys" },
         { 7, "video", "rdcucam.exe" }, { 4, "cdc", "rdcucdc.inf" },
@@ -9405,7 +10180,8 @@ static void test_copy_all(void)
             }
             if (packageRel != NULL) {
                 pkg_join(source, sizeof(source), packageRel);
-                release_text(source, raw, oldHash);
+                release_text(source, raw, serial_inf_name(source) ?
+                             FN_SERIAL_INF_PREVIOUS_SHA256 : oldHash);
             }
         }
         flatCopyFixture = 1;
@@ -10100,8 +10876,11 @@ static void test_w95_window(void)
         w95PlanCode = mode == PLAN_REFUSAL ? INST_EXIT_REFUSED :
                       mode == NO_WORK ? INST_EXIT_DONE : -1;
         w95StopRead = mode == CANCEL_READ;
+        serialHost95 = mode & 1;
         CHECK(w95_begin() < 0 && inst_eng_w95_window() && w95Ops.Window &&
               !runGuard, "Windows 95 window begin hands off to the read job");
+        CHECK(w95Ops.SerialHost == serialHost95,
+              "the route knows whether rdc-winwdm serves USB serial ports");
         if (mode == READ_REFUSAL || mode == CANCEL_READ) {
             CHECK(inst_eng_read() == INST_EXIT_REFUSED && !runGuard,
                   "read refusal or Cancel during read releases the guard");
@@ -11940,7 +12719,7 @@ static void test_nt50_store_fallback(void)
         rejectDelete = fail;
         kept[0] = '\0';
         CHECK_EQ(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                              1, NULL, 0, NULL, NULL), !fail,
+                              1, NULL, 0, NULL, NULL, NULL), !fail,
                  "Windows 2000 withdraws an unused owned INF without SetupAPI");
         CHECK(inst_eq(deleteOrder, fail == 1 ? "P" : "PI"),
               "fallback deletes the PNF before attempting the INF");
@@ -11953,7 +12732,7 @@ static void test_nt50_store_fallback(void)
             deleteAt = rejectDelete = 0;
             kept[0] = '\0';
             CHECK(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                                1, NULL, 0, NULL, NULL) &&
+                                1, NULL, 0, NULL, NULL, NULL) &&
                   !kept[0] && !inStore && !stageCount,
                   "retry succeeds after a previous run deleted the PNF");
         }
@@ -11964,7 +12743,7 @@ static void test_nt50_store_fallback(void)
     deleteAt = 0;
     kept[0] = '\0';
     CHECK(!other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                         1, NULL, 0, NULL, NULL) &&
+                         1, NULL, 0, NULL, NULL, NULL) &&
           !deleteAt && stageCount && kept[0] &&
           strstr(output, "its staging record cannot be read"),
           "an invalid store name stays recorded without file deletion");
@@ -12014,7 +12793,8 @@ static void test_nt_uas_phantoms(void)
 
     strcpy(devs[3].Id, "USB\\VID_46F4&PID_0003\\PHANTOM");
     strcpy(devs[3].Service, "rdcuas");
-    api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+    api.SetCiParams = fixture_setup_marker;
+    api.SetRegProp = fixture_reg_marker;
     api.CallCi = fixture_call_ci;
     api.GetDiParams = fixture_get_di;
     opts.Uninstall = opts.List = 1;
@@ -12044,7 +12824,8 @@ static void test_nt_uninstall_continues(void)
         int code;
         reset(1);
         opts.Uninstall = opts.Yes = 1;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.GetClassDevs = fixture_devices;
         api.Destroy = fixture_destroy;
         api.UninstallOem = fixture_sweep_oem;
@@ -12096,7 +12877,8 @@ static void test_uninstall_gate(void)
         runChanging = unjIntents = unjArms = removedTree = serviceSweep = 0;
         unjStopWhy = NULL;
         fixtureUasDeferred = 1;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         code = run_uninstall_nt();
         if (mode < 2) {
             CHECK_EQ(code, INST_EXIT_RESTART, "the UAS stop returns a deferred outcome");
@@ -12144,7 +12926,8 @@ static void test_uninstall_before_change(void)
             strcpy(applyQueuedNt, "C:\\WIN\\System32\\Drivers\\rdcuvdu.sys");
         }
         unjIntents = unjArms = runChanging = keptRetry = serviceSweep = 0;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         code = unj_interactive();
         CHECK(unjIntents == ((mode >= 1 && mode <= 5) || mode == 8) &&
               unjIntentDrops == unjIntents && !unjArms && !keptRetry,
@@ -12317,7 +13100,8 @@ static void test_uas_only_uninstall(void)
         unjStopWhy = NULL;
         unjArmFails = mode == 2;
         fixtureUasDeferred = 1;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         api.UninstallOem = fixture_sweep_oem;
         strcpy(selectedPath, "C:\\RDC\\CLASS\\rdcuas.inf");
         strcpy(selectedImageHash, oldHash);
@@ -12398,7 +13182,8 @@ static void test_uas_only_uninstall(void)
 
         reset(1);
         opts.Uninstall = opts.Yes = 1;
-        api.SetCiParams = api.SetRegProp = fixture_setup_marker;
+        api.SetCiParams = fixture_setup_marker;
+        api.SetRegProp = fixture_reg_marker;
         unjManaged = unjUnattended = unj.UasOnly = 1;
         unjStopWhy = NULL;
         serviceSweep = copySweeps = 0;
@@ -12572,7 +13357,7 @@ static void test_class_store_refusal(void)
         }
         storeRefuse = 1;
         stage_owned_row(cdcRow, instCls[cdcRow].Inf);
-        CHECK_EQ(fn_unstage_row(stagedRow, "00000000", NULL, NULL, NULL, &gone),
+        CHECK_EQ(fn_unstage_row(stagedRow, "00000000", NULL, NULL, NULL, NULL, &gone),
                  xpFinal, "only final class removal may complete after an API refusal");
         CHECK(inStore && flagSteps && !flagChanged,
               "a failed class INF withdrawal leaves the INF and reports a step");
@@ -12654,7 +13439,7 @@ static void test_phantom_uas_stage(void)
         storeRefuse = refuse;
         kept[0] = '\0';
         CHECK_EQ(other_unstage(INST_SET_EXT, toolDir, kept, sizeof(kept),
-                              1, NULL, 0, NULL, NULL), !refuse,
+                              1, NULL, 0, NULL, NULL, NULL), !refuse,
                  "an absent UAS device does not preempt the system's OEM INF decision");
         CHECK(refuse ? kept[0] && inStore && stageCount && flagSteps :
               !kept[0] && !inStore && !stageCount,
@@ -14225,7 +15010,7 @@ static void refresh_dev(int index, const char *binding, int present)
 
 static void refresh_end(void)
 {
-    refreshActive = refreshCancel = refreshHelperLost = refreshNoReadback = 0;
+    refreshActive = refreshCancel = refreshHelperLost = refreshNoReadback = refreshWaits = 0;
     imageInf = imageInfShort = imageInfNewShort = imageInfMedia = imageInfSource = NULL;
     imageInfMoves = imageInfCopies = refreshUnavailable = refreshLoseInf = 0;
     refreshReplaceShared = refreshChangeDriver = refreshClearFails = 0;
@@ -14281,6 +15066,625 @@ static int refresh_copy_oem(const char *p, const char *media, DWORD a, DWORD b,
         refreshBinding[1] = "usbser.inf";
     }
     return CopyFileA(p, refreshOem, 0);
+}
+
+static char serialPreviousInf[] =
+#include "serial_previous_inf.h"
+;
+static char serialParentInf[] =
+    "[Version]\r\nProvider=Retro Driver Consortium\r\nClass=MultiPortSerial\r\n"
+    "ClassGuid=" INF_MULTIPORT_GUID "\r\nDriverVer=01/01/2099,0.2.0.0\r\n"
+    "[Manufacturer]\r\nRDC=Models,NTx86\r\n"
+    "[Models]\r\nManual=RDCUSER,RDCUSER\\MANUAL_SERIAL\r\nChip=RDCUSER,USB\\VID_9710&PID_7843\r\n"
+    "[Models.NTx86]\r\nManual=RDCUSER,RDCUSER\\MANUAL_SERIAL\r\nChip=RDCUSER,USB\\VID_9710&PID_7843\r\n";
+static char serialChildInf[] =
+    "[Version]\r\nProvider=Retro Driver Consortium\r\nClass=Ports\r\n"
+    "ClassGuid=" INF_PORTS_GUID "\r\nDriverVer=01/01/2001,0.2.0.0\r\n"
+    "[Models]\r\nPort=RDCUSER,RDCUSER\\PORT\r\n";
+
+static int serial_oem_copy(const char *inf, const char *media, DWORD method, DWORD flags,
+                           char *outPath, DWORD cap, DWORD *needed, char **leaf)
+{
+    int child = inst_eq(inf_only_leaf(inf), "rdcuserc.inf");
+    const char *oem = child ? serialOldToken[0] ? serialNextOem : serialChildOem : serialParentOem;
+    char pnf[INST_PATH_CHARS];
+    int i;
+
+    (void)needed;
+    CHECK(method == SPOST_PATH && flags == 0 && inst_eq(media, srcDir) &&
+          othDriver != NULL && inst_starts(othDriver, "rdcuser\\Transactions\\"),
+          "serial stage uses the immutable media and serial transaction");
+    for (i = 0; i < stageCount && !inst_eq(stageName[i], inf_only_leaf(inf)); i++) {
+    }
+    CHECK(i < stageCount && inst_starts(stageData[i], "pending "),
+          "the INF has its own pending receipt before copying");
+    if (!child) {
+        CHECK(file_state(serialChildOem) == 1 && stageCount == 2,
+              "child staging completes before the parent can be refreshed");
+    }
+    copies++;
+    if (child && serialCopyFail == 1) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (serialOldToken[0]) {
+        CHECK(file_state(serialChildOem) == 1 && !serial_old_token(othDriver),
+              "different child stages in a new transaction while the old child is still in the store");
+    }
+    CHECK(CopyFileA(inf, oem, 0), "publish the INF under its own OEM name");
+    own_variant(oem, ".pnf", pnf, sizeof(pnf));
+    fx_add(pnf, newHash);
+    inst_copy(outPath, inf_only_leaf(oem), cap);
+    *leaf = outPath;
+    return TRUE;
+}
+
+static int serial_oem_remove(const char *name, DWORD flags, void *reserved)
+{
+    char path[INST_PATH_CHARS], pnf[INST_PATH_CHARS];
+
+    (void)reserved;
+    CHECK(!flags && (inst_eq(name, "oem90.inf") || inst_eq(name, "oem91.inf")) &&
+          !other_inf_named(name, 0), "remove only unused serial OEM INFs without force");
+    if (serialUnstageError) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
+    join(path, sizeof(path), "C:\\WIN\\INF", name);
+    own_variant(path, ".pnf", pnf, sizeof(pnf));
+    return fx_delete(pnf) && fx_delete(path);
+}
+
+static HDEVINFO serial_devices(const void *g, const char *e, HWND w, DWORD f)
+{
+    serialOpened++;
+    return fixture_devices(g, e, w, f);
+}
+
+static BOOL serial_set_class(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD prop,
+                              const BYTE *buf, DWORD size)
+{
+    (void)set; (void)data;
+    CHECK(prop == SPDRP_CLASSGUID && size == sizeof(INF_MULTIPORT_GUID) &&
+          inst_eq((const char *)buf, INF_MULTIPORT_GUID) && !serialReleased && serialReceiptFlushed,
+          "set the adapter's class before reopening and before release");
+    if (serialRefuse) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    serialClassSet = 1;
+    return TRUE;
+}
+
+static BOOL serial_build(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type)
+{
+    (void)set; (void)data;
+    if (serialCompat) {
+        CHECK(serialOpened == 1 && !serialClassSet && type == INST_SPDIT_COMPATDRIVER,
+              "build a compatible list while the Ports binding exists");
+    } else {
+        CHECK(serialOpened >= 2 && serialClassSet && type == INST_SPDIT_CLASSDRIVER,
+              "class list uses a reopened set after losing the Ports driver key");
+    }
+    return !serialFailBuild;
+}
+
+static BOOL serial_list_destroy(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type)
+{
+    (void)set; (void)data;
+    CHECK(type == (serialCompat ? INST_SPDIT_COMPATDRIVER : INST_SPDIT_CLASSDRIVER),
+          "destroy the selected driver list");
+    return TRUE;
+}
+
+static BOOL serial_enum(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD type, DWORD i,
+                        SP_DRVINFO_DATA_A *drv)
+{
+    (void)set; (void)data; (void)type;
+    if (i != 0) {
+        SetLastError(ERROR_NO_MORE_ITEMS);
+        return FALSE;
+    }
+    strcpy(drv->ProviderName, "Retro Driver Consortium");
+    return TRUE;
+}
+
+static BOOL serial_detail(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DRVINFO_DATA_A *drv,
+                          SP_DRVINFO_DETAIL_DATA_A *detail, DWORD bytes, DWORD *need)
+{
+    (void)set; (void)data; (void)drv; (void)bytes; (void)need;
+    strcpy(detail->HardwareID, "RDCUSER\\MANUAL_SERIAL");
+    return TRUE;
+}
+
+static BOOL serial_select(HDEVINFO set, SP_DEVINFO_DATA *data, SP_DRVINFO_DATA_A *drv)
+{
+    (void)set; (void)data; (void)drv;
+    return TRUE;
+}
+
+static BOOL serial_install(void)
+{
+    CHECK(!serialInstalled && serialReleased == (serialPeerPort != 1 && serialPeerPort != 2) &&
+          file_state(serialChildOem) == 1, "stage the child and handle the old COM claim before install");
+    CHECK(serialReceiptFlushed && (serialReceipt.Flags & INF_SERIAL_RELEASE_ATTEMPTED),
+          "the released claim is durable before the install starts");
+    if (serialFailInstall) {
+        return FALSE;
+    }
+    serialInstalled = 1;
+    return TRUE;
+}
+
+static BOOL serial_call(DI_FUNCTION fn, HDEVINFO set, SP_DEVINFO_DATA *data)
+{
+    (void)set; (void)data;
+    if (serialCompat && fn == INST_DIF_SELECTBESTCOMPATDRV) {
+        CHECK(serialReceiptFlushed && !serialReleased, "save the receipt before compatible selection");
+        serialClassSet = 1;
+        serialOther = serialCompat == 3;
+        return TRUE;
+    }
+    CHECK(fn == DIF_INSTALLDEVICE && serialClassSet, "install the model in MultiPortSerial");
+    return serial_install();
+}
+
+static int serial_update(HWND owner, const char *id, const char *inf, DWORD flags, BOOL *reboot)
+{
+    (void)owner; (void)inf;
+    CHECK(inst_eq(id, "USB\\VID_9710&PID_7843") && flags == INST_INSTALLFLAG_FORCE &&
+          !serialClassSet, "Newdev binds the offered MosChip ID directly");
+    *reboot = serialPending != 0;
+    serialUnreadable = serialPending;
+    return serial_install();
+}
+
+static void serial_media_tag(char *dir, char *parent, char *child)
+{
+    static char pair[] = "rdcuser2.inf\r\nrdcuser.sys\r\nEND\r\n";
+    static char set[] = "rdcuser2.inf\r\nrdcuser.sys\r\nrdcuserc.inf\r\nEND\r\n";
+    static const char *const members[] = { "rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf" };
+    char path[INST_PATH_CHARS];
+    INST_U32 tag = 0;
+    int i;
+
+    refresh_text("C:\\LOCAL\\rdcuser2.inf", parent);
+    refresh_text("C:\\LOCAL\\rdcuser.sys", "archived image");
+    if (child != NULL) {
+        refresh_text("C:\\LOCAL\\rdcuserc.inf", child);
+    }
+    for (i = 0; i < (child != NULL ? 3 : 2); i++) {
+        join(path, sizeof(path), "C:\\LOCAL", members[i]);
+        CHECK(tag_file(members[i], path, &tag), "compute the archived serial media tag");
+    }
+    local_copy_name(tag, applyArchiveTag, sizeof(applyArchiveTag));
+    release_tagged(applyArchiveTag, child != NULL ? set : pair, "archived image", oldHash);
+    join(dir, INST_PATH_CHARS, "C:\\LEGACY", applyArchiveTag);
+    join(path, sizeof(path), dir, members[0]);
+    refresh_text(path, parent);
+    if (child != NULL) {
+        join(path, sizeof(path), dir, members[2]);
+        refresh_text(path, child);
+    }
+}
+
+static void test_serial_nt_media(void)
+{
+    static char olderChild[] = "[Version]\r\nProvider=Retro Driver Consortium\r\n"
+                               "DriverVer=01/01/2000,0.1.9.0\r\n[Port]\r\n";
+    static char stampedChild[] =
+        "[Version]\r\nProvider=Retro Driver Consortium\r\nClass=Ports\r\n"
+        "ClassGuid=" INF_PORTS_GUID "\r\nDriverVer=01/01/2000,0.2.0.0\r\n"
+        "[Models]\r\nPort=RDCUSER,RDCUSER\\PORT\r\n";
+    char dir[INST_PATH_CHARS], list[INST_PATH_CHARS], path[INST_PATH_CHARS];
+    const char *parent = "C:\\MEDIA\\rdcuser2.inf";
+    const char *child = "C:\\MEDIA\\rdcuserc.inf";
+
+    reset(1);
+    serialNt = releaseFixture = 1;
+    envNow.Major = 5;
+    envNow.Minor = 1;
+    envNow.Arch = INST_ARCH_X86;
+    refresh_text(parent, serialParentInf);
+    refresh_text(child, serialChildInf);
+    refresh_text(serialOldBinding, serialPreviousInf);
+    serial_media_tag(dir, serialPreviousInf, NULL);
+    CHECK(fn_copy_inf(dir, applyArchiveTag, INST_FN_SERIAL) != NULL &&
+          fn_apply_inf_nt(INST_FN_SERIAL, serialOldBinding, parent) == 1,
+          "complete two-file serial media still proves the older parent binding");
+    join(list, sizeof(list), dir, "RDCUINST.LST");
+    fn_retire_media(INST_FN_SERIAL, NULL, 0);
+    CHECK(!file_state(list), "old two-file serial media retires when unused");
+
+    serial_media_tag(dir, serialParentInf, olderChild);
+    refresh_text(serialChildOem, stampedChild);
+    CHECK(fn_apply_inf_nt(INST_FN_SERIAL, serialChildOem, child) == 1,
+          "the child binding can differ only in its DriverVer stamp");
+    refresh_text(serialChildOem, olderChild);
+    CHECK(fn_apply_inf_nt(INST_FN_SERIAL, serialChildOem, child) == 1,
+          "a complete earlier media tag proves the different child INF");
+    join(list, sizeof(list), dir, "RDCUINST.LST");
+    fn_retire_media(INST_FN_SERIAL, NULL, 0);
+    CHECK(file_state(list) == 1, "a still-staged child holds the archived media");
+    join(path, sizeof(path), dir, "rdcuser.sys");
+    fx_delete(path);
+    CHECK(fn_apply_inf_nt(INST_FN_SERIAL, serialChildOem, child) != 1,
+          "incomplete media cannot prove the older child binding");
+    refresh_text(serialChildOem, "foreign child");
+    CHECK(fn_apply_inf_nt(INST_FN_SERIAL, serialChildOem, child) != 1,
+          "a foreign child does not pass the serial ownership check");
+    fx_file(serialChildOem)->state = -1;
+    CHECK(fn_apply_inf_nt(INST_FN_SERIAL, serialChildOem, child) == -1,
+          "an unreadable child cannot be verified");
+}
+
+static void test_serial_media_scope(void)
+{
+    refresh_reset(1);
+    releaseFixture = 1;
+    refresh_text("C:\\MEDIA\\rdcumidi.inf", serialParentInf);
+    refresh_text("C:\\MEDIA\\rdcuser2.inf", serialChildInf);
+    refresh_dev(1, "C:\\MEDIA\\rdcumidi.inf", 1);
+    CHECK(fn_media_unused(INST_FN_MIDI, "C:\\MEDIA", "rdcumidi.inf", 0),
+          "a non-OEM basename alias does not change MIDI media retirement");
+    refresh_text("C:\\WIN\\INF\\oem41.inf", serialParentInf);
+    refresh_dev(1, "oem41.inf", 1);
+    CHECK(!fn_media_unused(INST_FN_MIDI, "C:\\MEDIA", "rdcumidi.inf", 0),
+          "MIDI media is retained for a bound OEM INF");
+    refresh_dev(1, "C:\\MEDIA\\rdcuser2.inf", 1);
+    CHECK(!fn_media_unused(INST_FN_SERIAL, "C:\\MEDIA", "rdcuser2.inf", 0),
+          "the serial basename alias protects serial media");
+    refresh_end();
+}
+
+static void test_serial_nt(void)
+{
+    static const char servicePath[] = "System32\\Drivers\\rdcuser.sys";
+    static const char parentInf[] = "C:\\MEDIA\\rdcuser2.inf";
+    static const char childInf[] = "C:\\MEDIA\\rdcuserc.inf";
+    static const char hint[] = "Remove the USB serial adapter in Device Manager and run uninstall again.";
+    static const char withdrawHint[] = "Remove the USB serial adapter in Device Manager and run Setup again.";
+    static const char hw[] = "USB\\VID_9710&PID_7843\0";
+    FNCTX current, moved;
+    int scenario;
+
+    for (scenario = 0; scenario < 28; scenario++) {
+        refresh_reset(1);
+        serialNt = txFixture = releaseFixture = 1;
+        envNow.Major = 5;
+        envNow.Minor = scenario == 1 ? 0 : 1;
+        envNow.Arch = INST_ARCH_X86;
+        stagedRow = INST_FN_SERIAL;
+        transactionOpen = ERROR_FILE_NOT_FOUND;
+        installDirStatus = ERROR_SUCCESS;
+        installDir = "C:\\LEGACY";
+        strcpy(srcDir, "C:\\MEDIA");
+        fnChoice.Tick[INST_FN_SERIAL] = 1;
+        api.CopyOem = serial_oem_copy;
+        api.UninstallOem = scenario == 1 ? NULL : serial_oem_remove;
+        api.GetClassDevs = serial_devices;
+        api.Destroy = fixture_destroy;
+        api.EnumInfo = api.GetInstanceId = fixture_api_present;
+        api.GetDiParams = refresh_get_di;
+        api.SetRegProp = serial_set_class;
+        api.CallCi = serial_call;
+        api.UpdateDriver = serial_update;
+        s98dev.SetDi = refresh_set_di;
+        s98dev.Build = serial_build;
+        s98dev.Destroy = serial_list_destroy;
+        s98dev.EnumDrv = serial_enum;
+        s98dev.Detail = serial_detail;
+        s98dev.Select = serial_select;
+        serialRefuse = scenario == 2 || scenario == 5 || scenario == 8 ||
+                       scenario == 9 || scenario == 10 || scenario == 11 || scenario == 14 ||
+                       scenario == 20 || scenario == 21;
+        serialFailBuild = scenario == 6;
+        serialFailInstall = scenario == 7 || scenario == 19;
+        serialSettingReadError = scenario == 15;
+        serialDriverReadError = scenario == 16;
+        serialPortReadError = scenario == 17;
+        serialPortDeleteError = scenario == 18;
+        serialReleaseError = scenario == 19;
+        serialReceiptRefuse = scenario == 12;
+        serialPending = scenario == 5;
+        serialCopyFail = scenario == 4 ? 2 : 0;
+        serialPortName = 1;
+        refresh_text(parentInf, serialParentInf);
+        refresh_text(childInf, serialChildInf);
+        release_text("C:\\MEDIA\\rdcuser.sys", "new", newHash);
+        fx_add("C:\\WIN\\System32\\Drivers\\rdcuser.sys", newHash);
+        applyImagePath = servicePath;
+        refresh_text(serialOldBinding, serialPreviousInf);
+        devCount = 1;
+        refresh_dev(1, "oem11.inf", scenario != 1);
+        strcpy(devs[0].Service, "rdcuser");
+        if (scenario == 3 || scenario == 5) {
+            devs[0].Hw = hw;
+            devs[0].HwBytes = sizeof(hw);
+        }
+        if (scenario >= 22 && scenario <= 24) {
+            serialCompat = scenario - 21;
+            api.UpdateDriver = NULL;
+            devs[0].Hw = hw;
+            devs[0].HwBytes = sizeof(hw);
+            refresh_text("C:\\WIN\\INF\\oem93.inf", "foreign");
+        }
+        if (scenario >= 25) {
+            serialPeerPort = scenario - 24;
+            devCount = 2;
+            refresh_dev(2, "", scenario != 26);
+            devs[1].RegOnly = scenario == 26;
+            stepsText[0] = '\0';
+            stepsCapture = 1;
+        }
+        CHECK(inf_only_owned(INST_FN_SERIAL, serialOldBinding),
+              "Windows 2000 recognizes the shipped Ports INF by digest alone");
+        if (scenario == 13) {
+            devCount = 0;
+        }
+        fn_install_row(INST_FN_SERIAL);
+        if (scenario >= 25) {
+            stepsCapture = 0;
+        }
+        if (scenario == 13) {
+            static char changedChild[] = "[Version]\r\nSignature=\"$Windows NT$\"\r\n; changed child\r\n";
+
+            CHECK(fn_record(INST_FN_SERIAL, "test", "Selection", &current) &&
+                  stageCount == 1 && file_state(serialChildOem) && copies == 1,
+                  "the child-only transaction fixture starts with committed child staging");
+            strcpy(serialOldToken, current.Token);
+            strcpy(serialOldStage, stageData[0]);
+            stageCount = 0;
+            transactionOpen = ERROR_FILE_NOT_FOUND;
+            refresh_text(childInf, changedChild);
+            fn_install_row(INST_FN_SERIAL);
+            CHECK(fn_record(INST_FN_SERIAL, "test", "Selection", &moved) &&
+                  !inst_eq(moved.Token, serialOldToken) && inst_eq(moved.Hash, current.Hash) &&
+                  !flagFailed && !flagSteps && copies == 2 && !serialOldStage[0] &&
+                  !file_state(serialChildOem) && same_file(serialNextOem, childInf),
+                  "a child-only change commits and retires the old unused child");
+            continue;
+        }
+        if (scenario == 4) {
+            CHECK(flagFailed && !serialInstalled && !file_state(serialChildOem) &&
+                  !stageCount && !selection[0] && !intent[0] && fnRecovered,
+                  "failed child staging rolls back the unpublished selection and new OEM copy");
+            continue;
+        }
+        CHECK(fn_record(INST_FN_SERIAL, "test", "Selection", &current) &&
+              current.Mode == 'C' && stageCount == 2,
+              "the serial row keeps its parent and child receipts after refresh");
+        if (scenario >= 22) {
+            if (scenario == 23 || scenario == 24) {
+                CHECK(serialClassSet && !serialInstalled && !serialReleased &&
+                      (scenario != 23 || (flagSteps && serialReceiptPresent)),
+                      "compatible selection refuses an unreadable or different binding");
+            } else {
+                CHECK(serialInstalled && !serialReceiptPresent && !serialPortName &&
+                      !flagSteps && serialReleased == (scenario == 22 || scenario == 27),
+                      "install after compatible class change or handle the peer COM claim");
+                if (scenario == 25 || scenario == 26) {
+                    CHECK((serialReceipt.Flags & INF_SERIAL_RELEASE_ATTEMPTED) &&
+                          strstr(stepsText, "skipping release of COM5; check PortName on 2."),
+                          "protecting a peer COM claim records and logs the attempt");
+                    stepsText[0] = '\0';
+                }
+            }
+            continue;
+        }
+        if (scenario >= 15 && scenario <= 17) {
+            CHECK(flagSteps && !serialReceiptPresent && !serialInstalled &&
+                  !serialClassSet && !serialReleased && serialPortName &&
+                  strstr(output, "the installed INF could not be updated"),
+                  "incomplete snapshot leaves the adapter and its COM claim alone");
+            continue;
+        }
+        if (scenario == 18) {
+            CHECK(flagSteps && serialReceiptPresent && serialPortName && serialSetCount == 2,
+                  "PortName failure interrupts completion after carrying settings");
+            serialPortDeleteError = 0;
+            flagSteps = flagRestart = 0;
+            inf_only_refresh_nt(INST_FN_SERIAL, parentInf, NULL);
+            CHECK(flagRestart && !flagSteps && !serialReceiptPresent &&
+                  !serialPortName && serialSetCount == 2,
+                  "resumed completion requests restart with settings already written");
+            continue;
+        }
+        if (scenario == 20 || scenario == 21) {
+            opts.Uninstall = scenario == 21;
+            fnChoice.Tick[INST_FN_SERIAL] = 0;
+            if (opts.Uninstall) {
+                CHECK(fn_write(INST_FN_SERIAL, "Selection", NULL),
+                      "withdrawal fixture has staging and receipts only");
+            }
+            serialUnstageError = serialKeepEmptyRow = 1;
+            flagSteps = 0;
+            if (opts.Uninstall) {
+                CHECK(!fn_remove_row(INST_FN_SERIAL), "uninstall fails while staging is held");
+            } else {
+                fn_install_row(INST_FN_SERIAL);
+            }
+            CHECK(flagSteps && serialReceiptPresent, "failed withdrawal keeps the serial receipt");
+            serialUnstageError = 0;
+            if (opts.Uninstall) {
+                CHECK(fn_remove_row(INST_FN_SERIAL), "no-Selection uninstall retries");
+            } else {
+                fn_install_row(INST_FN_SERIAL);
+            }
+            CHECK(!serialReceiptPresent && !serialKeepEmptyRow &&
+                  !fn_remove_needed(INST_FN_SERIAL),
+                  "successful withdrawal clears receipts and prunes the row");
+            continue;
+        }
+        if (scenario == 2 || scenario >= 5) {
+            if (scenario == 14) {
+                INF_SERIAL_MOVE move;
+
+                serialClassSet = 1;
+                CHECK(inf_only_serial_receipt(devs[0].Id, &move, 0) == 1 &&
+                      inf_only_serial_release(&devs[0], &move) && !serialInstalled,
+                      "interrupt just after the released claim was saved, before calling install");
+            }
+            if (scenario == 12) {
+                CHECK(flagSteps && !serialReceiptPresent && !serialInstalled &&
+                      !serialClassSet && !serialReleased && serialPortName &&
+                      strstr(output, "the installed INF could not be updated"),
+                      "refused receipt prevents all adapter changes");
+                continue;
+            }
+            CHECK(serialReceiptPresent && serialReceiptFlushed && serialPortName &&
+                  !serialSetCount, "interruption leaves the flushed receipt and old PortName");
+            if (scenario == 5) {
+                CHECK(serialInstalled && serialReleased == 1 && flagRestart && !flagSteps,
+                      "restart pending does not finish an unreadable new binding");
+            } else {
+                CHECK(flagSteps && !serialInstalled &&
+                      serialClassSet == (scenario == 6 || scenario == 7 || scenario == 14 || scenario == 19) &&
+                      serialReleased == (scenario == 7 || scenario == 14 || scenario == 19),
+                      "receipt records the state at failure before the retry");
+            }
+            serialRefuse = serialFailBuild = serialFailInstall = serialUnreadable = 0;
+            devs[0].Service[0] = '\0';
+            if (scenario == 5) {
+                flagSteps = 0;
+                serialFailInfRead = serialInfReads + 1;
+                inf_only_refresh_nt(INST_FN_SERIAL, parentInf, NULL);
+                CHECK(flagSteps && serialReceiptPresent && !serialSetCount,
+                      "indeterminate live binding keeps the receipt and reports a step");
+                flagSteps = 0;
+                serialFailInfRead = serialInfReads + 2;
+                inf_only_refresh_nt(INST_FN_SERIAL, parentInf, NULL);
+                CHECK(!flagSteps && !serialReceiptPresent && serialSetCount == 2 &&
+                      serialInfReads + 1 == serialFailInfRead,
+                      "one live InfPath read completes the candidate binding");
+                continue;
+            }
+            if (scenario == 11) {
+                CHECK(fn_unstage_versions(INST_FN_SERIAL, NULL) &&
+                      fn_write(INST_FN_SERIAL, "Selection", NULL) &&
+                      fn_remove_needed(INST_FN_SERIAL),
+                      "receipt-only row still needs uninstall");
+                serialKeepEmptyRow = 1;
+            }
+            if (scenario == 14 || scenario == 19) {
+                devs[0].RegOnly = 1;
+                devs[0].Present = 0;
+                serialMissingInfPath = 1;
+            }
+            if (scenario == 8) {
+                serialOther = 1;
+                refresh_text("C:\\WIN\\INF\\oem93.inf", "foreign");
+            } else if (scenario == 9) {
+                devCount = 0;
+            } else if (scenario == 10) {
+                fnChoice.Tick[INST_FN_SERIAL] = 0;
+            } else if (scenario == 11) {
+                opts.Uninstall = 1;
+            }
+            opts.List = 1;
+            inf_only_refresh_nt(INST_FN_SERIAL, parentInf, NULL);
+            CHECK(serialReceiptPresent, "/list leaves the serial receipt");
+            opts.List = 0;
+            flagChanged = flagSteps = flagFailed = flagRestart = 0;
+            if (opts.Uninstall) {
+                fn_remove_row(INST_FN_SERIAL);
+            } else {
+                fn_install_row(INST_FN_SERIAL);
+            }
+            CHECK(!serialReceiptPresent, "retry or withdrawal clears the receipt");
+            if (scenario == 11) {
+                CHECK(!serialKeepEmptyRow && !fn_remove_needed(INST_FN_SERIAL),
+                      "uninstall prunes the receipt-only row");
+            }
+            if (scenario <= 7 || scenario == 14 || scenario == 19) {
+                CHECK(serialInstalled && !serialPortName && serialReleased == 1 &&
+                      serialSetCount == 2 && flagRestart && !flagSteps &&
+                      memcmp(serialNewValues, serialOldValues, sizeof(serialOldValues)) == 0,
+                      "retry finishes the move and carries the saved settings without releasing twice");
+            } else {
+                CHECK(!serialInstalled && serialPortName && !serialReleased,
+                      "discarding a receipt leaves the adapter alone");
+            }
+            continue;
+        }
+        CHECK(serialInstalled && serialPortName == 0 && serialReleased == 1 &&
+              serialSetCount == 2 && flagRestart &&
+              memcmp(serialNewValues, serialOldValues, sizeof(serialOldValues)) == 0,
+              "carry the three settings and restart only for changes to the new driver key");
+        CHECK(serialOpened == (scenario == 3 ? 0 : 2),
+              "manual refresh reopens the device set and Newdev takes the hardware model");
+        if (scenario == 0) {
+            devCount = 2;
+            memset(&devs[1], 0, sizeof(devs[1]));
+            strcpy(devs[1].Id, "RDCUSER\\PORT\\1");
+            strcpy(devs[1].Service, "rdcuser");
+            strcpy(devs[1].InfPath, "oem90.inf");
+            devs[1].InfPathState = devs[1].Present = 1;
+            refreshBinding[2] = "oem90.inf";
+            flagChanged = flagRestart = flagSteps = flagFailed = 0;
+            output[0] = '\0';
+            fn_install_row(INST_FN_SERIAL);
+            CHECK(!flagSteps && !flagFailed && !flagRestart && !flagChanged && copies == 2,
+                  "a second run quietly verifies the bound parent, child and staged receipts");
+            refreshToken = current.Token;
+            moved = current;
+            strcpy(moved.Token, inst_eq(current.Token, "01234567") ? "76543210" : "01234567");
+            strcpy(moved.From, parentInf);
+            fnChoice.Tick[INST_FN_SERIAL] = 0;
+            CHECK(fn_unstage_versions(INST_FN_SERIAL, &moved) && stageCount == 2 &&
+                  inst_eq(stageName[0], "rdcuserc.inf") && inst_starts(stageData[0], "own ") &&
+                  !strstr(output, withdrawHint),
+                  "retirement keeps the old child ownership without a withdrawal hint");
+            output[0] = '\0';
+            fn_install_row(INST_FN_SERIAL);
+            CHECK(flagSteps && stageCount == 2 && strstr(output, "kept; recovery remains") &&
+                  strstr(output, withdrawHint) && !strstr(output, hint),
+                  "unticking a bound row keeps its staging and gives the Setup hint");
+            output[0] = '\0';
+            opts.Uninstall = 1;
+            CHECK(!fn_unstage_versions(INST_FN_SERIAL, NULL) && stageCount == 2 &&
+                  file_state(serialChildOem) == 1 && file_state(serialParentOem) == 1 &&
+                  strstr(output, hint) && !strstr(output, withdrawHint),
+                  "in-use serial INFs and receipts stay with the uninstall hint");
+            devCount = 0;
+            CHECK(fn_unstage_versions(INST_FN_SERIAL, NULL) && stageCount == 0 &&
+                  !file_state(serialChildOem) && !file_state(serialParentOem) &&
+                  !file_state("C:\\WIN\\INF\\oem90.pnf") && !file_state("C:\\WIN\\INF\\oem91.pnf"),
+                  "retry removes both unused OEM INFs and their PNF files");
+        }
+        if (scenario == 1) {
+            opts.Uninstall = 1;
+            devCount = 0;
+            refreshToken = current.Token;
+            CHECK(fn_unstage_versions(INST_FN_SERIAL, NULL) && stageCount == 0 &&
+                  !file_state(serialChildOem) && !file_state(serialParentOem) &&
+                  !file_state("C:\\WIN\\INF\\oem90.pnf") &&
+                  !file_state("C:\\WIN\\INF\\oem91.pnf"),
+                  "Windows 2000 withdraws the two INFs and PNFs without the uninstall API");
+        }
+        if (scenario == 3) {
+            int waits = refreshWaits;
+
+            inf_only_refresh_nt(INST_FN_SERIAL, parentInf, NULL);
+            CHECK(refreshWaits == waits, "serial without a receipt tests eligibility before the wait point");
+            fx_delete(serialChildOem);
+            serialCopyFail = 1;
+            flagFailed = 0;
+            output[0] = '\0';
+            fn_install_row(INST_FN_SERIAL);
+            CHECK(flagFailed && selection[0] && serialReleased == 1 &&
+                  !strstr(output, "rdcuser: completed"),
+                  "reuse reports a failed child restage without refreshing the parent");
+            serialCopyFail = 0;
+            flagFailed = 0;
+            fn_install_row(INST_FN_SERIAL);
+            CHECK(fn_record(INST_FN_SERIAL, "test", "Selection", &moved) &&
+                  inst_eq(moved.Token, current.Token) && !flagFailed &&
+                  serialReleased == 1 && same_file(serialChildOem, childInf),
+                  "reuse can resolve a pending child receipt for the same digest");
+        }
+    }
+    refresh_end();
 }
 
 static void test_inf_only_nt(void)
@@ -14372,6 +15776,16 @@ static void test_inf_only_nt(void)
                 refreshOriginal = "different.inf";
             }
             record.Row = row;
+            if (scenario == 0) {
+                int count = devCount;
+                int waits = refreshWaits;
+
+                refresh_dev(1, "oem12.inf", 1);
+                inf_only_refresh_nt(row, proposed, NULL);
+                CHECK(refreshWaits == waits, "non-serial refresh tests eligibility before the wait point");
+                refresh_dev(1, "oem11.inf", 1);
+                devCount = count;
+            }
             if (scenario == 17) {
                 fx_file("C:\\WIN\\INF\\oem11.inf")->state = -1;
                 fn_notify_io(&record);
@@ -15675,6 +17089,137 @@ static void test_uas_ios_letters(void)
     CHECK(!uas_ios_letters(&devs[0], liveH), "the IOS adapter must be started");
 }
 
+
+static void fresh_reset(void)
+{
+    fakeSetTimes = fakeSetFails = fakeStoredValid = 0;
+    fakePnfMissing = 1;
+    fakeReadbackShift = 0;
+    fakePnfDated = 0;
+    fakeInfDated = 1;
+    fakeInfTime.dwHighDateTime = 90;
+    fakeInfTime.dwLowDateTime = 0;
+    fakeTimedPath[0] = '\0';
+}
+
+static void test_stage_fresh_nt(void)
+{
+    DWORD wrapped = 0xFFFFFFF0UL;
+    char path[INST_PATH_CHARS];
+    FX_FILE *source;
+
+    reset(1);
+    envNow.Major = 5;
+    envNow.Minor = 1;
+    fresh_reset();
+    fakeNow.dwHighDateTime = 100;
+    fakeNow.dwLowDateTime = 5;
+    fakePnfDated = 1;
+    fakePnfMissing = 0;
+    fakePnfTime.dwHighDateTime = 100;
+    fakePnfTime.dwLowDateTime = 0xFFFFFFF0UL;
+    wrapped += 20000000UL;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 1 &&
+          inst_eq(fakeTimedPath, "C:\\WIN\\inf\\oem3.inf") &&
+          fakeTimedValue.dwHighDateTime == 101 &&
+          fakeTimedValue.dwLowDateTime == wrapped,
+          "a staged INF dated with the PNF is set two seconds past it, with the carry");
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 2 &&
+          fakeTimedValue.dwHighDateTime == 101 &&
+          fakeTimedValue.dwLowDateTime == wrapped + 20000000UL,
+          "a rerun inside two seconds moves the INF past its own new date");
+    fresh_reset();
+    fakePnfDated = 1;
+    fakePnfMissing = 0;
+    fakePnfTime.dwHighDateTime = 98;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 1 &&
+          fakeTimedValue.dwHighDateTime == 100 && fakeTimedValue.dwLowDateTime == 5,
+          "a staged INF older than now is dated now");
+    fresh_reset();
+    fakePnfMissing = 1;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 1 &&
+          fakeTimedValue.dwHighDateTime == 100,
+          "with no PNF the INF is dated now");
+    fresh_reset();
+    fakePnfMissing = 0;
+    CHECK(!other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 0,
+          "a PNF whose date cannot be read fails before any change");
+    fresh_reset();
+    fakePnfMissing = 1;
+    fakeInfDated = 0;
+    CHECK(!other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 0,
+          "an INF whose date cannot be read fails before any change");
+    fresh_reset();
+    fakePnfMissing = 1;
+    fakeReadbackShift = 10000000UL;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 1 &&
+          fakeStoredTime.dwHighDateTime == 99 &&
+          fakeStoredTime.dwLowDateTime == 5 - 10000000UL,
+          "a date the file system rounds down but keeps later than before is accepted");
+    CHECK(other_stage_fresh_nt("oem4.inf") && fakeSetTimes == 2 &&
+          inst_eq(fakeTimedPath, "C:\\WIN\\inf\\oem4.inf") &&
+          fakeTimedValue.dwHighDateTime == 100 && fakeTimedValue.dwLowDateTime == 5,
+          "another INF is dated from its own date, not the one just set on oem3.inf");
+    fresh_reset();
+    fakePnfDated = 1;
+    fakePnfMissing = 0;
+    fakePnfTime.dwHighDateTime = 100;
+    fakePnfTime.dwLowDateTime = 1;
+    fakeNow.dwLowDateTime = 30000001UL;
+    fakeReadbackShift = 30000000UL;
+    CHECK(!other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 1,
+          "a date that does not read back later than the PNF is a failure");
+    fakeNow.dwLowDateTime = 5;
+    fresh_reset();
+    fakePnfMissing = 1;
+    fakeSetFails = 1;
+    CHECK(!other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 0,
+          "a date that cannot be set is a failure");
+    fresh_reset();
+    CHECK(!other_stage_fresh_nt("oem3.pnf") && fakeSetTimes == 0,
+          "only an INF name is dated");
+    envNow.Major = 6;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 0,
+          "Vista and later keep the store's own dates");
+    envNow.Nt = 0;
+    envNow.Major = 4;
+    CHECK(other_stage_fresh_nt("oem3.inf") && fakeSetTimes == 0,
+          "Windows 9x is not touched");
+
+    /* Both staging call sites: a failed date fails the stage and says so;
+     * the next run dates the entry and completes without a second copy;
+     * the reuse path dates it again and fails the same way. */
+    reset(1);
+    envNow.Major = 5;
+    envNow.Minor = 1;
+    fresh_reset();
+    fakePnfMissing = 1;
+    inStore = 0;
+    other_path(path, sizeof(path), dir, "rdcuserc.inf");
+    source = fx_add(path, newHash);
+    source->bytes = "new";
+    source->size = 3;
+    fakeSetFails = 1;
+    CHECK(!stage_nt_route(-1, path, "rdcuserc.inf") && copies == 1 &&
+          stageCount == 1 && inst_starts(stageData[0], "pending ") &&
+          strstr(output, "rdcuserc.inf (oem1.inf) could not be prepared for Windows' driver search") &&
+          strstr(output, "Run Setup again."),
+          "a staged INF whose date cannot be renewed fails the stage and keeps its pending record");
+    fakeSetFails = 0;
+    CHECK(stage_nt_route(-1, path, "rdcuserc.inf") && copies == 1 && stageCount == 1 &&
+          inst_starts(stageData[0], "own ") && fakeSetTimes == 1 &&
+          inst_eq(fakeTimedPath, "C:\\WIN\\inf\\oem1.inf"),
+          "the next run resolves the pending entry without a second copy and dates it");
+    CHECK(stage_nt_route(-1, path, "rdcuserc.inf") && copies == 1 && fakeSetTimes == 2,
+          "the reuse path dates the staged entry again");
+    fakeSetFails = 1;
+    output[0] = '\0';
+    CHECK(!stage_nt_route(-1, path, "rdcuserc.inf") &&
+          strstr(output, "rdcuserc.inf (oem1.inf) could not be prepared for Windows' driver search"),
+          "a failed date on the reuse path fails the stage too");
+    fresh_reset();
+}
+
 int main(void)
 {
     int nt;
@@ -15706,6 +17251,9 @@ int main(void)
     test_inf_only_retirement();
     test_inf_only_legacy();
     test_inf_only_nt();
+    test_serial_nt();
+    test_serial_nt_media();
+    test_serial_media_scope();
     test_xp_function_inf_refresh();
     test_inf_only_9x();
     test_mark_log();
@@ -15719,8 +17267,11 @@ int main(void)
     test_function_plan();
     test_function_routes();
     test_release_offers();
+    test_serial_stale_port();
+    test_serial_port_file();
     test_release_gamepad_recovery();
     test_release_install();
+    test_stage_fresh_nt();
     test_nt_audio_midi_carry();
     test_nt_midi_oem_reuse();
     test_release_reuse();
@@ -15754,6 +17305,10 @@ int main(void)
     test_storage_front_preflight();
     test_release_uninstall();
     test_release_9x_choices();
+    test_serial_9x_update();
+    test_name_migration();
+    test_serial_inf_sweep();
+    test_serial_fe_uninstall();
     test_offer_9x();
     test_first_edition_media();
     test_first_edition_unattended();
