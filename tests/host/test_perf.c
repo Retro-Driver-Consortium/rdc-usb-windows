@@ -75,34 +75,34 @@ static void test_fs_periods(void)
     /* The record's example: a full-speed keyboard, 8 bytes every 10 ms,
      * filed under 8 frames: 196 * 32 / 8. */
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 10);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 10, 0);
     CHECK_EQ(bw.Interrupt[3], 784, "keyboard: 784 bits per 32 ms under exponent 3");
     CHECK_EQ(sum(&bw), 784, "nothing else");
     CHECK_EQ(sum(&bw) * 100UL / RDCU_PERF_TOTAL, 0, "below 1 % of the bus: usbui shows 1");
 
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 1);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 1, 0);
     CHECK_EQ(bw.Interrupt[0], 196 * 32, "every frame: times 32 under exponent 0");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 0);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 0, 0);
     CHECK_EQ(bw.Interrupt[0], 196 * 32, "bInterval 0 read as 1");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 32);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 32, 0);
     CHECK_EQ(bw.Interrupt[5], 196, "32 frames: once under exponent 5");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 255);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 255, 0);
     CHECK_EQ(bw.Interrupt[5], 196 / 4, "255 ms: 128 frames, scaled exactly, filed under 5");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_LOW, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 10);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_LOW, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 10, 0);
     CHECK_EQ(bw.Interrupt[3], 1568 * 4, "a low-speed mouse");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_ISOCH, 192, 0, 0, 4);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, RDCU_PERF_XFER_ISOCH, 192, 0, 0, 4, 0);
     CHECK_EQ(bw.Iso, 1876 * 32, "full-speed iso: every frame whatever bInterval, as usbport");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, 2, 64, 0, 0, 0);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_FULL, 2, 64, 0, 0, 0, 0);
     CHECK_EQ(sum(&bw), 0, "a bulk pipe adds nothing");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, 0, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 1);
+    RdcuPerfAddPipe(&bw, 0, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 1, 0);
     CHECK_EQ(sum(&bw), 0, "an unknown speed adds nothing");
 }
 
@@ -111,41 +111,41 @@ static void test_hs(void)
     RDCU_PERF_BW bw;
 
     /* Per transaction mps + mps / 16 + overhead bytes, times 8 bits. */
-    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_INTERRUPT, 64, 1), (64 + 4 + 145) * 8, "64-byte interrupt");
-    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 3), (1024 + 64 + 138) * 3 * 8, "3 x 1024 iso");
-    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 0), (1024 + 64 + 138) * 8, "0 transactions read as 1");
-    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 100), (1024 + 64 + 138) * 48 * 8, "held at 48");
-    CHECK_EQ(RdcuPerfHsBits(2, 512, 1), 0, "bulk counts nothing");
+    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_INTERRUPT, 64, 1, 48), (64 + 4 + 145) * 8, "64-byte interrupt");
+    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 3, 48), (1024 + 64 + 138) * 3 * 8, "3 x 1024 iso");
+    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 0, 48), (1024 + 64 + 138) * 8, "0 transactions read as 1");
+    CHECK_EQ(RdcuPerfHsBits(RDCU_PERF_XFER_ISOCH, 1024, 100, 48), (1024 + 64 + 138) * 48 * 8, "held at 48");
+    CHECK_EQ(RdcuPerfHsBits(2, 512, 1, 48), 0, "bulk counts nothing");
 
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 64, 0, 0, 1);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 64, 0, 0, 1, 0);
     CHECK_EQ(bw.Interrupt[0], (64 + 4 + 145) * 8 * 256, "every microframe: times 256");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 64, 0, 0, 4);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 64, 0, 0, 4, 0);
     CHECK_EQ(bw.Interrupt[3], (64 + 4 + 145) * 8 * 32, "8 microframes: times 32 under 3");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 8);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 8, 0);
     CHECK_EQ(bw.Interrupt[5], (8 + 0 + 145) * 8 * 2, "128 microframes: times 2, filed under 5");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 16);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 16, 0);
     CHECK_EQ(bw.Interrupt[5], (8 + 145) * 8 >> 7, "2^15 microframes: scaled down");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 40);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 40, 0);
     CHECK_EQ(bw.Interrupt[5], (8 + 145) * 8 >> 7, "bInterval above 16 read as 16");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 0);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_INTERRUPT, 8, 0, 0, 0, 0);
     CHECK_EQ(bw.Interrupt[0], (8 + 145) * 8 * 256, "bInterval 0 read as 1");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_ISOCH, 1024, 2, 0, 1);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_HIGH, RDCU_PERF_XFER_ISOCH, 1024, 2, 0, 1, 0);
     CHECK_EQ(bw.Iso, (1024 + 64 + 138) * 3 * 8 * 256, "high-bandwidth iso: 1 + 2 transactions");
     CHECK_EQ(sum(&bw) - bw.Iso, 0, "iso goes to AllocedIso alone");
 
     /* SuperSpeed: transactions from the Max ESIT Payload. */
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH, 1024, 0, 3000, 4);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH, 1024, 0, 3000, 4, 0);
     CHECK_EQ(bw.Iso, (1024 + 64 + 138) * 3 * 8 * 32, "3000 bytes an interval: 3 transactions");
     zero(&bw);
-    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_INTERRUPT, 64, 3, 0, 4);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_INTERRUPT, 64, 3, 0, 4, 0);
     CHECK_EQ(bw.Interrupt[3], (64 + 4 + 145) * 4 * 8 * 32, "no ESIT: 1 + bits 12:11");
 }
 
@@ -156,7 +156,7 @@ static void test_cap(void)
 
     zero(&bw);
     for (i = 0; i < 40; i++) {
-        RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH, 1024, 0, 48UL * 1024UL, 1);
+        RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH, 1024, 0, 48UL * 1024UL, 1, 0);
     }
     CHECK_EQ(bw.Iso, 0xFFFFFFFFUL, "the sum held at 0xFFFFFFFF");
     bw.Interrupt[0] = 5000000;
@@ -224,9 +224,37 @@ static void test_dispatch(void)
     CHECK(sizeof(ULONG) < need, "a too-small buffer can take the size needed in its first ULONG");
 }
 
+static void test_ssp_esit(void)
+{
+    static const ULONG bytes[] = {49152, 49153, 65536, 65537, 524288, 0xFFFFFFFFUL};
+    static const ULONG packets[] = {48, 49, 64, 65, 512, 512};
+    RDCU_PERF_BW bw;
+    ULONG i, sum = 0, before;
+
+    zero(&bw);
+    for (i = 0; i < sizeof(bytes) / sizeof(bytes[0]); i++) {
+        before = bw.Iso;
+        RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH,
+                        1024, 0, bytes[i], 16, 1);
+        sum += ((1024UL + 64UL + 138UL) * packets[i] * 8UL) >> 7;
+        CHECK_EQ(bw.Iso - before,
+                 ((1024UL + 64UL + 138UL) * packets[i] * 8UL) >> 7,
+                 "SSP contribution reflects admitted USB packets");
+        CHECK_EQ(bw.Iso, sum, "live SSP sum before capping");
+    }
+    RdcuPerfCap(&bw, 1000);
+    CHECK_EQ(bw.Iso, 1000, "SSP sum uses the existing display cap");
+    zero(&bw);
+    RdcuPerfAddPipe(&bw, RDCU_PERF_BUS_SUPER, RDCU_PERF_XFER_ISOCH,
+                    1024, 2, 0, 16, 0);
+    CHECK_EQ(bw.Iso, ((1024UL + 64UL + 138UL) * 3UL * 8UL) >> 7,
+             "descriptor estimate still uses the zero-ESIT fallback");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
+    test_ssp_esit();
     {
     test_layout();
     test_fs_formula();

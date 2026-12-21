@@ -30,6 +30,90 @@
 #include "../include/xhci.h"
 #include "../include/xhci_pipe.h"
 #include "test_harness.h"
+#include "rdcuhost.h"
+#include "../wdm/rdcu_wsvc_pure.h"
+
+typedef unsigned char *PUCHAR;
+typedef struct { ULONG PerfEnabled; } HCD_CONTROLLER, *PHCD_CONTROLLER;
+typedef struct {
+    PHCD_CONTROLLER Controller;
+    ULONG Mapped, PieceBounced, WideIsoIn, Isoch, PieceStart, Piece, PacketRoom;
+    PUCHAR Bounce, Mdl;
+    struct { RDCU_XFER Xfer; } X;
+} HCD_URB_XFER, *PHCD_URB_XFER;
+
+static ULONG Flushes, Copied;
+static unsigned char Client[16384], Backing[sizeof(Client)];
+
+static PUCHAR HcdStageMdlVa(PHCD_CONTROLLER hc, PUCHAR mdl)
+{
+    (void)hc;
+    return mdl;
+}
+
+static VOID hcdUxBounceBytes(PHCD_CONTROLLER hc, ULONG in, ULONG bytes)
+{
+    (void)hc;
+    CHECK(in, "only IN copy-back is counted");
+    Copied = bytes;
+}
+
+static VOID HcdDmaUxUnmap(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
+{
+    (void)hc;
+    Flushes++;
+    memcpy(u->Mdl, Backing, u->Piece);
+}
+
+#include "test_isocopy.inc"
+
+static void test_wide_copy(void)
+{
+    HCD_URB_XFER u;
+    RDCU_ISO_PACKET packets[3];
+    ULONG i, mapped;
+
+    memset(&u, 0, sizeof(u));
+    memset(packets, 0, sizeof(packets));
+    u.Piece = sizeof(Client);
+    u.Mdl = Client;
+    u.Bounce = Backing;
+    u.Isoch = 1;
+    u.PacketRoom = u.X.Xfer.PacketCount = 3;
+    u.X.Xfer.Direction = RDCU_DIR_IN;
+    u.X.Xfer.Packets = packets;
+    packets[0].Offset = 64;
+    packets[0].Length = packets[0].Actual = 5000;
+    packets[0].Status = RDCU_OK;
+    packets[1].Offset = 6000;
+    packets[1].Length = 5000;
+    packets[1].Actual = 4500;
+    packets[1].Status = RDCU_E_SHORT;
+    packets[2].Offset = 12000;
+    packets[2].Actual = 512;
+    packets[2].Status = RDCU_E_CANCELLED;
+
+    for (mapped = 0; mapped <= 1; mapped++) {
+        static HCD_CONTROLLER enabled = {1};
+        u.Controller = &enabled;
+        u.Mapped = mapped;
+        u.WideIsoIn = u.PieceBounced = !mapped;
+        Flushes = Copied = 0;
+        memset(Client, 0x5a, sizeof(Client));
+        memset(Backing, mapped ? 0x5a : 0xcc, sizeof(Backing));
+        memset(Backing + 64, 0xa1, 5000);
+        memset(Backing + 6000, 0xb2, 4500);
+        CHECK(hcdUxPieceUndo(&u, 9500), "wide IN completion can copy back");
+        CHECK_EQ(Flushes, mapped, "only the mapped piece calls the HAL");
+        CHECK_EQ(Copied, mapped ? 0 : 9500, "only successful Actual is copied");
+        for (i = 0; i < sizeof(Client); i++) {
+            unsigned char want = (i >= 64 && i < 5064) ? 0xa1
+                               : (i >= 6000 && i < 10500) ? 0xb2 : 0x5a;
+            if (Client[i] != want) break;
+        }
+        CHECK_EQ(i, sizeof(Client), "wide IN preserves gap, short, failed and tail sentinels");
+    }
+}
 
 /* The file's bytes with block and line comments, spaces, tabs, CRs and LFs
    taken out, NUL-ended, a string literal's bytes kept as they are; NULL
@@ -266,10 +350,36 @@ static void test_rule(void)
     CHECK_EQ(core_takes(p, 3, 576, 0), 0, "the last Length past the buffer");
 }
 
+static void test_narrow_urb_counts(void)
+{
+    static const ULONG counts[] = {31, 32, 62, 63, 112, 113};
+    XHCI_PIPE_ISO_PACKET urb[113];
+    PACKET packets[113];
+    ULONG i, j, count, limit;
+
+    for (i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        count = counts[i];
+        limit = i < 4 ? 62 : 112;
+        for (j = 0; j < count; j++) {
+            urb[j].Offset = j * 4096UL;
+        }
+        CHECK_EQ(XhciPipeIsoCheck(urb, count, count * 4096UL, 128, 0),
+                 XHCI_PIPE_OK, "WDM parser takes the complete narrow URB");
+        fill(urb, count, count * 4096UL, packets);
+        CHECK_EQ(packets[count - 1].Length, 4096, "last interval length");
+        CHECK(core_takes(packets, count, count * 4096UL, 4096),
+              "each narrow packet fits the pipe payload");
+        CHECK_EQ(XhciPipeIsoCheck(urb, count, count * 4096UL, limit, 4096) ==
+                 XHCI_PIPE_OK, count <= limit, "pool or page count boundary");
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    test_wide_copy();
+    test_narrow_urb_counts();
     test_site();
     test_rule();
     printf("test_isofill: %d checks, %d failures\n", checks, failures);

@@ -145,6 +145,7 @@ typedef struct _NTI_DRV {
     char Image[NTI_SVC];        /* rdcuxhci.sys                            */
     char Class[NTI_FIELD];      /* [Version] Class, "" none                */
     char ClassGuid[NTI_FIELD];  /* [Version] ClassGUID, "" none            */
+    unsigned long HidPollMs;    /* rdcuhdu service seed, 0 when omitted */
     int IdCount;
     NTI_HWID Ids[NTI_IDS];
     int SectCount;

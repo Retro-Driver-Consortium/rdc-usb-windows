@@ -1392,6 +1392,9 @@ static int ehci_state(const STK_CTRL *c, int n, const STK_EHCI_SYS *s,
 
 static void test_ehci_family(void)
 {
+    CHECK_EQ(inst_stk_ehci_family(0, 4, 10, 0, 1), STK_EF_98, "unreadable build");
+    CHECK_EQ(inst_stk_ehci_family(0, 4, 10, 1999, 1), STK_EF_98, "after 98 FE");
+    CHECK_EQ(inst_stk_ehci_family(0, 4, 10, 2221, 1), STK_EF_98, "before 2222");
     CHECK_EQ(inst_stk_ehci_family(0, 4, 10, 2222, 1), STK_EF_98SE, "98 SE");
     CHECK_EQ(inst_stk_ehci_family(0, 4, 10, 1998, 1), STK_EF_98,
              "98 first edition");

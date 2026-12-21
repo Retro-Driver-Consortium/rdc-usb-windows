@@ -28,6 +28,7 @@
 #include "rdcu_inst_eng.h"
 #include "rdcu_inst_una.h"
 #include "rdcu_inst_w95w.h"
+#include "rdcu_inst_wwdm.h"
 #include "rdcu_inst_safew.h"
 
 #define W95_PATH    MAX_PATH
@@ -60,6 +61,8 @@ static const char *const clsImgName[3] = { "rdcuhdu.sys", "rdcuser.sys", "rdcupr
 static const char *const clsExtraName = "hidclass.sys";
 static int clsInfThere[3];      /* the INF and its image both carried      */
 static char prnMonSrc[W95_PATH];
+static const char serialPortName[] = "rdcusrpd.vxd";
+static char serialPortSrc[W95_PATH];
 static int clsHid;              /* hidclass.sys carried                    */
 /* The storage set of design record 0071, carried whole or not at all. */
 static char mscInfSrc[2][W95_PATH];
@@ -889,14 +892,25 @@ static int package_read(int quiet)
 
         src95(clsInfSrc[i], sizeof(clsInfSrc[i]), clsInfName[i]);
         src95(clsImgSrc[i], sizeof(clsImgSrc[i]), clsImgName[i]);
-        verdict = inst_w95_class_pair(file_state(clsInfSrc[i]),
-                                      file_state(clsImgSrc[i]));
+        if (i == 1) {
+            src95(serialPortSrc, sizeof(serialPortSrc), serialPortName);
+            verdict = inst_w95_class_triplet(file_state(clsInfSrc[i]),
+                                           file_state(clsImgSrc[i]),
+                                           file_state(serialPortSrc));
+        } else {
+            verdict = inst_w95_class_pair(file_state(clsInfSrc[i]),
+                                          file_state(clsImgSrc[i]));
+        }
         if (verdict == W95_CLS_PARTIAL) {
-            if (!quiet) {
+            if (!quiet && i == 1) {
+                reject("The serial set is incomplete or unreadable. Unzip the whole package.\n"
+                       "%s\n%s\n%s\n", rel95(clsInfName[i]), rel95(clsImgName[i]),
+                       rel95(serialPortName));
+            } else if (!quiet) {
                 reject("Cannot continue: the package has one of %s and "
-                    "%s but not the other, or one could not be read. "
-                    "Unzip the whole package.\n", rel95(clsInfName[i]),
-                    rel95(clsImgName[i]));
+                       "%s but not the other, or one could not be read. "
+                       "Unzip the whole package.\n", rel95(clsInfName[i]),
+                       rel95(clsImgName[i]));
             }
             return 0;
         }
@@ -905,7 +919,7 @@ static int package_read(int quiet)
              clsInfThere[i] ? "carried" : "not carried");
     }
     src95(prnMonSrc, sizeof(prnMonSrc), "rdcuprmn.dll");
-    if (inst_w95_prn_set(file_state(clsInfSrc[2]),
+    if (inst_w95_class_triplet(file_state(clsInfSrc[2]),
                           file_state(clsImgSrc[2]), file_state(prnMonSrc)) ==
         W95_CLS_PARTIAL) {
         if (!quiet) reject("The printer set is incomplete or unreadable.\n");
@@ -981,7 +995,7 @@ static int w95_skip_xhci_inf(void)
 /* The package's INFs and images by their SHA-256 added to rec's SUM lines
  * (inst_w95_rec_sum, which keeps an earlier install's entry of a name
  * beside this run's). 1 every one read and held. */
-static int package_sums(int skipXhci)
+static int package_sums(int skipXhci, int serialStage)
 {
     char img[W95_PATH];
     char hash[65];
@@ -1019,7 +1033,7 @@ static int package_sums(int skipXhci)
      * uninstall takes away the copies SETUPX makes of them (design record
      * 0071); a part not carried adds nothing. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i]) {
+        if (!clsInfThere[i] || (i == 1 && !serialStage)) {
             continue;
         }
         if (!file_hash(clsInfSrc[i], hash, NULL)) {
@@ -1036,6 +1050,11 @@ static int package_sums(int skipXhci)
         if (!inst_w95_rec_sum(&rec, clsImgName[i], hash)) {
             return record_full();
         }
+    }
+    if (serialStage &&
+        (!file_hash(serialPortSrc, hash, NULL) ||
+         !inst_w95_rec_sum(&rec, serialPortName, hash))) {
+        return 0;
     }
     if (clsInfThere[2]) {
         if (!file_hash(prnMonSrc, hash, NULL) ||
@@ -1088,7 +1107,7 @@ static void sum_path(const char *name, char *out, size_t cap)
 {
     const char *dot = strrchr(name, '.');
 
-    if (inst_eq(name, netImage95) || _stricmp(name, "rdcuprmn.dll") == 0 ||
+    if (inst_eq(name, netImage95) || inst_eq(name, serialPortName) || _stricmp(name, "rdcuprmn.dll") == 0 ||
         _stricmp(name, "rdcupg.dll") == 0) {
         join(out, cap, winDir, "SYSTEM");
         join(out, cap, out, name);
@@ -1293,6 +1312,11 @@ static void remove_older_infs(void)
                     break;
                 }
             }
+            /* Serial adapters can still name an older SetupX alias. Keep
+             * that copy and its receipt until their uninstall. */
+            if (_stricmp(name, clsInfName[1]) == 0) {
+                continue;
+            }
             {
                 /* The Windows 95 storage-unit INF used to share the
                  * Windows 98 name. Retire its recorded copies only
@@ -1454,6 +1478,38 @@ static int cm_stage_only(void)
 {
     /* Stage the INF and image for Plug and Play when the NHI appears. */
     return cmInclude && cmBox.Count == 0;
+}
+
+/* A serial set left out or left partial by an earlier run, as with an
+ * earlier rdc-winwdm, is work for this one where a controller of this
+ * project's is installed. */
+static int serial_owed(void)
+{
+    const char *src[3];
+    char path[W95_PATH], have[65], want[65];
+    int i;
+
+    for (i = 0; i < nCtl && ctls[i].Ctrl.Owner != STK_O_OURS; i++) {
+    }
+    if (i == nCtl || !clsInfThere[1] || !ops->SerialHost) {
+        return 0;
+    }
+    src[0] = clsInfSrc[1];
+    src[1] = clsImgSrc[1];
+    src[2] = serialPortSrc;
+    for (i = 0; i < 3; i++) {
+        if (i == 0) {
+            join(path, sizeof(path), winDir, "INF\\OTHER");
+            join(path, sizeof(path), path, clsInfName[1]);
+        } else {
+            sum_path(i == 1 ? clsImgName[1] : serialPortName, path, sizeof(path));
+        }
+        if (file_state(path) != 1 || !file_hash(path, have, NULL) ||
+            !file_hash(src[i], want, NULL) || _stricmp(have, want) != 0) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int net_cm_available(void)
@@ -1695,7 +1751,7 @@ int inst_w95_plan_out(void)
         }
     }
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (clsInfThere[i]) {
+        if (clsInfThere[i] && (i != 1 || ops->SerialHost)) {
             say("The class driver %s and %s: put in %s\\INF\\OTHER and "
                 "%s\\SYSTEM32\\DRIVERS\n", clsInfName[i], clsImgName[i],
                 winDir, winDir);
@@ -1703,6 +1759,13 @@ int inst_w95_plan_out(void)
     }
     if (clsInfThere[0] && clsHid) {
         say("%s: put in %s\\SYSTEM32\\DRIVERS\n", clsExtraName, winDir);
+    }
+    if (clsInfThere[1]) {
+        if (ops->SerialHost) {
+            say("%s: put in %s\\SYSTEM\n", serialPortName, winDir);
+        } else {
+            say(INST_SERIAL_WINWDM);
+        }
     }
     if (clsInfThere[2]) {
         say("rdcuprmn.dll: put in %s\\SYSTEM and register USB Printer Port (RDC)\n", winDir);
@@ -1757,6 +1820,7 @@ int inst_w95_plan_out(void)
         !(audioAvailable && !o->Yes && !o->NoAudio) &&
         !gbAny && !retired_net_recorded() && !nativeNet.Value &&
         !nativeNet.Write && !cm_stage_only() && !(cmThere && cmBox.Count) &&
+        !serial_owed() &&
         pfwMode == INST_VSD_INACTIVE && !o->Pfw && !o->NoTbNet) {
         no_work();
         return INST_EXIT_DONE;
@@ -2061,7 +2125,7 @@ int inst_w95_ask(void)
     if (!audio_ask()) return INST_EXIT_REFUSED;
     if (planned == 0 && !audioSelected &&
         !gbAny && !retired_net_recorded() && !nativeNet.Value &&
-        !nativeNet.Write && !cm_stage_only() && pfwMode != INST_VSD_SELECTED &&
+        !nativeNet.Write && !cm_stage_only() && !serial_owed() && pfwMode != INST_VSD_SELECTED &&
         pfwMode != INST_VSD_DESELECTED && !ops->Opts->NoTbNet) {
         if (audioAvailable && !ops->Opts->Yes && !ops->Opts->NoAudio) {
             no_work();
@@ -2113,6 +2177,7 @@ static int put_file_checked(const char *from, const char *to, const char *expect
             DeleteFileA(bak);
         }
     }
+    SetFileAttributesA(tmp, FILE_ATTRIBUTE_NORMAL);   /* read-only from a CD */
     DeleteFileA(tmp);
     if (!CopyFileA(from, tmp, FALSE)) {
         DWORD error = GetLastError();
@@ -2369,6 +2434,8 @@ static int record_failed(void)
         "is changed.\n", winDir, W95_REC_NAME);
     return INST_EXIT_FAILED;
 }
+
+enum { W95_BY_NAME_KEEP_SERIAL = 2 };
 
 static int remove_copies(const char *dir, const char *pattern, int byName,
                           int *failed, int *steps, const char *as);
@@ -3309,6 +3376,31 @@ static int native_net_commit(void)
     return mode;
 }
 
+/* Check the destination and the file put_file sets aside before recording
+ * the new package or publishing an INF that SETUPX can use. put_file's
+ * temporary .RD$ is not looked at: a cut copy leaves it partial, and
+ * put_file writes it again. 0 with the file in path (W95_PATH bytes) when
+ * one is not a recorded port driver of ours. */
+static int serial_port_ready(int *replace, char *path, const char *sourceHash)
+{
+    static const char *const names[] = { "rdcusrpd.vxd", "rdcusrpd.RD~" };
+    char hash[65];
+    size_t i;
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        int state;
+
+        join(path, W95_PATH, winDir, "SYSTEM");
+        join(path, W95_PATH, path, names[i]);
+        state = file_state(path);
+        if (state == 0) continue;
+        if (state != 1 || !file_hash(path, hash, NULL) ||
+            !inst_w95_rec_ours_as(&rec, serialPortName, hash)) return 0;
+        if (!inst_eq(hash, sourceHash)) *replace = 1;
+    }
+    return 1;
+}
+
 int inst_w95_run(void)
 {
     char dir[W95_PATH];
@@ -3318,6 +3410,12 @@ int inst_w95_run(void)
     int done[W95_INFS];
     int failed = 0;
     int restart = 0;
+    int serialReplace = 0;
+    /* With an earlier rdc-winwdm the new driver would give no COM port: the
+     * serial files an earlier install left stay as they are (design record
+     * 0280). */
+    int serialStage = clsInfThere[1] && ops->SerialHost;
+    int serialSkipped = 0;
     int steps = 0;
     int verdict;
     int allOk = 1;
@@ -3337,6 +3435,17 @@ int inst_w95_run(void)
     if (ops->Opts->NoPfw &&
         (nativeNet.Value || !net_removal_ready(nativeNet.Write))) {
         return net_pfw_refuse();
+    }
+    if (serialStage) {
+        if (!file_hash(serialPortSrc, hash, NULL)) {
+            say("%s could not be read: nothing is changed.\n", serialPortSrc);
+            return INST_EXIT_REFUSED;
+        }
+        if (!serial_port_ready(&serialReplace, to, hash)) {
+            say("%s" INST_SERIAL_FOREIGN_IS, to);
+            serialStage = 0;
+            serialSkipped = 1;
+        }
     }
     if (clsInfThere[2] && !prn_owned()) {
         say("The printer monitor is unowned or unreadable: nothing is changed.\n");
@@ -3365,11 +3474,28 @@ int inst_w95_run(void)
     /* The package's INFs and images, by their hashes: the uninstall finds
      * SETUPX's own copies of the INFs by them, and takes an image away
      * only while it is the bytes of one of the packages installed. */
-    if (!package_sums(w95_skip_xhci_inf())) {
+    if (!package_sums(w95_skip_xhci_inf(), serialStage)) {
         return INST_EXIT_FAILED;
     }
     if (!record_write()) {
         return record_failed();
+    }
+    if (serialStage) {
+        int state;
+
+        /* The port driver first, then the INF that names it and last the
+         * image: until the image is replaced, an adapter works as it did
+         * with the earlier one. */
+        sum_path(serialPortName, to, sizeof(to));
+        state = file_state(to);
+        if (state < 0 ||
+            ((state == 0 || serialReplace) && !put_file(serialPortSrc, to))) {
+            say("%s could not be put in %s (error %lu).\n", serialPortName,
+                winDir, (unsigned long)GetLastError());
+            return INST_EXIT_FAILED;
+        }
+        ops->Changed();
+        restart |= state == 0 || serialReplace;
     }
     /* 1. The INFs where Windows 95 looks for one (question 1329). */
     join(dir, sizeof(dir), winDir, "INF\\OTHER");
@@ -3399,7 +3525,7 @@ int inst_w95_run(void)
      * controllers', so that a device's devnode is matched from them when
      * it appears. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i]) {
+        if (!clsInfThere[i] || (i == 1 && !serialStage)) {
             continue;
         }
         join(to, sizeof(to), dir, clsInfName[i]);
@@ -3481,6 +3607,13 @@ int inst_w95_run(void)
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
         if (!clsInfThere[i]) {
             continue;
+        }
+        if (i == 1) {
+            const W95_INF_NEW *nw = inf_new(clsInfName[1]);
+
+            if (!serialStage || nw == NULL || !nw->ok) {
+                continue;
+            }
         }
         join(to, sizeof(to), dir, clsImgName[i]);
         if (put_file(clsImgSrc[i], to)) {
@@ -3707,7 +3840,7 @@ int inst_w95_run(void)
         }
     }
     {
-        int code = gb_run(failed, restart, steps, allOk);
+        int code = gb_run(failed, restart, steps + serialSkipped, allOk);
 
         /* The record's SUM lines, pruned at the end of the run (design
          * record 0071, section 8): a file now this package's bytes keeps
@@ -3758,6 +3891,10 @@ static int remove_copies(const char *dir, const char *pattern, int byName,
             continue;
         }
         join(path, sizeof(path), dir, fd.cFileName);
+        if (byName == W95_BY_NAME_KEEP_SERIAL &&
+            inst_eq(fd.cFileName, clsInfName[1])) {
+            continue;
+        }
         if (!(byName && inst_w95_own_name(fd.cFileName))) {
             if (!file_hash(path, hash, NULL)) {
                 say("%s could not be read: left as it is.\n", path);
@@ -3766,6 +3903,11 @@ static int remove_copies(const char *dir, const char *pattern, int byName,
             }
             if (as != NULL ? !inst_w95_rec_ours_as(&rec, as, hash) :
                 !inst_w95_rec_ours(&rec, hash)) {
+                continue;
+            }
+            /* SETUPX's copy of the serial INF, under its own name. */
+            if (byName == W95_BY_NAME_KEEP_SERIAL &&
+                inst_w95_rec_ours_as(&rec, clsInfName[1], hash)) {
                 continue;
             }
         }
@@ -3835,7 +3977,7 @@ static int w95_set_delete(const char *name, int *changed)
     return ok;
 }
 
-static int audio_recorded(const char *name)
+static int sum_recorded(const char *name)
 {
     int i;
 
@@ -3854,7 +3996,7 @@ static void audio_remove(int *failed, int *steps)
     for (i = 0; i < W95_AUDIO_FILES; i++) {
         const char *name = audioName[i];
 
-        if (!audio_recorded(name)) continue;
+        if (!sum_recorded(name)) continue;
         join(dir, sizeof(dir), winDir, i < W95_AUDIO_IMAGES ?
              "SYSTEM32\\DRIVERS" : "INF\\OTHER");
         if (i < W95_AUDIO_IMAGES) {
@@ -3897,7 +4039,7 @@ static int uninstall_plan(int take)
             }
         }
         if (package_read(1)) {
-            package_sums(0);
+            package_sums(0, clsInfThere[1]);
         }
     }
     say("To be removed (Windows 95):\n");
@@ -3913,7 +4055,7 @@ static int uninstall_plan(int take)
         "%s\\SYSTEM\\IOSUBSYS%s\n", winDir, winDir, unByName ? "" : ", where they "
         "are the\n  bytes of a package installed");
     for (i = 0; i < W95_AUDIO_FILES; i++) {
-        if (audio_recorded(audioName[i])) {
+        if (sum_recorded(audioName[i])) {
             say("  the recorded USB audio and MIDI files, where their bytes match\n");
             break;
         }
@@ -3940,6 +4082,7 @@ static int uninstall_plan(int take)
 int inst_w95_uninstall(void)
 {
     char dir[W95_PATH];
+    char path[W95_PATH];
     char line[64];
     char hash[65];
     char detail[256];
@@ -3947,6 +4090,7 @@ int inst_w95_uninstall(void)
     static W95_CTL c;
     int classOnly;
     int byName;
+    int keepSerial;
     int plan;
     int failed = 0;
     int restart = 0;
@@ -3991,6 +4135,13 @@ int inst_w95_uninstall(void)
         say("The install's record %s\\%s could not be taken up: nothing "
             "further is changed.\n", winDir, W95_REC_NAME);
         return INST_EXIT_FAILED;
+    }
+    /* A by-name run can read sums from the media without an install record. */
+    if (!byName && (sum_recorded(serialPortName) || sum_recorded(clsInfName[1]))) {
+        verdict = ops->RemoveSerialPorts(&restart);
+        if (verdict <= 0) {
+            return inst_exit_code(0, verdict == 0, restart, verdict < 0);
+        }
     }
     /* 1. Each controller this package installed and this project's driver
      * still runs, through the helper: so that Windows finds it again at
@@ -4072,10 +4223,14 @@ int inst_w95_uninstall(void)
     }
     /* 2. The INFs, ours and SETUPX's copies of them, by their bytes; the
      * images while they are a package's bytes. */
+    join(dir, sizeof(dir), winDir, "SYSTEM\\rdcusrpd.vxd");
+    keepSerial = byName && file_state(dir) != 0;
     join(dir, sizeof(dir), winDir, "INF\\OTHER");
-    remove_copies(dir, "*.INF", byName, &failed, &steps, NULL);
+    remove_copies(dir, "*.INF", keepSerial ? W95_BY_NAME_KEEP_SERIAL : byName,
+                  &failed, &steps, NULL);
     join(dir, sizeof(dir), winDir, "INF");
-    remove_copies(dir, "*.INF", byName, &failed, &steps, NULL);
+    remove_copies(dir, "*.INF", keepSerial ? W95_BY_NAME_KEEP_SERIAL : byName,
+                  &failed, &steps, NULL);
     join(dir, sizeof(dir), winDir, "SYSTEM32\\DRIVERS");
     if (!byName) remove_copies(dir, "libusb0.sys", 0, &failed, &steps, "libusb0.sys");
     remove_copies(dir, "rdcuxhci.sys", byName, &failed, &steps, NULL);
@@ -4087,7 +4242,11 @@ int inst_w95_uninstall(void)
     remove_copies(dir, "hidclass.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcucm.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcunet.sys", byName, &failed, &steps, NULL);
-    remove_copies(dir, "rdcuser.sys", byName, &failed, &steps, NULL);
+    if (keepSerial) {
+        say("rdcuser.sys and rdcuserw.inf are kept with the serial port driver.\n");
+    } else {
+        remove_copies(dir, "rdcuser.sys", byName, &failed, &steps, "rdcuser.sys");
+    }
     remove_copies(dir, "rdcuprn.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcumsc.sys", byName, &failed, &steps, NULL);
     if (!byName) audio_remove(&failed, &steps);
@@ -4097,6 +4256,27 @@ int inst_w95_uninstall(void)
     join(dir, sizeof(dir), winDir, "SYSTEM");
     remove_copies(dir, netImage95, byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcupg.dll", 0, &failed, &steps, "rdcupg.dll");
+    if (!byName) {
+        remove_copies(dir, serialPortName, 0, &failed, &steps, serialPortName);
+        remove_copies(dir, "rdcusrpd.RD~", 0, &failed, &steps, serialPortName);
+        /* A cut copy's .RD$ matches no recorded hash. It is put_file's own
+         * and goes with the recorded port driver. */
+        join(path, sizeof(path), dir, serialPortName);
+        if (sum_recorded(serialPortName) && file_state(path) == 0) {
+            join(path, sizeof(path), dir, "rdcusrpd.RD$");
+            if (file_state(path) != 0) {
+                SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+                if (DeleteFileA(path)) {
+                    say("%s: removed\n", path);
+                    ops->Changed();
+                } else {
+                    say("%s could not be removed (error %lu): delete it after the "
+                        "restart.\n", path, (unsigned long)GetLastError());
+                    steps++;
+                }
+            }
+        }
+    }
     prn = prn_unregister();
     if (prn & INST_PM_DLL) {
         remove_copies(dir, "rdcuprmn.dll", 0, &failed, &steps, "rdcuprmn.dll");

@@ -34,7 +34,7 @@ VERDICT_FILE = "unknown-dialog.json"
 
 # Profile -> catalogue group. Profiles are the names in placement.json.
 GROUPS = {
-    "95": "9x", "98": "9x", "98se": "9x", "98se-sl": "9x", "me": "9x",
+    "95": "9x", "98": "9x", "98fe": "9x", "98se": "9x", "98se-sl": "9x", "me": "9x",
     "nt31": "ntold", "nt35": "ntold", "nt351": "ntold", "nt4": "ntold", "nt40": "ntold",
     "2000": "2000",
     "xp": "xp", "xp64": "xp", "2003x64": "xp",

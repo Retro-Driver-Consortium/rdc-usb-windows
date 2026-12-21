@@ -1,0 +1,12 @@
+# The service list of rdcusrpd.vxd, x86 (AGENTS.md, "The rules that define
+# this repository"), rdc-usb-function-drivers' stub port driver VxD for VCOMM
+# on Windows 95, 98 and ME (its design record 0038, section 11; design record
+# 0280 here). The rows are that repository's scripts/imports/rdcusrpd.services,
+# the exact dynalinks its build holds the image to (scripts/build-srfe.ps1),
+# each a VMM or VCOMM service of Windows 95's first release onward.
+VXD!0001.0061   all   VMM _CopyPageTable (VMM.H; src/class/serial/rdcusrvpg.h)
+VXD!0001.00C2   all   VMM Out_Debug_String (VMM.H; src/class/serial/rdcusrpd.c)
+VXD!0001.0148   all   VMM _RegOpenKey (VMM.H; src/class/serial/rdcusrpd.c)
+VXD!0001.0149   all   VMM _RegCloseKey (VMM.H; src/class/serial/rdcusrpd.c)
+VXD!0001.0151   all   VMM _RegQueryValueEx (VMM.H; src/class/serial/rdcusrpd.c)
+VXD!002B.0001   all   VCOMM _VCOMM_Register_Port_Driver (VCOMM.H, VCOMM device 2Bh; src/class/serial/rdcusrpd.c)

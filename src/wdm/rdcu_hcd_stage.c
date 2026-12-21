@@ -331,7 +331,7 @@ static VOID hcdStageQemuDetached(PHCD_CONTROLLER hc, PHCD_URB_XFER u)
 /*
  * The contract's mapping of a client's buffer for staging's copies
  * (rdcuhost.h, G18; rdc-usb-core's record 0047, slice 4): a CPU address
- * for `length` bytes, at most 64 KiB, of the transfer's buffer from
+ * for `length` bytes of the transfer's buffer from
  * `offset`. The transfer is this driver's own (HCD_URB_XFER, never a
  * copy: a record's Client), its piece's first byte at PieceStart in the
  * URB's buffer (design record 0060, step W4). A buffer with its own system
@@ -362,6 +362,8 @@ RDCU_STATUS RdcuSvcXbufMap(RDCU_HOST *host, RDCU_XFER *xfer,
 #if defined(XHCI_FLAVOUR_QEMU)
     hcdStageQemuDetached(hc, u);
 #endif
+    /* For wide staged IN this is the authoritative CPU view through
+     * completion. The HAL never owns a map for that piece. */
     if (u->PieceBounced) {
         if (offset > xfer->Length || length > xfer->Length - offset) {
             return RDCU_E_PARAM;
@@ -485,6 +487,9 @@ NTSTATUS HcdStageOpen(PHCD_CONTROLLER hc)
     if (status != RDCU_OK) {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
+    /* The core holds the configured mode through this I/O lifetime.
+     * A full restart opens the mapping resources and samples it again. */
+    hc->StageEnabled = stage.Staging;
     XhciLogNote(&hc->Core->Hc, "stage.switch", stage.Staging);
 
     hc->StageNt = RdcuPlatIsNt() ? 1UL : 0UL;

@@ -90,7 +90,6 @@ void tr_qnet_u64(TR_U32 lo, TR_U32 hi, char *out, size_t cap);
 
 /* ---- tr_netw.c (Windows) ------------------------------------------------ */
 
-#ifndef XHCI_HOST_TEST
 /* The answer of query device qname ("XHCICM0", or a path) into *buf
  * (allocated; the caller frees), parsed into q: 1 read, 0 not served (a
  * driver before task 48.18), -1 failed (*err the error where there was
@@ -107,6 +106,5 @@ void tr_net_ip(const unsigned char *mac6, char *out, size_t cap);
 /* The snapshot's section: every query device XHCICM0 to XHCICM15 that
  * answers, in the public form. */
 void tr_net_dev_text(TR_TEXT *t, int nt);
-#endif
 
 #endif /* TR_NET_H */

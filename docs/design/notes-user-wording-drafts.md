@@ -2,6 +2,16 @@
 
 Wording approved by the maintainers (roadmap question 30). This note preserves the inventory markers as recorded. The decision applies to the wording listed in the approval inventory, including the installer wording register at the revision named in question 30. Later wording follows `AGENTS.md`.
 
+## Isochronous queue wording draft
+
+- Settings reference and download copy: "Windows keeps RdcUsbIsoQueueMs at 0 and always uses the standard queue size for isochronous transfers, such as USB audio. The drivers do not read this setting from the registry."
+
+## Setting wording approved
+
+- `RdcUsbXhciExtendedTbc`: "At controller start, 1 enables extended encoding for all isochronous transfers on supported controllers, allowing more bursts per interval. The default is 0 (off)."
+
+- Installer description for `RdcUsbXhciExtendedTbc`: "use extended encoding for all isochronous transfers on supported controllers (read at controller start)". Reuses "off" and "on".
+
 ## Approval follow-up
 
 - The installer and Tree source files with arrival rows in other lanes retain their arrival comments as described in `src/installer/README.md` and `src/tree/README.md`. Question 30 also supersedes the wording-status label in the Tree level fixture in `tests/host/test_tr.c`. The fixture's expected text is preserved.
@@ -605,3 +615,216 @@ The maintainers withdrew the exceptions above ("Remove testing-status remarks fr
 | readme and both release notes, Bus Master Enable item | "USB 3 controller driver, Bus Master Enable. On Windows 95, 98 SE, Me and NT 3.1 to 4.0, a controller that the firmware left without Bus Master Enable now starts. If a PCI bridge above it has Bus Master Enable off, the driver turns it on, except on NT 3.1 to 4.0 with more than one processor." (the readme in its plain-text form) replaces "..., unless a PCI bridge above it does not pass memory access or DMA." |
 | readme, `release-notes.md` and `release-notes-0.1.9.0.md`, known issue "USB4 networking, connected but no traffic" | With USB4 networking on Windows 95 not supported in 0.1.9.0, "On Windows 95 to Me" becomes "On Windows 98 to Me" (maintainers); the row above records the earlier approval. |
 | readme, `release-notes.md` and `release-notes-0.1.9.0.md`, known issue on Windows 98 first edition (issue 0114) | "After the USB4 network adapter is disabled and enabled again on Windows 98 first edition, no traffic passes, and network programs on the other computer can stop responding. This is not fixed yet. (issue 0114)" (maintainers: supported, with the known issue; no restart claim). |
+
+## Tree audit wording
+
+Approved by the maintainers as drafted.
+
+- "Mouse polling interval (0 uses the descriptor interval)".
+- "Seconds before the Windows 95 adapter slows its search or the NT
+  startup wait ends".
+- NT 3.1 report line `    %s startup wait [%s]: %lu seconds`.
+- "Enable xHCI performance counters. Class counters require the
+  machine-wide value (Services\RdcUsb)."
+- "The network adapter list could not be read whole, so %s cannot be
+  set for every adapter. Nothing was changed."
+
+- "Class drivers", "Every RDC class device", and "class devices".
+- "Network adapters", "Every RDC network adapter", "network adapter",
+  and "network adapters".
+- "Registry inputs"; per-binding reading `    %s [%s] %s: %s`
+  (name, key, instance ID, reading).
+- Stored reading prefix `    %s [%s%s]: ` (name, hive prefix, key).
+  The user hive prefix is `HKCU\`. The type and size are
+  `(%s, %lu bytes)` or `(registry type %lu, %lu bytes)`. A DWORD
+  appends ` %lu`, four binary bytes append ` %02X %02X %02X %02X`,
+  and a short string appends ` %s`. Statuses are "not set" and
+  "could not read". The type names are REG_NONE, REG_SZ, REG_EXPAND_SZ,
+  REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_LINK, REG_MULTI_SZ,
+  REG_RESOURCE_LIST, REG_FULL_RESOURCE_DESCRIPTOR,
+  REG_RESOURCE_REQUIREMENTS_LIST and REG_QWORD.
+- EHCI effective reading `    %s effective [%s] %s: %s` (name, selected
+  key, instance ID, reading), or `    %s effective [%s]: hosted controller
+  key unresolved` (name and instance ID). The Settings row also uses
+  "hosted controller key unresolved".
+- `    [%s]: host did not provide the exact driver key.`
+- "Hosted EHCI controller list could not be read whole."
+- "HID polling reads the first registering minidriver's DriverEntry key
+  once. The chosen key and applied interval are unavailable."
+- "Tree could not confirm every hosted EHCI controller's driver key."
+- "The host can restore EHCI installation defaults at restart.
+  Per-controller changes are unavailable."
+- "The host did not provide the exact driver key for the USB device."
+- "MaximumTransferLength"; `default` and `delete` remove the override.
+  "Windows usbstor transfer cap in bytes
+  (shared by VID/PID)"; "no override"; "stored override is ignored";
+  "%lu bytes with bus transfer policy".
+- "Reader fallback: %s"; "The monitor reads it when deleting a print job."
+- `%s set to %d - %s, machine-wide (Services\RdcUsb).` and
+  "%s could not be saved and verified machine-wide (error %d)."
+- "The UAS drive %s does not take %s. Nothing was changed."
+- "%s has conflicting values for [%s]. Nothing was changed."
+- "No device here takes %s. Nothing was changed."
+- Write error label `%s [%s]` (value name and resolved registry key).
+- "A settings device could not be identified. Nothing was changed."
+- "The settings devices have changed since this window opened. Close
+  it and open it again; nothing was changed."
+- "A settings destination changed. Open Settings again. Nothing was changed."
+- "There is not enough memory to check the settings destinations."
+- "%s is not the device the Settings window showed (its driver key
+  changed). Close Settings and open it again. Nothing was changed."
+- "xHCI command timeout in milliseconds".
+- "Enable Thunderbolt / USB4 networking"; "off", "enabled", and
+  "native client" for CM networking.
+- "The adapter MTU in bytes".
+- "0 to 3600" on NT 3.1 and "0 to 60" on NT 3.50 through 4.0 for
+  the adapter wait range.
+- "Seconds before the Windows 95 adapter slows its search".
+- "Lend a USB keyboard during Windows startup".
+- "Seconds to wait for system files and the USB host before retrying
+  driver loads".
+- "Use the Windows 9x storage mapper".
+- "Cap the number of commands in flight".
+- "Use tag 1 for every normal command".
+- "Cap each command piece on the own-IOS path".
+- "Enable xHCI performance counters".
+- `cm:RdcUsbInterruptMode` and `uas:RdcUsbUasMaxRequestKB` (scoped setting names).
+- Settings tabs, EHCI writes and the class bindings in the
+  [Tree download readme](../../src/tree/README.TXT).
+- The command-line syntax, legacy NT destinations, usbstor scope and HID
+  polling in the [command reference](../using/tree-command-line.md).
+- The Tree's Settings scope and legacy NT limitations in
+  [USB Tree](../using/usb-tree.md#the-settings-window) and its
+  [older systems section](../using/usb-tree.md#on-windows-nt-31-to-40-and-windows-95).
+- EHCI fallback and logging in [Settings](../using/settings.md#the-usb-20-controller-drivers-settings)
+  and [EHCI settings](../using/settings-ehci.md#the-drivers-settings).
+- Class keys, ranges, UAC3 installation defaults, HID polling and the
+  printer monitor in [Settings](../using/settings.md#class-drivers-in-usb-tree).
+- The parallel controller and class passages in
+  [plain-text Settings](../using/settings.txt) and the
+  [download settings guide](../using/settings-download.txt).
+## Serial port driver package (record 0280)
+
+Approved by the maintainers as drafted; the `DRAFT` marker is removed from each place in `docs/using`.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/serial-ports.md, docs/using/install.md, docs/using/install-winwdm.md | The native serial triplet on both Windows 98 editions and ME. |
+| docs/using/release-notes-0.2.0.0.md, docs/using/release-notes.md, docs/using/readme-0.2.0.0.txt | The serial port driver VxD on Windows 98 first edition, Windows 98 SE and ME, and the condition for its removal. |
+
+## Serial uninstall leftovers (design record 0281)
+
+Approved by the maintainers as drafted; in `docs/using/serial-ports.md`, before Settings:
+
+> On Windows 98 and Me, uninstall keeps the serial INF copy and its .PNF in
+> `INF\OTHER` when Setup cannot prove it placed the copy. This includes a
+> 0.1.9.0 Have Disk install and any copy with the stand-alone kit's bytes.
+> Setup keeps `rdcuser.sys` when no install record or Have Disk list proves
+> it placed the file. On Windows 95, a by-name uninstall keeps
+> `rdcuser.sys` while the stand-alone port driver is present. Delete these
+> files by hand only if the stand-alone serial kit is not installed.
+
+## Windows 95 serial ports (record 0280)
+
+Approved by the maintainers as drafted; the `DRAFT` marker is removed from each place.
+
+| Place | Approved wording |
+|---|---|
+| README.md, docs/using/install-winwdm.md, older-systems.md, install.md, serial-ports.md | "On Windows 95, USB serial ports need rdc-winwdm 1.6 or later." |
+| docs/using/install.md, serial-ports.md, release notes and readme Changes item | "With an earlier version, Setup installs the rest and leaves USB serial as it is." |
+| docs/using/release-notes-0.2.0.0.md, docs/using/release-notes.md, docs/using/readme-0.2.0.0.txt | Windows 95 named with the 98 editions and Me in the serial port item and the chip item. |
+| docs/using/serial-ports.md | The Windows 95 set, the move of earlier adapters, the port on VCOMM and the by-name uninstall. |
+| Setup, plan on Windows 95 | "USB serial ports on Windows 95 need rdc-winwdm 1.6 or later: the serial driver is not installed or updated" |
+| Setup, Windows 95 | "The serial set is incomplete or unreadable. Unzip the whole package.", "rdcusrpd.vxd: put in <Windows>\SYSTEM", "rdcusrpd.vxd could not be put in <Windows> (error <n>)." and "rdcuser.sys and rdcuserw.inf are kept with the serial port driver." |
+
+These replace the approved "The serial port driver is unowned or
+unreadable: nothing is changed.", which named no file. Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| Setup, Windows 95, a file of another installation | "<Windows>\SYSTEM\rdcusrpd.vxd from another installation is present; the serial driver was not updated", or the same with rdcusrpd.RD~ |
+| Setup, Windows 95, the package's port driver cannot be read | "<package>\USBDRV\serial\95\rdcusrpd.vxd could not be read: nothing is changed." |
+| Uninstall, Windows 95 | "<Windows>\SYSTEM\rdcusrpd.RD$: removed" and "<Windows>\SYSTEM\rdcusrpd.RD$ could not be removed (error <n>): delete it after the restart." |
+
+## Windows 95 first release, New Hardware Found boxes (issue 0082)
+
+Approved by the maintainers as drafted, with the PS/2 keyboard sentence after the first paragraph, which the maintainers approved as it stands in the guide.
+Changed after the approval, and approved as drafted: step 4 reads "Plug in the device. Each time a **New Hardware Found** box names a device, repeat steps 2 and 3. After an upgrade from an earlier release, this can also be the box for **USB Serial Port (RDC)** with its COM number.", and the sentence "The port of a serial adapter installs without a question." is removed: on the first release an upgraded adapter's port showed the box.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/install-winwdm.md, "First release: the New Hardware Found boxes" | The section and its five steps, as they stand there. |
+| docs/using/serial-ports.md | "On the first release of Windows 95, answer the New Hardware Found boxes." |
+| docs/using/older-systems.md, docs/using/release-notes-0.2.0.0.md, docs/using/readme-0.2.0.0.txt | The known limit: the box must be answered, or no USB device behind the controller works, and where the steps are. |
+
+## F6 and nLite (maintainers: guide only, no MAKEF6)
+
+Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/integrate.txt (after the nLite, NTLite and DISM table), docs/using/integration.md (nLite section) | "Integrating with nLite does not avoid the F6 step on Windows 2000 and XP. On an integrated CD, Windows 2000 stops at the first boot, and on XP the USB keyboard stops working during \"Installing Devices\". Use the F6 floppy with the four files of your Windows CD, or use a PS/2 keyboard and install the drivers after Setup." |
+
+## Windows 2000 and XP serial ports (record 0280)
+
+Approved by the maintainers.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/release-notes-0.2.0.0.md, docs/using/release-notes.md, docs/using/readme-0.2.0.0.txt (plain-text form) | "**Windows 2000 and 32-bit Windows XP, USB serial ports.** The adapter now appears under Multi-port serial adapters, and each COM port under Ports (COM & LPT). Setup installs both and moves adapters from 0.1.9.0 over; a restart may be needed. A port usually keeps its COM number, but check it in Device Manager after the upgrade. For Have Disk, keep `rdcuser2.inf`, `rdcuserc.inf` and `rdcuser.sys` in one folder." |
+| docs/using/serial-ports.md, docs/using/install.md, docs/using/integration.md | The guide passages on the Windows 2000 and 32-bit Windows XP set, as drafted. |
+| Setup, uninstall | "Remove the USB serial adapter in Device Manager and run uninstall again." |
+
+## USB serial chips on Windows NT 3.1 to 4.0 (record 0071, section 9)
+
+Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| `src/wdm/class/rdcuserw.inf` | "WCH CH340 and CH341 USB serial (RDC)", "MCT U232 USB serial (RDC)", "Belkin and Peracom USB serial (RDC)", "ARK3116 USB serial (RDC)", "OTi6858 USB serial (RDC)", "Fintek F81232 USB serial (RDC)", "MosChip USB serial (RDC)" and "Exar USB serial (RDC)" |
+| docs/using/serial-ports.md, docs/using/older-systems.md, release notes and readme Changes line | The chip list on Windows NT 3.1 to 4.0, as drafted. |
+
+## Serial COM numbers of adapters without a serial number
+
+Not approved. The rule is not settled in rdc-usb-function-drivers, so no
+user document here states it. The sentences it can change are "and saves
+it for the adapter" in docs/using/serial-ports.md and docs/using/install.md,
+and "stays with the adapter" in the Windows 98 item of the release notes
+and the readme.
+
+## Cancelled transfers (rdc-usb-core record 0120)
+
+Approved by the maintainers as drafted; the `DRAFT` marker is removed.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/release-notes-0.2.0.0.md, docs/using/release-notes.md, docs/using/readme-0.2.0.0.txt | "**USB 1.1 and 2.0 controllers, cancelled transfers.** A sound or video transfer that was cancelled, or on USB 2.0 controllers a device request that timed out, is no longer reported as completed." |
+
+## Windows 2000 and XP serial wizard, and Windows 95 (record 0280)
+
+Approved by the maintainers as drafted; the `DRAFT` marker is removed
+from each place in `docs/using`. These replace parts of the approved wording above, which
+said that the COM ports install by themselves.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/release-notes-0.2.0.0.md, docs/using/release-notes.md, docs/using/readme-0.2.0.0.txt (plain-text form), in place of "Setup installs both and moves adapters from 0.1.9.0 over; a restart may be needed." | "Setup moves adapters from 0.1.9.0 over; a restart may be needed. Windows may then ask to install each COM port: answer its wizard. A new adapter needs Have Disk." |
+| docs/using/serial-ports.md, install steps 2 to 5 and the upgrade paragraph; docs/using/install.md | The Found New Hardware wizard and the Windows Logo message for each COM port, on a new install and at the upgrade; Setup does not wait for it. |
+| Setup, unticking USB serial ports while an adapter uses an INF | "Remove the USB serial adapter in Device Manager and run Setup again." |
+
+## Windows 2000 serial ports that need no wizard (record 0280)
+
+Approved by the maintainers; it replaces the wording approved above. In the Windows 2000 readings each COM port installed without a wizard.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/serial-ports.md, install step 2, in place of "Windows then opens" and "The port works after you finish its wizard." | "Windows can then open the **Found New Hardware Wizard** for each COM port" and "If it opens, the port works after you finish its wizard." |
+| docs/using/install.md, in place of "Windows then opens the Found New Hardware wizard for each COM port." | "Windows can then open the Found New Hardware wizard for each COM port. If it opens, the port works after you finish its wizard." |
+
+## Staged INF dating on Windows 2000 and XP
+
+Approved by the maintainers as drafted. Setup shows it when a staged INF in the driver store cannot be dated anew for Windows' driver search; the stage fails and the next run retries.
+
+| Place | Approved wording |
+|---|---|
+| Setup, a staged INF whose date cannot be renewed (`%s` is the INF's name, then its store name such as oem3.inf) | "%s (%s) could not be prepared for Windows' driver search." then "Run Setup again." |

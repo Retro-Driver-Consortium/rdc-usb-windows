@@ -3830,6 +3830,49 @@ static char *slurp_squeezed(const char *path)
     return b;
 }
 
+static void test_core43_host_wiring(void)
+{
+    char *own = slurp_squeezed("../msbv/rdcumsbo.c");
+    char *wdm = slurp_squeezed("../wdm/rdcu_hcd_ctl.c");
+    char *ehci = slurp_squeezed("../ehci/rdcu_ehci_pnp.c");
+    char *usbdi = slurp_squeezed("../ehci/usbdi.c");
+    char *adapter = slurp_squeezed("../msbv/adapt/rdcuclad.c");
+
+    CHECK(own != NULL &&
+          strstr(own, "#ifRDCU_CONTRACT_MINOR>=43UL"
+                      "start.Caps=RDCU_CAP_DMA_ZEROED;"
+                      "#elsestart.Caps=0;#endif") != NULL &&
+          strstr(own, "RDCU_CAP_SEGMENT_BOUNDED") == NULL,
+          "Own grants zeroed DMA starting at contract 0.43 and takes the stall window");
+    CHECK(wdm != NULL &&
+          strstr(wdm, "start.Caps=RDCU_CAP_WORK_THREAD|RDCU_CAP_PASS_AT_ONCE|"
+                      "RDCU_CAP_SELECTS_CONFIG;") != NULL &&
+          strstr(wdm, "RDCU_CAP_DMA_ZEROED") == NULL &&
+          strstr(wdm, "RDCU_CAP_SEGMENT_BOUNDED") == NULL,
+          "xHCI WDM leaves the zeroed DMA and bounded segment grants clear");
+    CHECK(ehci != NULL &&
+          strstr(ehci, "start.Caps=RDCU_CAP_WORK_THREAD|RDCU_CAP_INTX_OWNED;") != NULL &&
+          strstr(ehci, "RDCU_CAP_DMA_ZEROED") == NULL &&
+          strstr(ehci, "RDCU_CAP_SEGMENT_BOUNDED") == NULL,
+          "EHCI WDM leaves the zeroed DMA and bounded segment grants clear");
+    CHECK(ehci != NULL && strstr(ehci, "r==RDCU_E_GONE||r==RDCU_E_CANCELLED||h->DmaKept") != NULL,
+          "EHCI WDM does not retry an abandoned line start by polling");
+    CHECK(usbdi != NULL &&
+          strstr(usbdi, "if(P?P->Active!=0:") != NULL &&
+          strstr(usbdi, "r->Pipe->Active++;r->OnWire=1;") != NULL,
+          "EHCI WDM holds each bulk or interrupt pipe until its active submission ends");
+    CHECK(adapter != NULL &&
+          strstr(adapter, "own=(BOOLEAN)(p->Type==AD_EP_ISO||p->Owner==NULL);") != NULL &&
+          strstr(adapter, "if(!own){returnRDCUCL_OK;}r=AdPart(p,s);") != NULL &&
+          strstr(adapter, "if(p->Owner!=NULL||p->QHead==NULL){AdUnlock(p->Host,t);return;}") != NULL,
+          "Own submits and promotes bulk or interrupt transfers only without an active owner");
+    free(adapter);
+    free(usbdi);
+    free(ehci);
+    free(wdm);
+    free(own);
+}
+
 /* Hold both production callers to the shared pacing decision. */
 static void test_quiet_pace_wiring(void)
 {
@@ -4043,7 +4086,14 @@ static void test_contract_host(void)
         present[i] = 1;
         values[i] = 100UL + (RDCU_EHCI_U32)i;
     }
+    out[RDCU_EHCI_SET_ISO_QUEUE_MS] = 0xA5A5A5A5UL;
+    st[RDCU_EHCI_SET_ISO_QUEUE_MS] = RDCU_EHCI_SET_FOUND;
     RdcuEhciStartSettings(values, present, 0x13UL, out, st);
+    CHECK_EQ(RDCU_EHCI_SET_COUNT, 10, "ten contract settings");
+    CHECK_EQ(RDCU_EHCI_SET_VERSION, 5, "contract table version");
+    CHECK_EQ(RDCU_EHCI_SET_ISO_QUEUE_MS, 9, "isochronous queue row index");
+    CHECK_EQ(out[RDCU_EHCI_SET_ISO_QUEUE_MS], 0, "isochronous queue default");
+    CHECK_EQ(st[RDCU_EHCI_SET_ISO_QUEUE_MS], RDCU_EHCI_SET_ABSENT, "isochronous queue absent");
     CHECK_EQ(out[RDCU_EHCI_SET_DEBUG], 4UL, "RdcUsbLogVerbosity 100: level 2, UsbDebugLevel 4");
     CHECK_EQ(out[RDCU_EHCI_SET_VENDOR], 100UL + test_setting_row("RdcUsbVendorConfig"), "RdcUsbVendorConfig's row");
     CHECK_EQ(out[RDCU_EHCI_SET_USB3], 100UL + test_setting_row("RdcUsbUsb3Hubs"), "RdcUsbUsb3Hubs's row");
@@ -4055,6 +4105,8 @@ static void test_contract_host(void)
     CHECK_EQ(out[RDCU_EHCI_SET_XHCI_TIMEOUT], 5000UL, "no row: its default however much is read");
     CHECK_EQ(st[RDCU_EHCI_SET_XHCI_TIMEOUT], RDCU_EHCI_SET_ABSENT, "no row: absent");
     CHECK_EQ(out[RDCU_EHCI_SET_MAX_BUS], 255UL, "RdcUsbMaxPciBus: no row");
+    CHECK_EQ(out[RDCU_EHCI_SET_EXTENDED_TBC], 0, "ETE unused by companions");
+    CHECK_EQ(st[RDCU_EHCI_SET_EXTENDED_TBC], RDCU_EHCI_SET_ABSENT, "ETE absent");
     CHECK_EQ(out[RDCU_EHCI_SET_SMBUS], 0x13UL, "the SMBus answer given");
     CHECK_EQ(st[RDCU_EHCI_SET_SMBUS], RDCU_EHCI_SET_FOUND, "an answer: found");
     RdcuEhciStartSettings(values, present, 0xFFUL, out, st);
@@ -5421,6 +5473,7 @@ int main(void)
     test_door_gate();
     test_door_remove();
     test_quiet_pace_wiring();
+    test_core43_host_wiring();
     test_irq_watch_order();
     test_irq_power_order();
     test_door_init_platform();

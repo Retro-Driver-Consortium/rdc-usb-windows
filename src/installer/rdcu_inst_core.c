@@ -5,6 +5,7 @@
  */
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 #include "rdcu_inst_core.h"
@@ -2665,6 +2666,14 @@ const INST_VALUE instValues[] = {
         NULL,
         NULL
       },
+      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
+      INST_G_CHK, INST_VK_DWORD, 0 },
+    { "RdcUsbXhciExtendedTbc", INST_INF_XHCI, INST_APPLY_ANY_XHCI,
+      0x0UL, 0x3UL,
+      "use extended encoding for all isochronous transfers on supported "
+      "controllers (read at controller start)",
+      NULL, 0,
+      { "off", "on", NULL, NULL, NULL },
       0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
       INST_G_CHK, INST_VK_DWORD, 0 },
     /* Task 50.26 (design record 13 section 6.15.2): the name, the default
@@ -5451,6 +5460,37 @@ int inst_dev_cap_next(int cap, int max)
     return cap * 2;
 }
 
+int inst_dev_room(void **list, int *cap, int count, int first, int max,
+                  size_t size)
+{
+    int next;
+    void *more;
+
+    if (first <= 0 || size == 0) {
+        return -1;
+    }
+    if (count >= max) {
+        return 0;
+    }
+    if (*list != NULL && count < *cap) {
+        return 1;
+    }
+    next = *list == NULL || *cap <= 0 ? (first < max ? first : max) : *cap;
+    while (count >= next) {
+        next = inst_dev_cap_next(next, max);
+    }
+    if ((size_t)next > (size_t)-1 / size) {
+        return -1;
+    }
+    more = realloc(*list, (size_t)next * size);
+    if (more == NULL) {
+        return -1;
+    }
+    *list = more;
+    *cap = next;
+    return 1;
+}
+
 int inst_parent_kind(const char *instanceId, int controller)
 {
     int old;
@@ -5600,7 +5640,9 @@ int inst_remove_rank(const char *instanceId, const char *service,
     /* The connection manager's own children (the network adapter,
      * XHCICM\TBNET, record 35 section 6.1), bound or not: before the NHI,
      * so one whose install failed is not left behind (section 9.5). */
-    if (inst_cm_child_id(instanceId)) {
+    if (inst_cm_child_id(instanceId) ||
+        (inst_starts(instanceId, "RDCUSER\\PORT\\") &&
+         service != NULL && inst_eq(service, "rdcusrpd"))) {
         return 0;
     }
     if (base == 4) {
@@ -7711,8 +7753,10 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcumidi.inf", { "USBDRV\\midi\\98-me\\rdcumidi.inf", "USBDRV\\midi\\nt-x86\\rdcumidi.inf", "USBDRV\\midi\\nt-x64\\rdcumidi.inf" } },
     { "rdcumidi.cat", { NULL, NULL, "USBDRV\\midi\\nt-x64\\rdcumidi.cat" } },
     { "rdcuprn.inf", { "USBDRV\\printer\\98-me\\rdcuprn.inf", NULL, NULL } },
+    { "rdcusrpd.vxd", { "USBDRV\\serial\\98-me\\rdcusrpd.vxd", NULL, NULL, "USBDRV\\serial\\95\\rdcusrpd.vxd" } },
     { "rdcuser9.inf", { "USBDRV\\serial\\98-me\\rdcuser9.inf", NULL, NULL } },
     { "rdcuser2.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuser2.inf", NULL } },
+    { "rdcuserc.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuserc.inf", NULL } },
     { "rdcurtsm.inf", { "USBDRV\\storage\\98-me\\rdcurtsm.inf", NULL, NULL } },
     { "USBDRV\\storage\\98-me\\rdcumsc.sys", { "USBDRV\\storage\\98-me\\rdcumsc.sys", NULL, NULL } },
     { "rdcuaud.inf", { "USBDRV\\audio\\98-me\\rdcuaud.inf", "USBDRV\\audio\\nt-x86\\rdcuaud.inf", "USBDRV\\audio\\nt-x64\\rdcuaud.inf" } },
@@ -10099,7 +10143,8 @@ static const char *const instPrnmonShipped[] = {
     "e70615a2ef52e3143763424d656418aae6046323a8976cd19baa15cdcac7a223",
     "7d2fc294d7371e206317df059f62842278a089980413d18adf8a53b8a219d8d7",
     "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a",
-    "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d"
+    "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d",
+    "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04"
 };
 
 int inst_prnmon_shipped(const char *hash)
@@ -12033,12 +12078,45 @@ int inst_name_visit(int uninstall, int present)
 }
 
 int inst_name_action(int ours, const char *canon, const char *current,
-                     const char *recorded, int *record)
+                     const char *recorded, int x98State,
+                     const char *x98Recorded, int *record)
 {
+    static const char prefix[] = "xHCI98 USB 3 Controller (";
+    static const char brand[] = "xHCI98 ";
+    static const char suffix[] = " (RDC)";
     int mine = recorded != NULL && current[0] != '\0' &&
                strcmp(current, recorded) == 0;
 
     *record = 0;
+    if (x98State != INST_NAME_X98_OFF) {
+        size_t n = strlen(current);
+        int legacy = 0;
+
+        if (ours && recorded == NULL && n != 0 &&
+            (canon == NULL || strcmp(current, canon) != 0)) {
+            if (x98State == INST_NAME_X98_READ) {
+                legacy = strcmp(current, x98Recorded) == 0;
+            } else if (x98State == INST_NAME_X98_ABSENT) {
+                legacy = n > sizeof(prefix) &&
+                         memcmp(current, prefix, sizeof(prefix) - 1) == 0 &&
+                         current[n - 1] == ')';
+            } else if (x98State == INST_NAME_X98_ABSENT_EXACT && canon != NULL) {
+                size_t len = strlen(canon);
+                size_t brandLen = sizeof(brand) - 1;
+                size_t suffixLen = sizeof(suffix) - 1;
+
+                legacy = len > suffixLen && n == brandLen + len - suffixLen &&
+                         strcmp(canon + len - suffixLen, suffix) == 0 &&
+                         memcmp(current, brand, brandLen) == 0 &&
+                         memcmp(current + brandLen, canon, len - suffixLen) == 0;
+            }
+        }
+        if (legacy) {
+            *record = canon != NULL;
+            return canon != NULL ? INST_NAME_SET : INST_NAME_CLEAR;
+        }
+        return INST_NAME_NONE;
+    }
     if (ours && canon != NULL) {
         if (current[0] == '\0' || mine || strcmp(current, canon) == 0) {
             *record = 1;

@@ -1,29 +1,46 @@
 # Settings of the USB 2.0 controller driver for Windows 98 SE, ME, 2000 and XP
 
-<!-- The download carries a plain-text form of this page, SETTINGS.TXT, at its root
-(source: docs/using/settings.txt, made from settings.md and settings-ehci.md by scripts/md2txt.py).
-Keep them in step: run python scripts/md2txt.py --root . --out docs/using/settings.txt after changing either. -->
-
-The maintainers approved the settings wording. Every name below except `RdcUsbHubMultiTt`, `RdcUsbLogVerbosity`, `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` is one decided earlier for the Windows NT 3.1 to 4.0 driver `rdcuusb.sys` (since retired), with the same meaning; `RdcUsbHubMultiTt`, and its default `0`, were decided by the maintainers for the hub logic this driver shares with the project's other drivers; `RdcUsbLogVerbosity` is the logging level every driver of this project reads on one scale (maintainers), in place of the `RdcUsbDebugLevel` this driver read before, which it no longer reads; `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` have the names and meanings decided for `rdcuxhci.sys`.
+<!-- The shipped SETTINGS.TXT comes from settings-download.txt.
+settings.txt is the generated plain-text form of settings.md and settings-ehci.md. -->
 
 Every registry setting the USB 2.0 (EHCI) controller driver, `rdcuehci.sys`, reads: where it is, its default, and what it does.
 
+The hub logic is shared with the other drivers. `RdcUsbHubMultiTt` defaults to `0`. All drivers use the same scale for `RdcUsbLogVerbosity`. `rdcuehci.sys` does not read `RdcUsbDebugLevel`. `RdcUsbForceBulkOnly` and `RdcUsbBulkOnlyOwnId` have the same meanings as in `rdcuxhci.sys`.
+
 ## Where the values are
 
-Each value is a `DWORD`. Windows 95's setup has no `DWORD` type, so on Windows 95 under rdc-winwdm the INF writes each value as four bytes of binary, the lowest byte first (`01 00 00 00` for 1); the driver reads four bytes of binary as the `DWORD` they hold, on every system. The driver reads `RdcUsbLogVerbosity` from key 2 below first, then key 1, as the USB 3 controller driver reads it, so that a value set for every controller wins. It reads each other value from the first of these keys that holds it:
+Each value is a `DWORD`. Windows 95's setup has no `DWORD` type, so on Windows 95 under rdc-winwdm the INF writes each value as four bytes of binary, the lowest byte first (`01 00 00 00` for 1); the driver reads four bytes of binary as the `DWORD` they hold, on every system.
+
+The driver reads `RdcUsbLogVerbosity` from key 2 below first, then key 1, as the USB 3 controller driver reads it, so that a value set for every controller wins. It reads each other value from the first of these keys that holds it:
 
 | Order | Key |
 |---|---|
 | 1 | The controller's driver key (on Windows 98 SE and ME under `HKLM\System\CurrentControlSet\Services\Class\USB`, on Windows 2000 and XP under `HKLM\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}`), the key Device Manager's driver belongs to |
 | 2 | `HKLM\System\CurrentControlSet\Services\RdcUsb`, the key whose values apply to every controller, which the USB 3 controller driver also reads (see the [USB 3 settings section](settings.md)) |
 
-For every value but `RdcUsbLogVerbosity`, a usable number in the driver key, a `DWORD` or four bytes of binary, wins; the `RdcUsb` key's is the fallback where the driver key holds none; a value that neither key holds as a number keeps its default. The driver reads the values each time a controller starts: disable and enable the controller in Device Manager, or restart Windows, after changing one. Each controller keeps the values it read at its own start, from its own driver key or, where that holds no usable number, the machine-wide fallback, so two controllers may run with different values; the logging level alone is one for all the driver's controllers, and the controller started last sets it.
+For every value but `RdcUsbLogVerbosity`, a usable number in the driver key, a `DWORD` or four bytes of binary, wins; the `RdcUsb` key's is the fallback where the driver key holds none; a value that neither key holds as a number keeps its default.
 
-The installation (`rdcuehci.inf`) writes every driver setting below but `RdcUsbEhciSystemOwn` at the installation value shown in the controller's driver key, so each one is already there, ready to change. Because the driver key comes first, a value set in the `RdcUsb` key takes effect only for a controller whose driver key holds no usable number for it (delete the value there); `RdcUsbLogVerbosity` alone takes effect from the `RdcUsb` key at once. `RdcUsbEhciSystemOwn` is written by the installer, not by the installation, into the service key `HKLM\System\CurrentControlSet\Services\rdcuehci`, and the driver reads it from there.
+The driver reads the values each time a controller starts: disable and enable the controller in Device Manager, or restart Windows, after changing one.
+
+Each controller keeps the values it read at its own start, from its own driver key or, where that holds no usable number, the machine-wide fallback, so two controllers may run with different values; the logging level alone is one for all the driver's controllers, and the controller started last sets it.
+
+The installation (`rdcuehci.inf`) writes every driver setting below but `RdcUsbEhciSystemOwn` at the installation value shown in the controller's driver key, so each one is already there, ready to change.
+
+Because the driver key comes first, a value set in the `RdcUsb` key takes effect only for a controller whose driver key holds no usable number for it (delete the value there); `RdcUsbLogVerbosity` alone takes effect from the `RdcUsb` key at once.
+
+`RdcUsbEhciSystemOwn` is written by the installer, not by the installation, into the service key `HKLM\System\CurrentControlSet\Services\rdcuehci`, and the driver reads it from there. The Tree includes this marker in both reports.
 
 ## The driver's settings
 
-The USB Tree's Settings window shows these values, all but `RdcUsbEhciSystemOwn` and `RdcUsbLogVerbosity`, on its "USB 2.0 and 1.1" tab, which is shown where `rdcuehci.sys` runs a controller (not on Windows NT 3.5 to 4.0, where the Tree does not find the driver keys, nor on NT 3.1, where this version of the Tree does not start). The tab reads each value from each controller's driver key, and from the `RdcUsb` key where the driver key holds no usable number for it, and writes only the driver keys, a changed value as a `DWORD`; `RdcUsbLogVerbosity` is set in the Logging level window.
+Settings and `/set` write each controller's driver key on Windows 95,
+98 SE, ME, 2000 and XP. On NT 3.1 to 4.0 a complete host walk with
+no controller bound to `rdcuehci` permits an ordinary write to the
+machine-wide `Services\RdcUsb` fallback. Tree refuses the edit if
+a live controller key is unresolved or the host can replay defaults
+over its key. A controller's usable value wins over the fallback.
+Logging level writes the machine-wide `RdcUsbLogVerbosity`, which
+takes precedence. Both sources and the effective reading are saved
+in the reports.
 
 | Value | What it does | Installation value |
 |---|---|---|
@@ -36,9 +53,13 @@ The USB Tree's Settings window shows these values, all but `RdcUsbEhciSystemOwn`
 | `RdcUsbInterruptMode` | `rdcuehci.sys` offers three values. `0` is automatic and uses the default for the controller type. `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable. `2` polls every controller. The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`. Polling continues alongside the line as a backup. Read at the controller's start | `0` |
 | `RdcUsbForceBulkOnly` | Which transport a drive that offers both uses: `0` UAS wherever the drive offers it; `1` Bulk-Only (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0; Windows' own `usbstor.sys` where available). A UAS-only drive stays on UAS either way. Absent is `1`, which is what Windows' text-mode Setup sees. Read at the controller's start: disable and enable the controller, or restart Windows, after a change | The installation writes `0` on Windows 98 SE, ME, 2000 and XP, and on Windows 95 and NT 3.1 to 4.0, where a UAS drive is served by `rdcumsc.sys` |
 | `RdcUsbBulkOnlyOwnId` | A drive that offers both UAS and Bulk-Only and is used as Bulk-Only (with `RdcUsbForceBulkOnly` set) gets a Device Manager entry of its own for Bulk-Only, apart from its UAS entry, so Windows installs the Bulk-Only driver there (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0); `0` gives the drive one entry. Absent is `1`. Read at the controller's start: disable and enable the controller, or restart Windows, after a change | The installation writes `1` on Windows 98 SE, ME, 2000 and XP, and on Windows 95 and NT 3.1 to 4.0 |
-| `RdcUsbEhciSystemOwn` | A record the installer writes, not the installation, at each of its runs: `1` where its reading found the system's own EHCI driver (the system INF names `PCI\CC_0C0320` with the service `usbehci`); `0` otherwise. The driver reads it at each start and, at `1`, logs once that Windows' own EHCI driver is now installed. A value that is missing or not a `DWORD` reads as `0` | absent |
+| `RdcUsbEhciSystemOwn` | A record the installer writes, not the installation, at each of its runs: `1` where its reading found the system's own EHCI driver (the system INF names `PCI\CC_0C0320` with the service `usbehci`); `0` otherwise. The driver reads it at each start and, at `1`, logs once that Windows' own EHCI driver is now installed. A missing value or a value other than a `DWORD` or four bytes of `REG_BINARY` reads as `0` | absent |
 
-The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI. In automatic mode each bound controller prefers its interrupt line. It polls if Windows grants no usable line, the connection fails, or the controller refuses to enable it. A machine-wide `RdcUsbInterruptMode` value has no effect on an `rdcuehci.sys` controller while its installed driver-key value is present. In Tree, `/set ehci:RdcUsbInterruptMode=default` writes `0` to the controller driver key.
+The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI.
+
+In automatic mode each bound controller prefers its interrupt line. It polls if Windows grants no usable line, the connection fails, or the controller refuses to enable it.
+
+A machine-wide `RdcUsbInterruptMode` value has no effect on an `rdcuehci.sys` controller while its installed driver-key value is present. In Tree, `/set ehci:RdcUsbInterruptMode=default` writes `0` to the controller driver key.
 
 0: if Windows grants a line that cannot be connected, the controller is polled; 1: the start fails instead. If the core fails to start with a connected line, mode 0 can retry in polling mode. Mode 1 fails the start.
 
@@ -56,7 +77,9 @@ The driver writes its log to the kernel debugger.
 
 ## What the driver leaves to Windows
 
-On Windows 98 SE, ME, 2000 and XP, the companion USB 1.1 controllers (UHCI or OHCI) of each USB 2.0 controller keep Windows' own drivers. A full- or low-speed device, a keyboard or a mouse, plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there. A controller with no companions serves only high-speed devices: a full- or low-speed device on one of its ports is logged and not served.
+On Windows 98 SE, ME, 2000 and XP, the companion USB 1.1 controllers (UHCI or OHCI) of each USB 2.0 controller keep Windows' own drivers. A full- or low-speed device, a keyboard or a mouse, plugged into a port of the USB 2.0 controller is handed to its companion and runs on Windows' own driver there.
+
+A controller with no companions serves only high-speed devices: a full- or low-speed device on one of its ports is logged and not served.
 
 ## The test build's values
 

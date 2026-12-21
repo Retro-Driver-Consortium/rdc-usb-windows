@@ -111,7 +111,7 @@ def check(single, original, text, screen_exists):
                           "when the first logon-launched step looked")
     elif variant == "setup":
         log = text("SETEARLY.LOG")
-        if single.get("early_setup_exit") != 1 or "let the removal finish" not in log:
+        if single.get("early_setup_exit") != 1 or "wait for the removal to finish" not in log:
             return False, f"Setup before the finish was not refused (exit {single.get('early_setup_exit')})"
         if single.get("reinstall_exit") not in (0, 3):
             return False, f"the reinstall after the finish ended {single.get('reinstall_exit')}"

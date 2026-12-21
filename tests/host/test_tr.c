@@ -7181,6 +7181,29 @@ static void ej_unit_run(HWND owner, int u, int fromTray)
 #undef calloc
 #undef malloc
 
+static void xhci_display_name(void)
+{
+    DNODE d;
+
+    memset(&d, 0, sizeof(d));
+    d.IsXhci = 1;
+    strcpy(d.Friendly, "My USB controller");
+    strcpy(d.Desc, "USB 3 Controller (RDC)");
+    strcpy(d.Canon, "USB 3 Controller (ASMedia ASM1042) (RDC)");
+    strcpy(d.Hw, "PCI\\VEN_1B21&DEV_1042");
+    CHECK(strcmp(dn_name(&d), d.Friendly) == 0,
+          "xHCI label uses the devnode's FriendlyName first");
+    d.Friendly[0] = '\0';
+    CHECK(strcmp(dn_name(&d), d.Desc) == 0,
+          "xHCI label falls back to DeviceDesc before the table name");
+    d.Desc[0] = '\0';
+    CHECK(strcmp(dn_name(&d), d.Hw) == 0,
+          "xHCI label falls back to the hardware ID");
+    d.IsXhci = 0;
+    CHECK(strcmp(dn_name(&d), d.Canon) == 0,
+          "other devices retain the canonical name preference");
+}
+
 static void ej_reset(int nt)
 {
     CHECK(!ejHeapLive, "previous stop released its heap");
@@ -7531,6 +7554,7 @@ static void test_snap_share_mode(void)
 int main(void)
 {
     RdcuHostNoDialogs();
+    xhci_display_name();
     {
     test_snap_share_mode();
     test_early_tree();

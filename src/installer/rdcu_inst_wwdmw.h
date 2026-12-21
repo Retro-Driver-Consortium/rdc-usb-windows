@@ -13,4 +13,9 @@
  * written. WWDM_SYS_NONE: WWDM_FOUND, msg and log left as they are. */
 int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap);
 
+/* 1 when the installed rdc-winwdm can serve USB serial ports on Windows 95;
+ * 0 for an earlier one, and where its version is absent or not read. text
+ * (cap bytes) is the version, empty when not read. */
+int inst_wwdm_serial_95(char *text, size_t cap);
+
 #endif

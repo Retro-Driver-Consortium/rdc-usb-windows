@@ -264,7 +264,9 @@ int rdcuk_driver(RDCUK_OUT *keys, RDCUK_OUT *cfg, const NTI_DRV *d, char *why, s
         return bad(why, cap, "a hardware id or image name the list cannot hold, driver ", d->Name);
     }
     if (!key_line(keys, path, cfgKey, sizeof(cfgKey)) || !value_sz(keys, cfg, cfgKey, "ImagePath", 0, image) ||
-        !value_multi(keys, cfg, cfgKey, "HardwareIds", (const unsigned char *)ids, (unsigned long)idSize)) {
+        !value_multi(keys, cfg, cfgKey, "HardwareIds", (const unsigned char *)ids, (unsigned long)idSize) ||
+        (d->HidPollMs != 0 && !value_dword(keys, cfg, cfgKey, "RdcUsbHidPollMs",
+                                           d->HidPollMs))) {
         free(ids);
         return bad(why, cap, "the output is too long at ", d->Name);
     }

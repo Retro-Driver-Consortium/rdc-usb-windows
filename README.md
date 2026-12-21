@@ -124,6 +124,8 @@ The 32-bit floppy offers two choices. Both load the same USB 3 controller driver
 
 The 64-bit floppy has one choice and needs no extra files.
 
+On Windows 95, USB serial ports need rdc-winwdm 1.6 or later.
+
 ## Important registry settings
 
 Change settings in the RDC USB Tree (View > Settings...).
@@ -145,7 +147,7 @@ The most important values:
 |---|---|---|---|
 | `RdcUsbLogVerbosity` | The USB 3 and USB 2.0 drivers' log level, read by the USB Tree | `0` off, `1` log, `2` adds kernel addresses, for a maintainer's report | `1` |
 | `RdcUsbLogDebugView` | Sends the USB 3 driver's log to DebugView as well | `0`, `1` | `0` |
-| `RdcUsbInterruptMode` | How the controller's events arrive. The USB 3 driver and the USB 2.0 driver take `0`, `1` and `2`; the USB 3 driver also takes `3` (a message-signalled interrupt only, Vista and 7) and `4` (an unsupported test feature, leave it) | `0` automatic: the interrupt line, and polling where the line is missing or cannot be connected; `1` the interrupt line only, and a controller with no usable line fails to start (Code 10); `2` always poll | `0` |
+| `RdcUsbInterruptMode` | How the controller's events arrive. The USB 3 driver and the USB 2.0 driver take `0`, `1` and `2`; the USB 3 driver also takes `3` (a message-signalled interrupt only, Vista and 7) and `4` (MSI on 2K/XP, NT3.1-4) | `0` automatic: the interrupt line, and polling where the line is missing or cannot be connected; `1` the interrupt line only, and a controller with no usable line fails to start (Code 10); `2` always poll | `0` |
 | `RdcUsbSelectiveSuspend` | `1` suspends idle devices when Windows asks | `0`, `1` | `0` |
 | `RdcUsbResumeKeep` | `1` keeps a drive on a root port, with its drive letter and open files, across standby or hibernation that starts the controller afresh; `0` removes it and finds it again | `0`, `1` | `1` |
 | `RdcUsbMaxTransferKB` | The largest UAS command, in KiB (a multiple of 4) | `64` to `2048` | `1024` |
@@ -199,7 +201,7 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 - NT 3.1 to 3.51, USB disk at startup: when rdc-winwdm's host starts with Windows, a USB disk attached while Windows starts does not get a drive letter. Plug the disk in after Windows has started.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 
-The full list is in the [0.1.9.0 release notes](docs/using/release-notes-0.1.9.0.md#known-limits).
+The full list is in the [0.2.0.0 release notes](docs/using/release-notes-0.2.0.0.md#known-limits).
 
 ## Architecture
 

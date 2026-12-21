@@ -38,6 +38,138 @@
       "note": "Mounted BOT and function drivers"
     },
     {
+      "id": "me-upg",
+      "required": false,
+      "explicit_only": true,
+      "when_previous": true,
+      "os": "me",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "me-upg"
+      ],
+      "bases": [
+        "winme-stock-base.qcow2"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Mounted BOT and function drivers"
+    },
+    {
+      "id": "98fe-upg",
+      "required": false,
+      "explicit_only": true,
+      "when_previous": true,
+      "os": "98fe",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "98fe-upg"
+      ],
+      "bases": [
+        "w98fe-pci.img"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Serial VCOMM open and uninstall"
+    },
+    {
+      "id": "95rtm-upg",
+      "required": false,
+      "explicit_only": true,
+      "when_previous": true,
+      "os": "95rtm",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "95rtm-upg"
+      ],
+      "bases": [
+        "win95-rtm-first.img"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Serial VCOMM open and uninstall"
+    },
+    {
+      "id": "95osr2-upg",
+      "required": false,
+      "explicit_only": true,
+      "when_previous": true,
+      "os": "95osr2",
+      "machine": "remote-tcg",
+      "controller": "xhci",
+      "kind": "windows",
+      "max_minutes": 180,
+      "wrapper": "leg.ps1",
+      "args": [
+        "95osr2-upg"
+      ],
+      "bases": [
+        "dos-win95-osr2.img"
+      ],
+      "needs": [
+        "candidate",
+        "previous"
+      ],
+      "allowed_flakes": [
+        "FLAKE-0031"
+      ],
+      "required_checks": [
+        "previous-installed",
+        "candidate-setup-exit",
+        "old-drivers-replaced",
+        "devices-work-after",
+        "no-leftover-bindings"
+      ],
+      "note": "Serial VCOMM open and uninstall"
+    },
+    {
       "id": "98se-uas",
       "required": true,
       "when_previous": true,
@@ -100,7 +232,7 @@
         "devices-work-after",
         "no-leftover-bindings"
       ],
-      "note": "Controller, BOT, MIDI, CDC, UAS and gamepad"
+      "note": "Controller, BOT, MIDI, CDC, UAS, gamepad and FTDI serial"
     },
     {
       "id": "7x64-uas",

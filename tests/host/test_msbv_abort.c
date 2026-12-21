@@ -62,16 +62,27 @@ static void Unexpected(void)
 
 /* Other entry points in the included adapter are outside this fixture. */
 RDCU_U32 RdcuXferCancelRequest(RDCU_PIPE *pipe) { Unexpected(); return 0; }
-RDCU_STATUS RdcuPipeClose(RDCU_PIPE *pipe) { Unexpected(); return RDCU_E_IO; }
+static ULONG IsoLimit, IsoCloses, LiveAllocs;
+static int IsoPipe;
+
+RDCU_STATUS RdcuPipeClose(RDCU_PIPE *pipe)
+{
+    CHECK(pipe == (RDCU_PIPE *)&IsoPipe && IsoLimit != 0);
+    IsoCloses++;
+    return RDCU_OK;
+}
 RDCU_STATUS RdcuPipeOpen(RDCU_DEV *dev, const RDCU_U8 *ep, RDCU_PIPE **pipe)
 {
-    Unexpected();
-    return RDCU_E_IO;
+    (void)dev;
+    CHECK(ep[3] == AD_EP_ISO && IsoLimit != 0);
+    *pipe = (RDCU_PIPE *)&IsoPipe;
+    return RDCU_OK;
 }
 RDCU_STATUS RdcuPipeIsoInfo(RDCU_PIPE *pipe, RDCU_ISO_INFO *info)
 {
-    Unexpected();
-    return RDCU_E_IO;
+    CHECK(pipe == (RDCU_PIPE *)&IsoPipe && IsoLimit != 0);
+    info->MaxPackets = IsoLimit;
+    return RDCU_OK;
 }
 RDCU_STATUS RdcuDevInfo(RDCU_DEV *dev, RDCU_DEV_INFO *info)
 {
@@ -97,15 +108,37 @@ RDCU_U32 RdcuDevControlData(RDCU_DEV *dev, void *buffer, RDCU_U32 max)
     return 0;
 }
 RDCU_STATUS RdcuCtlFrame(RDCU_CTL *ctl, RDCU_FRAME *now) { Unexpected(); return RDCU_E_IO; }
-void *RdcuSvcMemAlloc(RDCU_SIZE size) { Unexpected(); return NULL; }
-void RdcuSvcMemFree(void *p) { Unexpected(); }
+void *RdcuSvcMemAlloc(RDCU_SIZE size)
+{
+    void *p = calloc(1, size);
+
+    CHECK(IsoLimit != 0 && p != NULL);
+    if (p != NULL) LiveAllocs++;
+    return p;
+}
+void RdcuSvcMemFree(void *p)
+{
+    if (p != NULL) {
+        CHECK(LiveAllocs != 0);
+        LiveAllocs--;
+        free(p);
+    }
+}
 void *RdcuSvcDmaAlloc(RDCU_HOST *host, RDCU_SIZE size, RDCU_SIZE align,
                       RDCU_SIZE boundary, RDCU_DEVADDR *devaddr)
 {
-    Unexpected();
-    return NULL;
+    (void)host;
+    (void)align;
+    (void)boundary;
+    *devaddr = 0x1000;
+    return RdcuSvcMemAlloc(size);
 }
-void RdcuSvcDmaFree(RDCU_HOST *host, void *p, RDCU_SIZE size) { Unexpected(); }
+void RdcuSvcDmaFree(RDCU_HOST *host, void *p, RDCU_SIZE size)
+{
+    (void)host;
+    (void)size;
+    RdcuSvcMemFree(p);
+}
 RDCU_U32 RdcuSvcClockMs(void) { Unexpected(); return 0; }
 RDCU_BOOL RdcuSvcLogLine(const char *text) { Unexpected(); return RDCU_FALSE; }
 void RdcuSvcEventInit(RDCU_HOST *host, RDCU_EVENT *ev, RDCU_U32 kind) { Unexpected(); }
@@ -192,11 +225,73 @@ static void FailedAbort(RDCUCL_STATUS (*operation)(RDCUCL_PIPE *),
     CHECK(RdcuClXferSubmit(&xfer) == RDCUCL_E_REFUSED);
 }
 
+static void FixedIsoOpen(ULONG limit)
+{
+    static const UCHAR config[] = {
+        9, 2, 25, 0, 1, 1, 0, 0x80, 50,
+        9, 4, 0, 0, 1, 1, 0, 0, 0,
+        7, 5, 0x81, 1, 0, 4, 1
+    };
+    AD_UDEV device;
+    RDCUCL_DEV function;
+    RDCUCL_PIPE_CAPS caps;
+    RDCUCL_PIPE *pipe;
+
+    memset(&device, 0, sizeof(device));
+    memset(&function, 0, sizeof(function));
+    memset(&caps, 0, sizeof(caps));
+    device.Config = config;
+    device.ConfigLength = sizeof(config);
+    function.U = &device;
+    function.Magic = AD_DEV_MAGIC;
+    function.Mask[0] = 1;
+    caps.Transfers = 1;
+    caps.MaxLength = 65536;
+    caps.MaxPackets = IsoLimit = limit;
+    IsoCloses = 0;
+    CHECK(RdcuClPipeOpen(&function, config + 18, &caps, &pipe) == RDCUCL_OK);
+    CHECK(pipe != NULL && pipe->MaxPackets == limit && pipe->Slots[0].Iso != NULL);
+    if (pipe != NULL) {
+        AdFreePipe(pipe);
+        function.Pipes = NULL;
+    }
+    CHECK(LiveAllocs == 0 && IsoCloses == 0);
+    caps.MaxPackets++;
+    CHECK(RdcuClPipeOpen(&function, config + 18, &caps, &pipe) == RDCUCL_E_PARAM);
+    CHECK(pipe == NULL && LiveAllocs == 0 && IsoCloses == 1);
+    IsoLimit = 0;
+}
+
+#include "test_msbv_settings.inc"
+
+static void TestSettings(void)
+{
+    RDCU_SETTING rows[RDCU_SET_COUNT];
+    RDCU_SETTING *ete = &rows[RDCU_SET_XHCI_EXTENDED_TBC];
+
+    RDCU_SETTING *queue = &rows[RDCU_SET_ISO_QUEUE_MS];
+
+    queue->Id = 0;
+    queue->Value = 1;
+    queue->State = RDCU_SET_FOUND;
+    RdcuMsBhSettings(rows);
+    CHECK(RDCU_SET_COUNT == 10 && RDCU_SET_TABLE_VERSION == 5);
+    CHECK(ete->Id == 8 && ete->State == RDCU_SET_ABSENT && ete->Value == 0);
+    CHECK(queue->Id == 9 && queue->State == RDCU_SET_ABSENT && queue->Value == 0);
+}
+
 int main(void)
 {
     FailedAbort(RdcuClPipeCancel, RDCU_FALSE);
     FailedAbort(RdcuClPipeReset, RDCU_FALSE);
     FailedAbort(RdcuClPipeCancel, RDCU_TRUE);
+    TestSettings();
+    FixedIsoOpen(62);
+    FixedIsoOpen(112);
+    /* The 64 KiB unstaged pool, legacy page and wide page counts. */
+    FixedIsoOpen(2);
+    FixedIsoOpen(5);
+    FixedIsoOpen(29);
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

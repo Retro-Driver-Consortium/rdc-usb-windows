@@ -184,8 +184,8 @@ Basic drivers stay flat in `98-me\`, `nt-x86\` or `nt-x64\`, beside `rdcuxhci.in
 | `USBDRV\gamepad\nt-x64\` | `rdcupadx.inf`, `rdcupad.sys`, `rdcupad.cat` |
 | `USBDRV\midi\98-me\`, `USBDRV\midi\nt-x86\` | `rdcumidi.inf`, `rdcumidi.sys` |
 | `USBDRV\midi\nt-x64\` | `rdcumidi.inf`, `rdcumidi.sys`, `rdcumidi.cat` |
-| `USBDRV\serial\98-me\` | `rdcuser9.inf`, `rdcuser.sys` |
-| `USBDRV\serial\nt-x86\` | `rdcuser2.inf`, `rdcuser.sys` |
+| `USBDRV\serial\98-me\` | `rdcuser9.inf`, `rdcuser.sys`, and from 0.2.0.0 `rdcusrpd.vxd` |
+| `USBDRV\serial\nt-x86\` | `rdcuser2.inf`, `rdcuser.sys`, and from 0.2.0.0 `rdcuserc.inf` |
 | `USBDRV\ptp\98-me\` | `rdcuptpm.inf` |
 | `USBDRV\cdc\nt-x86\` | `rdcucdc.inf`, manufacturer's `rdcucdcm.inf` |
 | `USBDRV\cdc\nt-x64\` | `rdcucdc.inf` |

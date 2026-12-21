@@ -6,6 +6,7 @@ import io
 from itertools import product
 import json
 from dataclasses import replace
+import ntpath
 import os
 from pathlib import Path
 import shutil
@@ -30,7 +31,9 @@ from legs_x98 import PREMISE
 from make_newmodel_previous import make_previous
 from package_input import Package, certificate_thumbprint, digest, file_sha, plan_warnings
 from profiles import (NEW_MODEL, NEW_MODEL_FLAG, disks, drivers, new_model_enabled,
-                      previous_bindings, previous_route, setup_options)
+                      previous_bindings, previous_route, replacement_files, serial_port_image,
+                      setup_options, HOSTED_SERIAL_PORT_IMAGE, SERIAL_PORT_IMAGE,
+                      XP_SERIAL_CHILD, xp_serial_split)
 from wizard import XPWatcher
 from suite_load import load_suite
 
@@ -61,6 +64,11 @@ def make_archive(path, rows, version, include_cert, same_image=False, qemu_image
         for row in rows:
             if row.inf:
                 files[row.inf] = f"[Version]\r\nDriverVer=01/01/2000,{version}\r\n".encode("ascii")
+                if row == XP_SERIAL_CHILD:
+                    files[row.inf] += b"Class=Ports\r\n"
+                if row.role == "serial" and row.inf.endswith("/rdcuser2.inf"):
+                    klass = b"MultiPortSerial" if XP_SERIAL_CHILD in rows else b"Ports"
+                    files[row.inf] += b"Class=" + klass + b"\r\n"
                 if row.role in ("uas", "uas-bridge") and "98-me/" in row.inf:
                     files[row.inf] = (FIXTURES / "9x-media.inf").read_bytes().replace(
                         b"VERSION", f"01/01/2000,{version}".encode("ascii"))
@@ -94,8 +102,11 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
     rows = drivers(name)
     prev, cand = root / "previous.zip", root / "candidate.zip"
     old_rows = [legacy_uas(row) for row in rows] if legacy_previous else rows
-    files_a = make_archive(prev, old_rows, "1.0.0.0", name == "7x64-uas")
-    files_b = make_archive(cand, rows, "1.0.0.0" if mutation == "same-files" else "2.0.0.0",
+    previous_version = "0.1.9.0" if name == "xp-upg" and mutation == "same-files" else "1.0.0.0"
+    files_a = make_archive(prev, old_rows, previous_version, name == "7x64-uas")
+    xp_serial = name == "xp-upg" and mutation != "same-files"
+    final_rows = rows + [XP_SERIAL_CHILD] if xp_serial and mutation != "xp-serial-missing-inf" else rows
+    files_b = make_archive(cand, final_rows, previous_version if mutation == "same-files" else "2.0.0.0",
                            name == "7x64-uas", same_image=mutation == "same-image",
                            qemu_image=mutation.startswith("qemu-"), mixed_image=mutation == "mixed-flavours",
                            inf_overrides=candidate_infs)
@@ -122,6 +133,14 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
             write(logs / artifact, f"Cert Hash(sha1): {thumb}\n")
         final += "".join(f"UPG exit {artifact} 0\n" for artifact in
                          ("TESTMODE.TXT", "FDROOT.TXT", "FDPUB.TXT"))
+    if xp_serial:
+        parent = next(row.instance for row in rows if row.role == "serial") + r"\fixture"
+        child = XP_SERIAL_CHILD.instance + r"\fixture"
+        final += (FIXTURES / "xp-serial-final.txt").read_text(encoding="ascii").format(parent=parent, child=child)
+        write(root / "serial-uninstall.log", "UPG exit REMOVE.OUT 3\n")
+        write(logs / "REMOVE.LOG",
+              "The staged oem2.inf (rdcuserc.inf) is left: Windows did not uninstall it (error "
+              "0xE000023D); a device may be installed from it.\nexit 3\n")
     write(root / "serial-final.log", final)
     write(root / "serial-baseline.log", "UPG done fixture-baseline\n")
     write(root / "keyboard.txt", "abcdefghijkl\n")
@@ -132,7 +151,7 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
         c_lines.append(f"{role}\t{'G' if role == 'uas' else 'F'}\t1\n")
         (logs / ("C" + role[0].upper() + ".BIN")).write_bytes(challenge)
     write(logs / "CDISK.TXT", "".join(c_lines))
-    for tag, files, bound_rows in (("A", files_a, old_rows), ("B", files_b, rows)):
+    for tag, files, bound_rows in (("A", files_a, old_rows), ("B", files_b, final_rows)):
         records = []
         for index, row in enumerate(bound_rows):
             if tag == "A" and mutation == "previous-unbound":
@@ -164,8 +183,9 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
                                (mutation == "old-bridge" and row.role == "uas-bridge")):
                 data = files_a[row.image]
             (logs / sysfile).write_bytes(data)
+            inf_path = r"C:\WINDOWS\INF\OEM2.INF" if row == XP_SERIAL_CHILD else r"C:\WINDOWS\INF\OEM1.INF"
             records.append("\t".join(["node", instance, "1", "00000008", "0", service,
-                                      r"C:\WINDOWS\INF\OEM1.INF", image, inf, sysfile]))
+                                      inf_path, image, inf, sysfile]))
             if tag == "B" and mutation.startswith("projected") and row.role == "uas":
                 stale_inf = "B000099.I"
                 stale_data = (logs / inf).read_bytes()
@@ -234,6 +254,35 @@ def altered(path, old, new):
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_native_serial_port_evidence(self):
+        logs = self.root / "logs"
+        logs.mkdir(exist_ok=True)
+        image = b"candidate serial port image"
+        package = SimpleNamespace(inventory={path: digest(image) for path in
+                                             (SERIAL_PORT_IMAGE, HOSTED_SERIAL_PORT_IMAGE)})
+        for leg in ("98se-upg", "me-upg", "98fe-upg", "95rtm-upg", "95osr2-upg"):
+            with self.subTest(leg=leg):
+                self.assertNotIn(SERIAL_PORT_IMAGE, replacement_files(leg))
+                expected = HOSTED_SERIAL_PORT_IMAGE if leg.startswith("95") else SERIAL_PORT_IMAGE
+                self.assertEqual(serial_port_image(leg, package), expected)
+        self.assertIsNone(serial_port_image("98se-upg", SimpleNamespace(inventory={})))
+        self.assertIsNone(judge.serial_port_bound(self.root, digest(image)))
+        write(logs / "SERPORT.REG",
+              'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\Enum\\RDCUSER\\PORT\\0000]\n"Driver"="Ports\\\\0001"\n')
+        write(logs / "SERCLASS.REG",
+              'REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Class\\Ports\\0001]\n'
+              '"DevLoader"="*vcomm"\n"PortDriver"="rdcusrpd.vxd"\n')
+        (logs / "RDCUSRPD.VXD").write_bytes(image)
+        self.assertIs(judge.serial_port_bound(self.root, digest(image)), True)
+        self.assertIs(judge.serial_port_bound(self.root, digest(b"foreign image")), False)
+        self.assertIsNone(judge.serial_port_removed(self.root))
+        write(self.root / "serial-uninstall.log", "UPG exit REMOVE.OUT 3\n")
+        write(logs / "REMOVE.LOG", "exit 3\n")
+        write(self.root / "serial-uninstalled.log", "UPG exit SERGONE.TXT 1\n")
+        self.assertIs(judge.serial_port_removed(self.root), False)
+        write(self.root / "serial-uninstalled.log", "UPG exit SERGONE.TXT 0\n")
+        self.assertIs(judge.serial_port_removed(self.root), True)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -603,6 +652,167 @@ class UpgradeTest(unittest.TestCase):
                 with judge.Package(path) as package:
                     self.assertIs(judge.identity(root, package, uas, node, folders), expected)
 
+    def test_xp_ftdi_fixture_uses_its_own_port(self):
+        reading = run_leg.Reading.__new__(run_leg.Reading)
+        reading.guest, reading.volumes = "xp", {}
+        specs = reading.usb_devices(["serial", "cdc", "midi", "gamepad"])
+        usb = {spec["id"]: spec for spec in specs}
+        self.assertEqual(usb["serialdev"]["driver"], "usb-serial")
+        self.assertEqual(usb["serialdev"]["bus"], "xh.0")
+        self.assertEqual(len({spec["port"] for spec in specs}), len(specs))
+        with patch.object(run_leg, "Redirect") as redirect:
+            reading.start_fixtures(None, "final", ["serial"], None)
+            redirect.assert_not_called()
+
+    def test_xp_split_serial_upgrade_evidence(self):
+        leg = self.legs["xp-upg"]
+        parent_role = next(row for row in drivers("xp-upg") if row.role == "serial")
+        for case, check, expected in (
+                ("complete", "old-drivers-replaced", True),
+                ("in-use-inf", "no-leftover-bindings", True),
+                ("missing-inf", "old-drivers-replaced", False),
+                ("unbound-previous", "previous-installed", None),
+                ("old-parent", "old-drivers-replaced", False),
+                ("wrong-child-inf", "old-drivers-replaced", False),
+                ("wrong-child-service", "old-drivers-replaced", False),
+                ("nonpresent-child", "old-drivers-replaced", False),
+                ("stopped-child", "old-drivers-replaced", False),
+                ("child-problem", "old-drivers-replaced", False),
+                ("wrong-instance", "old-drivers-replaced", False),
+                ("parent-port", "old-drivers-replaced", False),
+                ("unread-parent-port", "old-drivers-replaced", None),
+                ("invalid-port", "old-drivers-replaced", False),
+                ("open-failed", "devices-work-after", False),
+                ("uninstall-failed", "no-leftover-bindings", False),
+                ("uninstall-kept-in-use", "no-leftover-bindings", True),
+                ("uninstall-parent-kept", "no-leftover-bindings", True),
+                ("uninstall-wrong-oem", "no-leftover-bindings", False),
+                ("uninstall-wrong-role", "no-leftover-bindings", False),
+                ("uninstall-rdcuas-kept", "no-leftover-bindings", False),
+                ("uninstall-rdcuhdu-kept", "no-leftover-bindings", False),
+                ("uninstall-still-there", "no-leftover-bindings", False),
+                ("uninstall-stop-marker", "no-leftover-bindings", False),
+                ("uninstall-could-not-be", "no-leftover-bindings", False),
+                ("uninstall-failed-line", "no-leftover-bindings", False),
+                ("uninstall-cannot-be-read", "no-leftover-bindings", False),
+                ("uninstall-stopped", "no-leftover-bindings", False),
+                ("wizard-candidate-before-setup-exit", "old-drivers-replaced", True),
+                ("wizard-candidate-after-setup", "old-drivers-replaced", True),
+                ("wizard-final-before-setup-exit", "old-drivers-replaced", True),
+                ("wizard-candidate-no-port", "old-drivers-replaced", False),
+                ("wizard-final-no-port", "devices-work-after", False),
+                ("wizard-final-no-driver", "old-drivers-replaced", False),
+                ("earlier-release", "old-drivers-replaced", True)):
+            with self.subTest(case):
+                root = self.root / case
+                mutation = {"missing-inf": "xp-serial-missing-inf",
+                            "earlier-release": "same-files"}.get(case, "none")
+                model(root, leg, mutation)
+                logs = root / "logs"
+                a, b = judge.snapshot(root, "A"), judge.snapshot(root, "B")
+                old_parent, = judge.role_nodes(a, parent_role)
+                parent, = judge.role_nodes(b, parent_role)
+                transcript = root / "serial-final.log"
+                final = transcript.read_text(encoding="ascii")
+                if case == "unbound-previous":
+                    path = logs / "ANODE.TXT"
+                    write(path, "".join(line for line in path.read_text(encoding="ascii").splitlines(True)
+                                        if not line.startswith("node\t" + old_parent.instance + "\t")))
+                elif case == "old-parent":
+                    shutil.copyfile(logs / old_parent.inf_blob.upper(), logs / parent.inf_blob.upper())
+                elif case == "wrong-child-inf":
+                    child, = judge.role_nodes(b, XP_SERIAL_CHILD)
+                    shutil.copyfile(logs / parent.inf_blob.upper(), logs / child.inf_blob.upper())
+                elif case in ("wrong-child-service", "nonpresent-child", "stopped-child", "child-problem"):
+                    path = logs / "BNODE.TXT"
+                    lines = path.read_text(encoding="ascii").splitlines()
+                    for index, line in enumerate(lines):
+                        if line.startswith("node\t" + XP_SERIAL_CHILD.instance + "\\"):
+                            fields = line.split("\t")
+                            field, value = {"wrong-child-service": (5, "usbser"),
+                                            "nonpresent-child": (2, "0"), "stopped-child": (3, "0"),
+                                            "child-problem": (4, "10")}[case]
+                            fields[field] = value
+                            lines[index] = "\t".join(fields)
+                    write(path, "\n".join(lines) + "\n")
+                elif case == "wrong-instance":
+                    write(transcript, final.replace(XP_SERIAL_CHILD.instance + r"\fixture",
+                                                    XP_SERIAL_CHILD.instance + r"\other"))
+                elif case == "parent-port":
+                    write(transcript, final.replace(" absent", " present"))
+                elif case == "unread-parent-port":
+                    write(transcript, "".join(line for line in final.splitlines(True)
+                                              if not line.startswith("UPG serial parent")))
+                elif case == "invalid-port":
+                    write(transcript, final.replace(" COM3", " LPT3"))
+                elif case == "open-failed":
+                    write(transcript, final.replace("SEROPEN.TXT 0", "SEROPEN.TXT 1"))
+                elif case == "uninstall-failed":
+                    write(root / "serial-uninstall.log", "UPG exit REMOVE.OUT 2\n")
+                    write(logs / "REMOVE.LOG", "exit 2\n")
+                elif case.startswith("uninstall-"):
+                    child, = judge.role_nodes(b, XP_SERIAL_CHILD)
+                    oem, inf = ntpath.basename(child.inf_path), "rdcuserc.inf"
+                    if case == "uninstall-parent-kept":
+                        oem, inf = ntpath.basename(parent.inf_path), "rdcuser2.inf"
+                    elif case == "uninstall-wrong-oem":
+                        oem = "oem999.inf"
+                    elif case == "uninstall-wrong-role":
+                        oem = ntpath.basename(parent.inf_path)
+                    code = 2 if case == "uninstall-kept-in-use" else 4
+                    write(root / "serial-uninstall.log", f"UPG exit REMOVE.OUT {code}\n")
+                    failure = {
+                        "uninstall-could-not-be": "[12:00:00.000] Image could not\n[12:00:00.000] be removed.",
+                        "uninstall-failed-line": "FAILED to delete the file.",
+                        "uninstall-cannot-be-read": "The driver key cannot be read.",
+                        "uninstall-stopped": "The uninstall stopped.",
+                        "uninstall-stop-marker": "[12:00:00] STOPPED: cancelled.",
+                        "uninstall-rdcuas-kept": "rdcuas is kept; recovery remains.",
+                        "uninstall-rdcuhdu-kept": "rdcuhdu: the installed package\n[12:00:00.000] is kept.",
+                        "uninstall-still-there": "[12:00:00] Still there: USB\\fixture (rdcuxhci)",
+                    }.get(case, "")
+                    write(logs / "REMOVE.LOG",
+                          "Stopping the service rdcumark ... stopped.\n"
+                          "Remove rdcumidi: would withdraw.\n"
+                          "  oem9.inf is used by a device: it is kept in the driver store, "
+                          "with rdcumidi.inf's folder.\n"
+                          "rdcumidi: kept; recovery remains.\n"
+                          "Remove rdcupad: would withdraw.\n"
+                          "  oem8.inf is used by a device: it is kept in the driver store, "
+                          "with rdcupadx.inf's folder.\n"
+                          "rdcupad: kept; recovery remains.\n"
+                          f"[12:00:00.000]   {oem} is used by a device: it is kept in the driver store,\n"
+                          f"[12:00:00.000]   with {inf}'s folder.\n{failure}\nexit {code}\n")
+                elif case.startswith("wizard-"):
+                    _, phase, timing = case.split("-", 2)
+                    write(root / "xp-wizard.log",
+                          f"{phase}\t{timing}\tXP Found New Hardware wizard: ret (fnh.png)\n")
+                    path = logs / "BNODE.TXT"
+                    lines = path.read_text(encoding="ascii").splitlines()
+                    port = "node\t" + XP_SERIAL_CHILD.instance + "\\"
+                    if timing == "no-port":
+                        # No child came up: no node, no COM name.
+                        write(path, "\n".join(line for line in lines if not line.startswith(port)) + "\n")
+                        write(transcript, "".join(
+                            line for line in final.replace("SEROPEN.TXT 0", "SEROPEN.TXT 1").splitlines(True)
+                            if not line.startswith("UPG serial opened")))
+                    elif timing == "no-driver":
+                        # The wizard was cut off: the child is there without its service, with problem 28.
+                        fields = next(line for line in lines if line.startswith(port)).split("\t")
+                        fields[3], fields[4], fields[5] = "0", "28", ""
+                        write(path, "\n".join("\t".join(fields) if line.startswith(port) else line
+                                              for line in lines) + "\n")
+                with (judge.Package(root / "previous.zip") as previous,
+                      judge.Package(root / "candidate.zip") as candidate):
+                    self.assertEqual(xp_serial_split("xp-upg", candidate), case != "earlier-release")
+                    notes = []
+                    checks = judge.assess(leg, root, previous, candidate, notes=notes)
+                self.assertIs(checks[check], expected)
+                if case.startswith("wizard-"):
+                    self.assertTrue(any("wizard answered" in note for note in notes), notes)
+                if case == "complete":
+                    self.assertTrue(all(checks.values()), checks)
+
     def test_in_place_inf_matching_is_limited_to_nt5_replacement(self):
         for label, leg_id, os_name, replaced, stale_free in (
                 ("xp", "xp-upg", "xp", True, True),
@@ -648,7 +858,8 @@ class UpgradeTest(unittest.TestCase):
                                  inf_overrides={midi.inf: bound})
                     (logs / before.inf_blob.upper()).write_bytes(bound)
                     candidate_inf = header + section + directive
-                make_archive(candidate_path, rows, "2.0.0.0", False,
+                final_rows = rows + [XP_SERIAL_CHILD] if leg_id == "xp-upg" else rows
+                make_archive(candidate_path, final_rows, "2.0.0.0", False,
                              inf_overrides={midi.inf: candidate_inf})
                 if label == "unmatched bound INF":
                     bound = bound.replace(b"1.0.0.0", b"3.0.0.0")
@@ -777,6 +988,29 @@ class UpgradeTest(unittest.TestCase):
             with self.subTest(receipt=receipt):
                 write(root / "serial-previous.log", modern + shell + receipt)
                 self.assertEqual(judge.flake_proved(root, flake), expected)
+        # Issue 0074: past the usual range only with its EBX in every sample.
+        samples = ("c000b662", "c000b682", "c005255a")
+        write(root / "previous-shutdown.txt", "".join(f"0028 {ip} 1 0 0\n" for ip in samples))
+        for third, expected in (("c2920074", True), ("c2920075", False)):
+            for ip, ebx, i in zip(samples, ("c2920074", "c2920074", third), range(3)):
+                write(root / f"previous-regs-{i}.txt",
+                      f"EBX={ebx} CS =0028 CR0=00000001 CPL=0 HLT=0 EIP={ip}")
+            self.assertEqual(judge.flake_proved(root, flake), expected)
+
+    def test_first_edition_controller_inf_from_the_install_folder(self):
+        class Pkg:
+            inventory = {"98-me/fe/rdcuxhci.inf": "x"}
+            def read(self, path):
+                return b"[Version]\r\nDriverVer=12/16/2026,0.1.8.0\r\n[SourceDisksNames]\r\n1=%D%,rdcuxhci.sys,,\r\n"
+        got = Pkg().read("").replace(b"rdcuxhci.sys,,", b'rdcuxhci.sys,,"C:\\RDCUSB"')
+        self.assertTrue(judge.inf_matches(Pkg(), "98-me/fe/rdcuxhci.inf", got, (b"C:\\RDCUSB",)))
+        self.assertFalse(judge.inf_matches(Pkg(), "98-me/fe/rdcuxhci.inf", got, (b"C:\\OTHER",)))
+
+    def test_me_upgrade_keeps_the_in_box_disk_driver(self):
+        rows = {row.role: row for row in drivers("me-upg")}
+        self.assertEqual((rows["bot"].service, rows["bot"].inf), ("usbstor", ""))
+        self.assertNotIn("bot-bridge", rows)
+        self.assertLessEqual({"serial", "midi", "gamepad"}, set(rows))
 
     def test_shake2_xp_midi_requires_the_manual_single_inf_route(self):
         root = self.root
@@ -1849,10 +2083,14 @@ class UpgradeTest(unittest.TestCase):
 
     def test_xp_published_only_infs_are_bound_on_the_previous_boot(self):
         rows = previous_bindings("xp-upg")
-        self.assertEqual([row.role for row in rows], ["midi", "cdc", "gamepad"])
+        self.assertEqual([row.role for row in rows], ["midi", "cdc", "gamepad", "serial"])
         self.assertEqual([row.inf for row in rows],
                          ["usbdrv/midi/nt-x86/rdcumidi.inf", "usbdrv/cdc/nt-x86/rdcucdc.inf",
-                          "usbdrv/gamepad/nt-x86/rdcupadx.inf"])
+                          "usbdrv/gamepad/nt-x86/rdcupadx.inf", "usbdrv/serial/nt-x86/rdcuser2.inf"])
+        self.assertEqual(run_leg.previous_bind_command("xp-upg", rows[-1]),
+                         r"manual-bind usb\vid_0403&pid_6001 @:\PREV\usbdrv\serial\nt-x86\rdcuser2.inf")
+        self.assertNotIn("/drv:rdcuser", setup_options("xp-upg", previous=True))
+        self.assertIn("/drv:rdcuser", setup_options("xp-upg", previous=False))
         self.assertEqual(previous_bindings("7x64-uas"), [])
 
     def test_expected_binds_come_from_the_previous_releases_own_manifest(self):
@@ -2006,6 +2244,61 @@ class UpgradeTest(unittest.TestCase):
             with Package(damaged) as release:
                 self.assertEqual([row.role for row in previous_bindings("98se-upg", release)],
                                  ["serial", "midi", "gamepad"])
+
+    def test_xp_waits_for_install_dialogs_before_shutdown_and_final_read(self):
+        wait = run_leg.XP_INSTALL_IDLE
+        for guest, leg_id in (("xp", "xp-upg"), ("764", "7x64-uas")):
+            with self.subTest(guest):
+                reading = run_leg.Reading.__new__(run_leg.Reading)
+                reading.nine = reading.hosted = reading.wide = False
+                reading.guest, reading.leg, reading.family = guest, self.legs[leg_id], "nt-x86"
+                recipes = {}
+                reading.boot = lambda phase, recipe: recipes.update({phase: recipe})
+                for phase in ("previous", "candidate"):
+                    reading.setup(phase)
+                with patch.object(run_leg, "new_model_enabled", return_value=False), patch.object(
+                        run_leg, "certificate_thumbprint", return_value="00"):
+                    reading.media = self.root
+                    (self.root / "CAND/USBDRV").mkdir(parents=True, exist_ok=True)
+                    (self.root / "CAND/USBDRV/rdc-usb-function-drivers.cer").write_bytes(b"cer")
+                    reading.work = self.root
+                    reading.collect("baseline", "A")
+                    reading.collect("final", "B", serial_port=guest == "xp")
+                self.assertNotIn(wait, recipes["previous"] + recipes["baseline"])
+                if guest != "xp":
+                    self.assertNotIn(wait, recipes["candidate"] + recipes["final"])
+                    continue
+                candidate, final = recipes["candidate"], recipes["final"]
+                self.assertGreater(candidate.index(wait), next(
+                    i for i, line in enumerate(candidate) if line.startswith("exec CAND.OUT ")))
+                self.assertLess(final.index(wait), final.index("snapshot B"))
+                self.assertLess(final.index(wait), final.index("serial-port open"))
+                run_leg.probe_recipe(candidate + final)
+                self.assertGreaterEqual(run_leg.boot_budget("xp", [wait]) - run_leg.boot_budget("xp", []), 300)
+
+    def test_probe_opens_the_serial_port_on_nt(self):
+        source = (Path(run_leg.__file__).parent / "guest/probe.c").read_text(encoding="ascii")
+        branch = source.partition('!strcmp(line, "serial-port")')[2].partition("break;")[0]
+        self.assertIn('if (strcmp(arg, "open") && (!nine || strcmp(arg, "removed")))', branch)
+
+    def test_xp_watcher_records_answers_with_boot_phase_and_setup_exit(self):
+        reading = run_leg.Reading.__new__(run_leg.Reading)
+        reading.nine, reading.guest, reading.port = False, "xp", 47000
+        reading.work, reading.profile = self.root, {"layout": "dvorak"}
+        candidate = reading.watcher("candidate")
+        answer = "XP Found New Hardware wizard: ret (candidate-fnh.png)"
+        candidate.log(answer)
+        write(self.root / "serial-candidate.log", "UPG exit CAND.OUT 0\n")
+        candidate.log("XP signing prompt: Continue Anyway (candidate-logo.png)")
+        candidate.log(answer)
+        final = reading.watcher("final")
+        cancel = "Found New Hardware offers an Internet search: Escape sent (final-fnh-no-driver.png)"
+        final.log(cancel)
+        self.assertEqual((self.root / "xp-wizard.log").read_text(encoding="ascii").splitlines(), [
+            f"candidate\tbefore-setup-exit\t{answer}",
+            f"candidate\tafter-setup\t{answer}",
+            f"final\tbefore-setup-exit\t{cancel}",
+        ])
 
     def test_xp_wizard_requires_recognized_layout_and_active_title(self):
         size = (640, 480)

@@ -2,8 +2,6 @@
 
 `rdcuehci.sys` is the driver for a USB 2.0 (EHCI) controller on Windows 98 SE, ME, Windows 2000 before Service Pack 4 and 32-bit Windows XP before Service Pack 1. It is a WDM host controller driver with its own root hub: it is the function driver of each EHCI controller it is installed on, and the bus driver of everything behind it. The controller is driven on rdc-usb-core's EHCI core. The image is x86 only.
 
-The maintainers approved the wording and names inventoried at the revision named in roadmap question 30.
-
 ## Which systems it is installed on
 
 - Windows 98 first edition, 98 SE and ME have no EHCI driver of their own. NUSB adds one to 98 SE and ME (it does not install on the first edition); a system with NUSB's USB 2.0 part is not one this driver is installed on.
@@ -49,7 +47,9 @@ If you cancel and Windows cancels the device install, Setup reports a failure fo
 - Composite devices, split into their functions.
 - The devices and functions under it, presented to Windows' class drivers (storage, HID, audio and the rest) as under Windows' own USB stack.
 
-A full- or low-speed device on a root port is not the root hub's: it is handed to its companion controller. A controller with no companions (`HCSPARAMS` N_CC 0: some chipsets whose root ports lead to a rate-matching hub, and QEMU's `usb-ehci` alone) serves only high-speed devices on its root ports. A full- or low-speed device found there is logged and not served. A USB 2.0 hub on such a controller gives its full- and low-speed devices a place through its translator. (Design record 0015, section 4; rdc-usb-core's `ReleasePort`.)
+A full- or low-speed device on a root port is handed to its companion controller.
+
+A controller with no companions (`HCSPARAMS` N_CC 0), such as some chipsets whose root ports lead to a rate-matching hub, serves only high-speed devices on its root ports. A full- or low-speed device found there is logged and not served. A USB 2.0 hub on such a controller gives its full- and low-speed devices a place through its translator. (Design record 0015, section 4; rdc-usb-core's `ReleasePort`.)
 
 ## Device Manager and the USB Tree
 
@@ -62,21 +62,35 @@ A full- or low-speed device on a root port is not the root hub's: it is handed t
 | Each device or function | the name its class driver's INF gives it, once installed |
 | The companion UHCI or OHCI controllers | Windows' own names, under Windows' own drivers |
 
-The controller has its own property page; on Windows 2000 and XP it is the Advanced tab. The root hub and each hub have a Power tab. A composite device has no page. On Windows 2000 and XP the service's display name is "RDC USB 2.0 Enhanced Host Controller Driver". The names are listed with the project's other controller names in [Controller names](controller-names.md). (Design record 0015, section 8; design record 0020, section 7.3; `src/wdm/ehci/rdcuehci.inf`.)
+The controller has its own property page. On Windows 2000 and XP it is the Advanced tab. The root hub and each hub have a Power tab. A composite device has no page. On Windows 2000 and XP the service's display name is "RDC USB 2.0 Enhanced Host Controller Driver". The names are listed with the project's other controller names in [Controller names](controller-names.md). (Design record 0015, section 8; design record 0020, section 7.3; `src/wdm/ehci/rdcuehci.inf`.)
 
 Device Manager's view by connection is the tree Windows' own stack builds: the controller, the root hub, hubs and composite devices, then each device or function. A device handed to a companion appears under that companion's root hub, not under the EHCI controller. (Design record 0016, section 2.)
 
-The USB Tree walks the controller as it walks any controller: its root hub, each hub and each device under them, with the names matched by the controller's driver key. On Windows 98 SE and ME it opens the controller by `\\.\HCD<n>`; on Windows 2000 and XP by the alias `\\.\HCD<m>` or by the host controller interface. Under each controller this driver runs, whatever its type, the Tree shows a "Driver log (rdcuehci)" item: the driver's log, read through its log request (`IOCTL_RDCU_LOGX`), with the controller's type, PCI ID and state. The log is one for all the driver's controllers, so its lines are shown under the first and the others' items say so. The Tree's other requests (its query, holds, recovery state, firmware tables and snapshot) go only to a controller whose service is `rdcuxhci`. This driver refuses them, so an EHCI controller shows the connection tree, its driver log and what the pages read, and no other Tree-only state. The Tree does not scan `\\.\RDCUEHC<k>`; on Windows 2000 or XP a machine with more than ten USB host controllers is reached through the host controller interface. (Design record 0020, section 8; `src/wdm/ehci/rdcu_ehci_door.c`.)
+The USB Tree walks the controller as it walks any controller: its root hub, each hub and each device under them, with the names matched by the controller's driver key. On Windows 98 SE and ME it opens the controller by `\\.\HCD<n>`; on Windows 2000 and XP by the alias `\\.\HCD<m>` or by the host controller interface.
+
+Under each controller this driver runs, whatever its type, the Tree shows a "Driver log (rdcuehci)" item: the driver's log, read through its log request (`IOCTL_RDCU_LOGX`), with the controller's type, PCI ID and state. The log is one for all the driver's controllers, so its lines are shown under the first and the others' items say so.
+
+The Tree's other requests (its query, holds, recovery state, firmware tables and snapshot) go only to a controller whose service is `rdcuxhci`. This driver refuses them, so an EHCI controller shows the connection tree, its driver log and what the pages read, and no other Tree-only state. The Tree does not scan `\\.\RDCUEHC<k>`; on Windows 2000 or XP a machine with more than ten USB host controllers is reached through the host controller interface. (Design record 0020, section 8; `src/wdm/ehci/rdcu_ehci_door.c`.)
 
 ## Interrupts and polling
 
-The installation writes `RdcUsbInterruptMode` as `0`. `rdcuehci.sys` offers three values. `0` is automatic and uses the default for the controller type. `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable. `2` polls every controller. The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`. The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI. In automatic mode each bound controller uses its interrupt line when granted and connected, and polls otherwise. Polling continues alongside the line as a backup. See [Settings of the USB 2.0 controller driver](settings-ehci.md).
+The installation writes `RdcUsbInterruptMode` as `0`. `rdcuehci.sys` offers three values.
+
+- `0` is automatic and uses the default for the controller type.
+- `1` uses the interrupt line on every controller where a line is available and polls where it is unavailable.
+- `2` polls every controller.
+
+The driver reads the value from the controller's own key, and from the machine-wide key when the controller's key holds none or holds a value that is not a number. A missing value reads as `0`, and so does any number other than `0`, `1` and `2`.
+
+The shipped INF binds EHCI alone on Windows 98 SE, ME, 2000 and XP. On Windows 95 and NT 3.1 to 4.0 the shipped INF binds UHCI, OHCI and EHCI. In automatic mode each bound controller uses its interrupt line when granted and connected, and polls otherwise. Polling continues alongside the line as a backup. See [Settings of the USB 2.0 controller driver](settings-ehci.md).
 
 0: if Windows grants a line that cannot be connected, the controller is polled; 1: the start fails instead. If the core fails to start with a connected line, mode 0 can retry in polling mode. Mode 1 fails the start.
 
 ## The driver's log
 
-The driver keeps its log in memory, 16 KB for all its controllers, and writes each line to the kernel debugger too. The USB Tree shows it: select a controller's "Driver log (rdcuehci)" item, or save the report, which carries it. `RdcUsbLogVerbosity` chooses how much it writes: `0` off, `1` the log (the default), `2` the most detailed lines, for a maintainer's report. The USB Tree's View > Logging level... sets it; it applies once a controller starts again: disable and enable the controller, or restart Windows. `RdcUsbLogVerbosity` replaces `RdcUsbDebugLevel`, which this driver no longer reads. The setting is documented in [Settings of the USB 2.0 controller driver](settings-ehci.md). For what the installer did, see [The install log](install-log.md).
+The driver keeps its log in memory, 16 KB for all its controllers, and writes each line to the kernel debugger too. The USB Tree shows it: select a controller's "Driver log (rdcuehci)" item, or save the report, which carries it. `RdcUsbLogVerbosity` chooses how much it writes: `0` off, `1` the log (the default), `2` the most detailed lines.
+
+The USB Tree's View > Logging level... sets it; it applies once a controller starts again: disable and enable the controller, or restart Windows. The driver does not read `RdcUsbDebugLevel`. The setting is documented in [Settings of the USB 2.0 controller driver](settings-ehci.md). For what the installer did, see [The install log](install-log.md).
 
 ## The companion controllers
 
@@ -86,7 +100,9 @@ The companion UHCI or OHCI controllers of a USB 2.0 controller keep Windows' own
 
 When the driver starts, it takes the controller from the firmware and routes every port of the controller to the EHCI. A low-speed device is handed back to its companion before the port's reset, and a full-speed one after it; the companion's driver then sees a connect and enumerates the device. So at the driver's first start, and at every start after, each full- and low-speed device on the controller's ports is unplugged from its companion and plugged back once. A keyboard or mouse is enumerated again; a full-speed disk is surprise-removed, and on Windows 98 SE and ME removed without warning. Close files on such a disk before the install. (Design record 0015, section 5.2; rdc-usb-core's `src/ehci/hcehci.c`, `EhciHandoff` and `ReleasePort`.)
 
-On a controller with companions whose halt the stop sees, a stop, a disable, a removal and an uninstall route every port back to the companions: the core's stop halts the controller and writes `CONFIGFLAG` 0. Every high-speed device then appears to its companion as a full-speed device and runs if the device supports full speed, so full-speed USB stays on every port with no restart. Where the halt is not seen, the stop keeps the controller's memory and leaves `CONFIGFLAG` as it was: its ports stay with the EHCI, served by nothing, and only a restart of Windows serves them again. The driver logs that case; restart Windows if USB stays away after such a stop. (Design record 0015, section 5.3; rdc-usb-core's `src/ehci/hcehci.c`, `EhciStop`; `src/wdm/ehci/rdcu_ehci_os.c`, `RdcuSvcDmaKeep`.)
+On a controller with companions whose halt the stop sees, a stop, a disable, a removal and an uninstall route every port back to the companions: the core's stop halts the controller and writes `CONFIGFLAG` 0. Every high-speed device then appears to its companion as a full-speed device and runs if the device supports full speed, so full-speed USB stays on every port with no restart.
+
+Where the halt is not seen, the stop keeps the controller's memory and leaves `CONFIGFLAG` as it was. Its ports stay with EHCI and remain unavailable until Windows restarts. The driver logs that case; restart Windows if USB stays away after such a stop. (Design record 0015, section 5.3; rdc-usb-core's `src/ehci/hcehci.c`, `EhciStop`; `src/wdm/ehci/rdcu_ehci_os.c`, `RdcuSvcDmaKeep`.)
 
 A controller with no companions has no such route. Halted, its ports and every device behind them stop working, keyboards and mice included, until the controller is started again. (`src/wdm/ehci/README.md`, "Limits of this image"; rdc-usb-core record 0040, section 2; design record 0015, section 5.3.)
 
@@ -119,13 +135,13 @@ The statements in this list are from design record 0015, sections 4, 5.3, 6.1 an
 2. Look under the companion controller as well as under the EHCI controller. A full- or low-speed device on a root port is handed to a companion where one exists, and Windows' own driver names it there; devices behind a high-speed hub remain under EHCI. A device that was attached at the install or at the driver's start was unplugged and plugged back once; unplug and plug it again if it did not return (design record 0015, section 5.2).
 3. On a controller with no companions, a full- or low-speed device on a root port is not served. Put a USB 2.0 hub on the controller, or use a port of a controller that has companions (design record 0015, section 4).
 4. On Windows ME, a read from a USB disk can wait and not end, and disabling the controller with a USB disk mounted can stop the system (`docs/issues/0016-me-usb-ehci-stick-read-not-queued.md`; `docs/issues/0020-me-hang-at-controller-disable-stick-mounted.md`). Unplug USB disks before disabling the controller, and restart Windows after a read that does not end.
-5. For startup faults on Windows ME and Windows 98 SE, see `docs/issues/0021-me-kernel32-fault-at-start-with-ehci.md`. Whether this driver causes them is not established.
+5. For startup faults on Windows ME and Windows 98 SE, see `docs/issues/0021-me-kernel32-fault-at-start-with-ehci.md`. The cause is not established.
 6. The system may have an EHCI driver of its own; then the installer offers nothing for EHCI and Windows' own stack serves the device. The installer's EHCI line names what it found (design record 0015, section 2.2).
 7. For anything left, set the level to `2` in the USB Tree's View > Logging level..., start the controller again, and read its "Driver log (rdcuehci)" item, or save the report. The setting is documented in [Settings of the USB 2.0 controller driver](settings-ehci.md), and the installer's own log in [The install log](install-log.md).
 
 ## Where these statements come from
 
-- The systems, the planned installer offer and the implemented detection: design record 0015, sections 2 and 6.3; `src/installer/rdcu_inst_stk.c` (`owner`, `inst_stk_classify`).
+- The systems, the installer offer and detection: design record 0015, sections 2 and 6.3; `src/installer/rdcu_inst_stk.c` (`owner`, `inst_stk_classify`).
 - The controller's ids, the empty Vista models section and the ranking: design record 0015, section 6.2; `docs/design/notes-driver-ranking.md`; `src/wdm/ehci/rdcuehci.inf`.
 - What the driver serves, its hubs and the devices on them: design record 0015, sections 3.2 and 4.
 - The start and the hand to a companion, the stop, the halt it waits for and the return of the ports: design record 0015, sections 5.1 to 5.3; rdc-usb-core's `src/ehci/hcehci.c` (`EhciHandoff`, `ReleasePort`, `EhciStop`); `src/wdm/ehci/rdcu_ehci_pnp.c` (each controller's start and stop); `src/wdm/ehci/rdcu_ehci_os.c` (`RdcuSvcDmaKeep`, the log line a halt not seen leaves).

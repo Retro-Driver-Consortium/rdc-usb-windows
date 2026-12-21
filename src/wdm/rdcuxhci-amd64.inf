@@ -201,6 +201,7 @@ HKR,,RdcUsbUsb2HubSpeedFallback,0x00010003,1
 HKR,,RdcUsbXhciAccept096,0x00010003,1
 HKR,,RdcUsbXhciCommandCheck,0x00010003,1
 HKR,,RdcUsbXhciCommandTimeoutMs,0x00010003,5000
+HKR,,RdcUsbXhciExtendedTbc,0x00010003,0
 HKR,,RdcUsbCancelStatus,0x00010003,1
 HKR,,RdcUsbDeviceIsolation,0x00010003,1
 HKR,,RdcUsbUnplugComplete,0x00010003,1

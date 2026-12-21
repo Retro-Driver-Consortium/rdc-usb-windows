@@ -82,3 +82,7 @@ A driver may read a setting of another driver of the tree, as the connection man
 ## The programs' two lists
 
 `not-arrived.allow` lists the setting names of parts not yet arrived that the programs name (`name | part | reason`), and `data-names.allow` the sites in the programs' source whose registry value names are data, not settings (`file | function | kind | why it is not a setting`, one row for each site). Their format and what the check requires of them are in `scripts/README.md`, "The settings check". Both are comments and rows as above, ASCII with CRLF line endings; neither lets through anything in a driver folder, and a row that no longer matches the source stops the check.
+
+The `class package` part covers names referenced by programs here but
+written by a pinned function-driver package outside the source tree.
+Diagnostic rows identify the package and design record.

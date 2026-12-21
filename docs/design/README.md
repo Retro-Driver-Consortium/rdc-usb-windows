@@ -209,6 +209,10 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0274](0274-release-f6-install-reading.md) | Release-flavour F6 install readings | Agreed | 8.14 |
 | [0275](0275-rdcupfw-windows-95-line-pass-and-mailbox.md) | RDCUPFW.VXD on Windows 95: no interrupt-line pass, the mailbox address written into the device block at start, and the connection manager's mailbox lookup logging why it failed | Proposed | 25.13 |
 | [0276](0276-w95-native-net-inf-copies-nothing.md) | Windows 95: the native network adapter's INF copies nothing, as the class INFs and the 98 SE and ME adapter INF do; Setup already places the image | Proposed | None |
+| [0277](0277-windows-core-contract-043.md) | Windows hosts on core contract 0.43: start capabilities, request depth and abandoned starts | Agreed | 13.20 |
+| [0280](0280-serial-port-driver-vxd-packaging.md) | Serial port driver VxD in the Windows package | Agreed | 17.4, 8.15 |
+| [0281](0281-upgrade-names-and-serial-ownership.md) | Upgrade names and serial ownership | Agreed | 17.4 |
+| [0282](0282-setup-device-list.md) | Allocate Setup's device list on first scan | Agreed | - |
 
 ## What a record contains
 

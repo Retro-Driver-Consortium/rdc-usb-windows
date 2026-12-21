@@ -2534,23 +2534,50 @@ static void mk_br_cool(const char *id)
     }
 }
 
-/* RdcUsbCmBridgeReq as the driver reads it (record 33 section 9.1): the
- * machine-wide key first, else the NHI's driver key; 0 to 2, else 1. */
+/* Mirror cmQuery's distinction between an absent value and a present
+ * value that leaves the default in force. A short buffer proves presence
+ * even when it cannot hold the value. */
+static int mk_bridge_req_at(const char *path, DWORD *value)
+{
+    HKEY k;
+    DWORD type;
+    DWORD v;
+    DWORD n = sizeof(v);
+    LONG r;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &k) !=
+            ERROR_SUCCESS) {
+        return 0;
+    }
+    r = RegQueryValueExA(k, "RdcUsbCmBridgeReq", NULL, &type, (LPBYTE)&v, &n);
+    RegCloseKey(k);
+    if (r == ERROR_MORE_DATA) {
+        return 1;
+    }
+    if (r != ERROR_SUCCESS || (type == REG_NONE && n == 0)) {
+        return 0;
+    }
+    if ((type == REG_DWORD || type == REG_BINARY) && n == sizeof(v) &&
+            v <= 2UL) {
+        *value = v;
+    }
+    return 1;
+}
+
+/* RdcUsbCmBridgeReq (record 33 section 9.1): Services\RdcUsb wins when
+ * the value is present. The NHI driver key is the fallback, with 1 as
+ * the default for a missing or unusable reading. */
 static DWORD mk_bridge_req(const MK_NHI *h)
 {
     char path[200];
-    DWORD v;
+    DWORD v = 1UL;
 
-    v = mk_reg_dword(HKEY_LOCAL_MACHINE,
-                     "SYSTEM\\CurrentControlSet\\Services\\USB",
-                     "RdcUsbCmBridgeReq", 0xFFFFFFFFUL);
-    if (v == 0xFFFFFFFFUL && h->Driver[0] != '\0') {
+    if (!mk_bridge_req_at(INST_MW_KEY, &v) && h->Driver[0] != '\0') {
         sprintf(path, "SYSTEM\\CurrentControlSet\\Control\\Class\\%.120s",
                 h->Driver);
-        v = mk_reg_dword(HKEY_LOCAL_MACHINE, path, "RdcUsbCmBridgeReq",
-                         0xFFFFFFFFUL);
+        mk_bridge_req_at(path, &v);
     }
-    return v <= 2UL ? v : 1UL;
+    return v;
 }
 
 static int mk_is_bridge(const MK_NODE *t)

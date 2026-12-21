@@ -100,7 +100,7 @@ static void out_flush(void)
 #endif
 
 static INST_OPTS opts;
-static struct { int Nt, Arch; DWORD Major, Minor; } envNow;
+static INST_ENV envNow;
 static int osKind, instWindow;
 #ifndef RDCU_SCOPE_98UP
 static int w95Calls, wwdmCalls, wwdmKind;
@@ -512,6 +512,8 @@ static void check_version_gates(void)
         check(setup_begin() == CONTINUE && console_begin(0, NULL) == CONTINUE &&
               wizard_begin() == CONTINUE && script_begin() == CONTINUE &&
               engine_begin() == CONTINUE, accepted[i].Label);
+        check(envNow.Build == (accepted[i].Build & 0xFFFFUL),
+              "installer environment keeps the build from the OS read");
     }
 
 #ifdef RDCU_SCOPE_GATE

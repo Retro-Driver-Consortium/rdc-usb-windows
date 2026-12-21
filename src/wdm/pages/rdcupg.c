@@ -310,7 +310,7 @@ static unsigned int bandwidth_percent(const BYTE *conn, DWORD bytes)
                 bytes >= CONN_BYTES + (i + 1) * PIPE_BYTES;
          ++i, pipe += PIPE_BYTES) {
         RdcuPerfAddPipe(&bw, speed, pipe[3] & 3, pipe[4] | ((pipe[5] & 7) << 8),
-                       (pipe[5] >> 3) & 3, 0, pipe[6]);
+                       (pipe[5] >> 3) & 3, 0, pipe[6], 0);
     }
     /* Use the full-speed frame budget for low/full speed and the
      * controller reference budget for faster devices (record 0095). */

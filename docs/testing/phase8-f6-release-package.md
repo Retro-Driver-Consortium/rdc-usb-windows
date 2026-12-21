@@ -43,3 +43,7 @@ Emulator readings, single, in QEMU 11.1.0 under TCG, with `tests/guests/f6instal
 | XP SP3, onto a USB disk | `winxp-pro-sp3-vl-x86.iso` | `12f4174f...` | text mode onto the USB disk; graphical Setup to its end (the key typed on the USB keyboard); the next start from the USB disk reset within 30 s, no desktop | Release 2 evidence, as above (the reset's screen was not captured; read as the same stop, not seen) |
 
 Runs that preceded these and were stopped or failed for rig reasons, not product ones: the first internal-disk runs removed the CD before graphical Setup, which asked for `NT5INF.CAT` (fixed: the CD stays in its drive); the first XP runs pressed Next on the empty key page (fixed: XP's prompts are read on screen); one XP internal-disk run was ended from outside the rig (exit 143) during Installing Devices and was run again.
+
+## Rig limit: Windows 2000 graphical Setup restart
+
+On the rig, Windows 2000 graphical Setup can restart by itself about 40 seconds after the product key is typed (an orderly guest reset). It happened with both floppies on both machines, and 2 of 13 runs passed; the cause is not known. WHPX cannot run Windows 2000 (its APIC), so these runs take TCG. This is a limit of the rig and is not read as a fault of the floppies or the driver; the Windows 2000 legs in the table above that passed are the readings of record. The maintainers dropped the question for release 2 (roadmap, "Notes of the maintainers' release 2 decisions on the F6 floppy").

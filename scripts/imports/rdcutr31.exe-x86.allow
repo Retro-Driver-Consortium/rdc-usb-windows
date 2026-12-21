@@ -7,6 +7,7 @@ ADVAPI32.DLL!RegCloseKey   all
 ADVAPI32.DLL!RegCreateKeyExA   all
 ADVAPI32.DLL!RegDeleteKeyA   all
 ADVAPI32.DLL!RegDeleteValueA   all
+ADVAPI32.DLL!RegEnumKeyA   all   the walk of the NetworkCards key that finds the older NT network adapters' Parameters keys for Settings, added by the settings audit (src/tree/rdcutree.c; design record 0278); exported by the ADVAPI32 of every system the Tree runs on (docs/gap-analysis/user-exports.csv)
 ADVAPI32.DLL!RegEnumKeyExA   all
 ADVAPI32.DLL!RegEnumValueA   all
 ADVAPI32.DLL!RegOpenKeyExA   all

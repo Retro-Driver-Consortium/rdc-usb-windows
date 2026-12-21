@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include <stdio.h>
 #include <string.h>
 #include "rdcu_tr_wcm.h"
 
@@ -169,7 +170,7 @@ static size_t wcm_word(const char **p, const char *end, const char **word)
 /* The driver keys of child i (design record 0065, section 4; rdc-winwdm's
  * childKey): its device id and instance id as key names, with or without
  * its parent's key's hash, for each key the parent may have; a PCI node of
- * the host (a root of its tree) has its instance id as its key. */
+ * the host (a root of its tree) has a location key when resolved. */
 static void wcm_keys(TR_WCM *w, int i)
 {
     TR_WCM_NODE *n = &w->N[i];
@@ -202,10 +203,11 @@ int tr_wcm_key(const TR_WCM *w, int i, int k, char *out)
     }
     n = &w->N[i];
     if (n->Parent <= 0) {
+        const char *key = n->PciKey[0] != '\0' ? n->PciKey : n->Inst;
         if (k != 0) {
             return 0;
         }
-        wcm_copy(out, n->Inst, strlen(n->Inst), TR_WCM_KEY);
+        wcm_copy(out, key, strlen(key), TR_WCM_KEY);
         return 1;
     }
     if (k > w->N[n->Parent].NHash) {
@@ -459,6 +461,126 @@ static unsigned long wcm_get32(const unsigned char *b)
 {
     return (unsigned long)b[0] | ((unsigned long)b[1] << 8) |
            ((unsigned long)b[2] << 16) | ((unsigned long)b[3] << 24);
+}
+
+/* The location form is a single component with canonical decimal fields. */
+int tr_wcm_pci_key_ok(const char *key)
+{
+    static const unsigned limit[] = { 255, 31, 7 };
+    unsigned i;
+
+    if (strlen(key) < 9 || wcm_upper(key[0]) != 'P' ||
+        wcm_upper(key[1]) != 'C' || wcm_upper(key[2]) != 'I' ||
+        key[3] != '.') {
+        return 0;
+    }
+    key += 4;
+    for (i = 0; i < 3; i++) {
+        unsigned v = 0;
+        if (*key < '0' || *key > '9' ||
+            (*key == '0' && key[1] >= '0' && key[1] <= '9')) {
+            return 0;
+        }
+        do {
+            v = v * 10 + (unsigned)(*key++ - '0');
+            if (v > limit[i]) {
+                return 0;
+            }
+        } while (*key >= '0' && *key <= '9');
+        if (*key++ != (i == 2 ? '\0' : '.')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+unsigned long tr_wcm_inventory_size(const unsigned char *data, size_t len)
+{
+    unsigned long size, head, count, stride, ports, portStride, remain;
+
+    if (data == NULL || len < TR_WCM_INV_PREFIX ||
+        wcm_get32(data + 4) != 1) {
+        return 0;
+    }
+    size = wcm_get32(data);
+    head = wcm_get32(data + 8);
+    count = wcm_get32(data + 12);
+    stride = wcm_get32(data + 16);
+    ports = wcm_get32(data + 20);
+    portStride = wcm_get32(data + 24);
+    if (head < TR_WCM_INV_PREFIX || size < head || size > TR_WCM_INV_LIMIT ||
+        stride < 44 || count > (size - head) / stride || portStride < 28) {
+        return 0;
+    }
+    remain = size - head - count * stride;
+    return ports <= remain / portStride && ports * portStride == remain
+           ? size : 0;
+}
+
+void tr_wcm_pci_keys(TR_WCM *w, const unsigned char *data, size_t len,
+                     TR_WCM_KEY_PROBE probe)
+{
+    unsigned long size = tr_wcm_inventory_size(data, len);
+    int i;
+
+    for (i = 1; i < w->Count; i++) {
+        TR_WCM_NODE *n = &w->N[i];
+        unsigned long j;
+        const unsigned char *r;
+        const unsigned char *match = NULL;
+        size_t digits = strspn(n->Inst, "0123456789");
+
+        n->PciKey[0] = '\0';
+        if (n->Parent != 0 || strncmp(n->DevId, "PCI\\", 4) != 0) {
+            continue;
+        }
+        if (tr_wcm_pci_key_ok(n->Inst)) {
+            strcpy(n->PciKey, n->Inst);
+            continue;
+        }
+        /* An old tree's numeric instance can be only its object index.
+         * Registry existence alone cannot distinguish the two. */
+        if (digits == 0 || n->Inst[digits] != '\0' ||
+            size == 0 || size != len || probe == NULL) {
+            continue;
+        }
+        r = data + wcm_get32(data + 8);
+        for (j = 0; j < wcm_get32(data + 12); j++, r += wcm_get32(data + 16)) {
+            if (wcm_get32(r) == n->Number) {
+                if (match != NULL) {
+                    match = NULL;
+                    break;
+                }
+                match = r;
+            }
+        }
+        if (match != NULL) {
+            unsigned long bus = wcm_get32(match + 4);
+            unsigned long dev = wcm_get32(match + 8);
+            unsigned long fn = wcm_get32(match + 12);
+            unsigned long vid = wcm_get32(match + 16);
+            unsigned long pid = wcm_get32(match + 20);
+            char id[24], key[24];
+
+            if (bus > 255 || dev > 31 || fn > 7 || vid > 65535 || pid > 65535 ||
+                wcm_get32(match + 40) < 2 || wcm_get32(match + 40) > 4) {
+                continue;
+            }
+            sprintf(id, "PCI\\VEN_%04lX&DEV_%04lX", vid, pid);
+            if (strncmp(n->DevId, id, strlen(id)) == 0 &&
+                (n->DevId[strlen(id)] == '\0' || n->DevId[strlen(id)] == '&')) {
+                sprintf(key, "Pci.%lu.%lu.%lu", bus, dev, fn);
+                if (probe(key) == 1 && probe(n->Inst) == 0) {
+                    strcpy(n->PciKey, key);
+                }
+            }
+        }
+    }
+    /* Parent key hints are used only for matching interface paths. The
+     * Settings adapter exposes just the resolved PCI root key. */
+    for (i = 1; i < w->Count; i++) {
+        wcm_keys(w, i);
+    }
 }
 
 /* An id field: ended by a NUL within its bytes, else not read. */

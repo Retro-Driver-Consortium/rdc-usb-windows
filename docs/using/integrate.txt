@@ -55,6 +55,12 @@ from its USBDRV\<kind>\<family>\ folder:
                  64-bit ones carry a test signature that DISM does not
                  take as a signature without it.
 
+Integrating with nLite does not avoid the F6 step on Windows 2000 and
+XP. On an integrated CD, Windows 2000 stops at the first boot, and on XP
+the USB keyboard stops working during "Installing Devices". Use the F6
+floppy with the four files of your Windows CD (TEXT-MODE SETUP (F6)
+below), or use a PS/2 keyboard and install the drivers after Setup.
+
 Where the image is Windows Vista (placement only: the recipes above are for
 Windows 7 to 10) to 10, put rdcuxhci.inf in install.wim and in both images
 of the media's boot.wim too (index 1 is Windows PE, index 2 is Setup),

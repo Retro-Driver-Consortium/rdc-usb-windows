@@ -17,6 +17,15 @@
 # reparse point (a junction, a symbolic link or another): git and .NET both
 # follow one, so a junction inside the tree could otherwise have a file
 # outside it read, hashed or written over.
+#
+# Fail-safe: every folder that is a reparse point (a junction, a symbolic
+# link or a mount point), .gitignore'd ones apart, fails the check, wherever
+# it is in the tree and whatever git lists through it or this session can
+# open. A session Windows does not trust to follow mount points (a program
+# started by the ssh service, for one) can neither open such a folder nor
+# have git list through it, so a manifest or file planted behind it would go
+# unseen; Get-UnverifiableReparsePoints names each one, and the check and the
+# refresh stop on it, the same on every machine.
 
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1")
@@ -33,6 +42,44 @@ function Get-ArrivalManifests {
     $a = $out.ToArray()
     [System.Array]::Sort($a, [System.StringComparer]::Ordinal)
     return ,$a
+}
+
+function Get-UnverifiableReparsePoints {
+    # The folders of the tree that are reparse points (a junction, a symbolic
+    # link or a mount point), one fault line each. Every one fails, whatever
+    # git lists or this session can open: a session Windows does not trust to
+    # follow mount points can neither open one nor have git list through it,
+    # and a link can hold another. The repository uses none. A reparse point
+    # that .gitignore excludes is not a fault (Get-SourceFiles skips it too).
+    # The .git folder is not walked and a reparse point is not entered.
+    param([string]$Root)
+    $faults = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($Root)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        try {
+            $subs = @([System.IO.Directory]::GetDirectories($dir))
+        } catch {
+            $rel = $dir.Substring($Root.Length).TrimStart("\", "/").Replace("\", "/")
+            $faults.Add("  ${rel}: a folder that cannot be opened ($($_.Exception.Message)); it cannot be verified")
+            continue
+        }
+        foreach ($sub in $subs) {
+            $name = [System.IO.Path]::GetFileName($sub)
+            if ($dir -eq $Root -and $name -eq ".git") { continue }
+            $rel = $sub.Substring($Root.Length).TrimStart("\", "/").Replace("\", "/")
+            $attr = [System.IO.File]::GetAttributes($sub)
+            if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                $stack.Push($sub)
+                continue
+            }
+            & git -C $Root check-ignore -q -- $rel 2>$null
+            if ($LASTEXITCODE -eq 0) { continue }
+            $faults.Add("  ${rel}: a reparse point (a junction or a link); what is behind it cannot be verified, so the tree is refused")
+        }
+    }
+    return ,$faults.ToArray()
 }
 
 function Get-Sha256Hex {
@@ -142,4 +189,4 @@ function Read-ArrivalManifest {
     return $r
 }
 
-Export-ModuleMember -Function Get-ArrivalManifests, Get-Sha256Hex, Read-ArrivalManifest
+Export-ModuleMember -Function Get-ArrivalManifests, Get-UnverifiableReparsePoints, Get-Sha256Hex, Read-ArrivalManifest

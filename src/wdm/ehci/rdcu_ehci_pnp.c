@@ -877,7 +877,7 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     RdcuEhciOsStartSettings(h);
     start.Settings = h->Settings;
     start.SettingCount = RDCU_SET_COUNT;
-    start.SettingsVersion = RDCU_SET_TABLE_VERSION;
+    start.SettingsVersion = RDCU_EHCI_SET_VERSION;
     step = RdcuEhciClockResolutionMs();
     if (step > 16) {
         UsbLog(LOG_ERR, "the tick is %u ms, above the 16 ms the core is stated for\n", step);
@@ -886,6 +886,9 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
     start.ClockResolutionMs = step;
     start.TickMs = 10;
     start.FineRate = 0;
+    /* The allocator zeroes whole blocks. Only the xHCI core reads the DMA
+       zeroing grant, and this image starts UHCI, OHCI and EHCI. Without
+       qualified segments, contract start polls can stall before sleeping. */
     start.Caps = RDCU_CAP_WORK_THREAD | RDCU_CAP_INTX_OWNED;
     start.PciCommand = Fdo->FirstCmd;
     start.PciCommandValid = Fdo->FirstCmdValid ? RDCU_TRUE : RDCU_FALSE;
@@ -910,8 +913,10 @@ static int HcStart(PRDCU_EHCI_EXT Fdo)
         (void)InterlockedExchange((PLONG)&h->WorkOwed, 0);
         RdcuCtlRelease(h->Ctl);
         h->State = RDCU_EHCI_HS_RELEASED;
+        /* Polling can replace a failed interrupt line, but a retry would
+           clear the cancellation of this controller's start. */
         if (Fdo->IntLineRequired || start.IrqMode != RDCU_IRQ_LINE ||
-            r == RDCU_E_GONE || h->DmaKept ||
+            r == RDCU_E_GONE || r == RDCU_E_CANCELLED || h->DmaKept ||
             h->Cancel == RDCU_CANCEL_GONE) {
             return RdcuEhciSeamStatus(r, h->DmaKept);
         }
@@ -1113,6 +1118,7 @@ static BOOLEAN CoreAdd(PRDCU_EHCI_EXT Fdo)
     RDCU_STATUS rs;
     ULONG probe;
     ULONG failStep = RDCU_SFR_STEP_CAPS;
+    BOOLEAN gone;
     int r;
 
     Fdo->Host = NULL;
@@ -1227,16 +1233,19 @@ static BOOLEAN CoreAdd(PRDCU_EHCI_EXT Fdo)
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_NONE, (ULONG)STATUS_SUCCESS, 0, NULL);
         return TRUE;
     }
+    /* Release clears the cancel word. Firmware return could then reset
+       a still-responsive controller whose start reported it gone. */
+    gone = (BOOLEAN)(r == USB_ERR_NODEV);
     if (Fdo->IntLineRequired && !NT_SUCCESS(Fdo->IntConnectFailure)) {
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CONNECT, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR,
                               (ULONG)Fdo->IntConnectFailure, ExtWindow(Fdo, &win));
     } else {
         UsbLog(LOG_ERR, "the controller at %08x was not started by the core (%d)\n", Fdo->MmioRaw, r);
-        HandBack(Fdo, RDCU_EHCI_HB_START_FAILED, FALSE, "after a failed start");
+        HandBack(Fdo, RDCU_EHCI_HB_START_FAILED, gone, "after a failed start");
         RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CONTROLLER, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)r,
                               ExtWindow(Fdo, &win));
     }
-    CoreRemove(Fdo, FALSE, RDCU_EHCI_HB_START_FAILED);
+    CoreRemove(Fdo, gone, RDCU_EHCI_HB_START_FAILED);
     return FALSE;
 }
 

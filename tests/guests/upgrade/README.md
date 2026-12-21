@@ -22,7 +22,7 @@ after a cold restart. See roadmap task 13.17 and issues
 | --- | --- | --- |
 | 98se-upg | remote-tcg, TCG, one processor | xHCI, mounted Bulk-Only disk and IOS bridge, serial, MIDI and XUSB gamepad |
 | 98se-uas | remote-tcg, TCG, one processor | xHCI, attached UAS disk, rdcuas, rdcuasio INF and PDR, same drive letter and persistent file |
-| xp-upg | Local WHPX | xHCI, in-box Bulk-Only, UAS, MIDI, CDC INF-only refresh and GIP gamepad |
+| xp-upg | Local WHPX | xHCI, in-box Bulk-Only, UAS, MIDI, CDC INF-only refresh, GIP gamepad and FTDI serial |
 | 7x64-uas | Local WHPX | xHCI, UAS I/O, test mode and the candidate function-driver certificate in Root and TrustedPublisher |
 | 10x64-restage | Local WHPX | Automatic xHCI replacement, in-box UASPStor retained, UAS I/O and no installed rdcuas |
 
@@ -37,8 +37,23 @@ through guest SetupAPI. It also uses probe binds when the previous
 controller INF has a missing or unparsable DriverVer. The 98se-uas leg
 uses the separate storage /uas option. The XP leg
 selects the published MIDI, CDC and GIP gamepad INFs for the previous bindings after
-Setup copies those rows. The host watches for recognized XP hardware and
-signing dialogs during guest preparation and Setup.
+Setup copies those rows. It manually binds QEMU's FTDI adapter
+(`USB\VID_0403&PID_6001`, xHCI port 8) to the previous `rdcuser2.inf`.
+The baseline reads the adapter's bound INF and driver, even when the
+previous release has no working child COM port. Candidate Setup selects
+`/drv:rdcuser`. From 0.2.0.0 the archive must carry `rdcuserc.inf`. The
+final read requires the candidate bridge INF on the same adapter, no
+parent PortName, and a started `RDCUSER\PORT\...` child using the
+candidate Ports INF and the `rdcuser` service. The probe reads the child's
+PortName and opens that COM port. Windows XP opens the Found New Hardware
+wizard and the Logo prompt for each port of the unsigned set, also after
+Setup has exited. The probe's `install-idle 45 300` holds the candidate
+shutdown and the final read until no install dialog has been open for 45
+seconds, at most 300. A wizard answer is only a note, and the leg fails
+when the child, its driver or its COM port is missing. XP uninstall may keep an OEM INF that
+a device still uses, as with MIDI and gamepad. The host watches for
+recognized XP hardware and signing dialogs during guest preparation
+and Setup.
 
 Windows 98 SE starts with an empty xHCI controller. The host records
 SeaBIOS debug output and attaches the USB fixtures after the firmware
@@ -148,6 +163,7 @@ stops before invoking Setup even when its seed receipt still matches.
 | python, qemu, bases | Python executable, QEMU system executable and directory of named read-only bases |
 | qemu_storejet | Local QEMU executable with usb-uas-storejet and its adjacent pc-bios directory, for 10x64-restage |
 | isos.98se | Required Windows 98 SE ISO path, relative to bases or absolute |
+| isos.me, isos.98fe | The same for the me-upg and 98fe-upg legs. The first edition's image needs a WIN98 folder with the installation files |
 | tools.upgrade-probe-x86, tools.upgrade-probe-amd64 | Built probe paths |
 | tools.upgrade-seed-98se, tools.upgrade-seed-xp, tools.upgrade-seed-764, tools.upgrade-seed-1064 | Seed directories with startup.qcow2 and startup.json |
 | run_root | Temporary work root for the xHCI98 bridge, outside the stage's runs directory |

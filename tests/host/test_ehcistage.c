@@ -372,9 +372,9 @@ static int first[4], gbInf[2], cmInclude, mscThere;
 static const char *winDir = "WINDOWS";
 static const char *infName[] = { "rdcuxhcw.inf", "rdcuehcw.inf", "rdcucmw.inf" };
 static const char *infSrc[] = { "xhci", "ehci", "cm" };
-static const int clsInfThere[] = { 1, 0, 0, 0 };
-static const char *clsInfName[] = { "rdcuhdu.inf" };
-static const char *clsInfSrc[] = { "hid" };
+static const int clsInfThere[] = { 1, 1 };
+static const char *clsInfName[] = { "rdcuhdu.inf", "rdcuserw.inf" };
+static const char *clsInfSrc[] = { "hid", "serial" };
 static const char *mscInfName[2], *mscInfSrc[2];
 static struct { int InfCount; char InfPath[W95_INF_MAX][40]; } rec;
 
@@ -691,7 +691,7 @@ static void check_first_settle(int nt)
     }
 }
 
-static void check_old(int nt, int mixed)
+static void check_old(int nt, int mixed, int serialStage)
 {
     NTW_PLAN plan;
     int enabled = 1;
@@ -721,12 +721,13 @@ static void check_old(int nt, int mixed)
         first[STK_T_XHCI] = mixed;
         cmInclude = 1;
         rec.InfCount = 0;
-        install_w95();
-        expect(count == 3 + mixed &&
+        install_w95(serialStage);
+        expect(count == 3 + mixed + serialStage &&
                (!mixed || inst_eq(staged[0], "rdcuxhcw.inf")) &&
                inst_eq(staged[mixed], "rdcuehcw.inf") &&
                inst_eq(staged[mixed + 1], "rdcucmw.inf") &&
-               inst_eq(staged[mixed + 2], "rdcuhdu.inf"),
+               inst_eq(staged[mixed + 2], "rdcuhdu.inf") &&
+               (!serialStage || inst_eq(staged[mixed + 3], "rdcuserw.inf")),
                name, "controller or class INF selection incorrect");
     }
 }
@@ -846,8 +847,9 @@ int main(void)
     check_finisher_wait();
     for (nt = 0; nt <= 1; nt++) {
         check_modern(nt);
-        check_old(nt, 0);
-        check_old(nt, 1);
+        check_old(nt, 0, 0);
+        check_old(nt, 1, 0);
+        if (!nt) check_old(nt, 1, 1);
         check_first_settle(nt);
         reset(nt);
         manualCopyFails = 1;

@@ -324,6 +324,7 @@ typedef struct _HCD_URB_XFER {
     ULONG Flags;                    /* HCD_IO_*                            */
     ULONG Control;
     ULONG Isoch;
+    ULONG WideIsoIn;                /* staged wide IN needs its own CPU view */
     ULONG MaxPacket;                /* the pipe's, read at the dispatch    */
     ULONG PipeType;                 /* XHCI_PIPE_XFER_*, read there too    */
     ULONG PumpOk;                   /* own UAS bulk at dispatch, immutable */
@@ -1254,6 +1255,7 @@ typedef struct _HCD_CONTROLLER {
      * (RdcuSvcXbufUnmap; rdc-usb-core's record 0047, slice 4). */
     PVOID StageWinVa[HCD_STAGE_WINDOWS];
     RDCU_XHCI_STAGE_OPTIONS StageOptions;
+    ULONG StageEnabled;             /* effective mode for this I/O lifetime */
     ULONG StageNt;
     ULONG WidePoolsAccounted;
 #if defined(XHCI_FLAVOUR_QEMU)

@@ -573,6 +573,28 @@ static int nti_function(const NTI_INF *inf, const char *install,
     return function;
 }
 
+/* WDMHOST supplies the registration key to DriverEntry. Its AddReg
+ * templates for device keys cannot seed this service value. */
+static unsigned long nti_hid_poll(const NTI_INF *inf)
+{
+    static char fields[5][NTI_FIELD];
+    int i = inst_nt_inf_section(inf, "HidMini.Service.AddReg");
+
+    for (; i >= 0 && i < inf->Count && inf->Line[i][0] != '['; i++) {
+        if (inst_nt_inf_fields(inf, inf->Line[i], fields, 5) == 5 &&
+            nti_eq(fields[0], "HKR") && fields[1][0] == '\0' &&
+            nti_eq(fields[2], "RdcUsbHidPollMs") &&
+            strtoul(fields[3], NULL, 0) == 0x10003UL) {
+            char *end;
+            unsigned long value = strtoul(fields[4], &end, 10);
+            if (*end == '\0' && value >= 1 && value <= 1000) {
+                return value;
+            }
+        }
+    }
+    return 0;
+}
+
 /* The install section's values (HOSTCTL's importId, the parts read from
  * the INF), once per section. Returns its index, or -1 (d->Error). */
 static int nti_sect(const NTI_INF *inf, NTI_DRV *d, const char *install,
@@ -740,6 +762,9 @@ static int nti_drv_import(const NTI_INF *inf, int pciType, NTI_DRV *d)
         if (d->ClassGuid[0] == '\0') {
             nti_copy(d->ClassGuid, sizeof(d->ClassGuid), v);
         }
+    }
+    if (nti_eq(d->Name, "rdcuhdu")) {
+        d->HidPollMs = nti_hid_poll(inf);
     }
     return 1;
 }

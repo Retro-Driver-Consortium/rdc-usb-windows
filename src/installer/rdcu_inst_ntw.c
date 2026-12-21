@@ -525,6 +525,19 @@ static int write_driver(NTW_RUN *r, const NTI_DRV *d)
                        (DWORD)idSize) != ERROR_SUCCESS) {
         ok = 0;
     }
+    if (ok && d->HidPollMs != 0) {
+        DWORD v = (DWORD)d->HidPollMs;
+        DWORD size = 0;
+        LONG e = RegQueryValueExA(k, "RdcUsbHidPollMs", NULL, NULL, NULL, &size);
+
+        if (absent_err(e)) {
+            ok = RegSetValueExA(k, "RdcUsbHidPollMs", 0, REG_DWORD, (const BYTE *)&v,
+                                sizeof(v)) == ERROR_SUCCESS &&
+                 read_back(k, "RdcUsbHidPollMs", REG_DWORD, &v, sizeof(v));
+        } else if (e != ERROR_SUCCESS) {
+            ok = 0;
+        }
+    }
     for (i = 0; ok && i < d->IdCount; i++) {
         if (d->Ids[i].Kept && d->Ids[i].Sect >= 0 &&
             !write_id(d, &d->Ids[i])) {

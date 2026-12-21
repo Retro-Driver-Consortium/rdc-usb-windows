@@ -44,6 +44,17 @@ INTEGRATE_SOURCE = "docs/using/integrate.txt"
 SETTINGS_SOURCE = "docs/using/settings-download.txt"
 # SETTINGS.TXT rides at the root of every download from 0.1.9.0 on.
 SETTINGS_FROM = (0, 1, 9, 0)
+SERIAL_SETS_FROM = (0, 2, 0, 0)
+SERIAL_9X = {f"usbdrv/serial/98-me/{name}"
+             for name in ("rdcuser9.inf", "rdcuser.sys", "rdcusrpd.vxd")}
+SERIAL_NT_X86 = {f"usbdrv/serial/nt-x86/{name}"
+                 for name in ("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf")}
+SERIAL_95 = {f"usbdrv/serial/95/{name}"
+             for name in ("rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd")}
+SERIAL_PORTS_PLACEHOLDER = b"RDCU_SERIAL_PORTS_PLACEHOLDER"
+# The Ports child of rdcuserw.inf: in use on Windows 95 alone.
+SERIAL_95_LINES = {b"%port%=rdcuser.port,rdcuser\\port", b"[rdcuser.port]", b"[rdcuser.port.addreg]",
+                   b"addreg=rdcuser.port.addreg", b"hkr,,devloader,,*vcomm", b"hkr,,portdriver,,rdcusrpd.vxd"}
 # The published downloads of the 98-up scope, which carry no boot/: read by
 # version without a scope, they are read in it.
 PUBLISHED_98UP = {"0.1.1.0", "0.1.2.0", "0.1.3.0", "0.1.4.0"}
@@ -296,9 +307,14 @@ def archive_entries(archive):
     return entries
 
 
+def inf_lines(data):
+    return {line.partition(b";")[0].replace(b" ", b"").replace(b"\t", b"").strip().lower()
+            for line in data.splitlines()}
+
+
 def extract(archive, target=None, deny=None, published=False, require_fe=True, uas_family=True,
             integrate=False, cm_folder=True, older=False, storage_family=True, hosted_net=False,
-            f6=False, source_root=None, *, settings=False, allow_unsigned=False, scope=None,
+            f6=False, source_root=None, *, settings=False, serial_sets=False, allow_unsigned=False, scope=None,
             integrate_guide=None, settings_source=None):
     scope = scope or SCOPE
     # Callers checking a ZIP before publication share the open archive and
@@ -336,8 +352,29 @@ def extract(archive, target=None, deny=None, published=False, require_fe=True, u
             required.add("settings.txt")
         if require_fe:
             required.add("98-me/fe/rdcuxhci.inf")
+        for family, members, companion in (("98-me", SERIAL_9X, "rdcusrpd.vxd"),
+                                            ("nt-x86", SERIAL_NT_X86, "rdcuserc.inf")):
+            present = members & entries.keys()
+            pair = members - {f"usbdrv/serial/{family}/{companion}"}
+            if present != members and (serial_sets or present not in (set(), pair)):
+                raise ValueError(f"serial/{family}: incomplete serial set: {sorted(members - present)}")
+        if serial_sets and older:
+            required |= SERIAL_95
         if not required <= entries.keys():
             raise ValueError(f"Incomplete release base: {sorted(required - entries.keys())}")
+        if serial_sets and older:
+            serial_95 = z.read(entries["usbdrv/serial/95/rdcuserw.inf"])
+            if SERIAL_PORTS_PLACEHOLDER in serial_95:
+                raise ValueError("serial/95: rdcuserw.inf still has the Ports placeholder")
+            # The Windows 95 lines are in use in the 95 copy alone.
+            if not SERIAL_95_LINES <= inf_lines(serial_95) or b"\n;95 " in serial_95:
+                raise ValueError("serial/95: rdcuserw.inf has no Ports child in use")
+            nt_inf = entries.get("usbdrv/serial/nt3-4/rdcuserw.inf")
+            if nt_inf is not None and SERIAL_95_LINES & inf_lines(z.read(nt_inf)):
+                raise ValueError("serial/nt3-4: rdcuserw.inf has the Windows 95 Ports child")
+            if (z.read(entries["usbdrv/serial/95/rdcusrpd.vxd"]) !=
+                    z.read(entries["usbdrv/serial/98-me/rdcusrpd.vxd"])):
+                raise ValueError("serial/95: rdcusrpd.vxd is not the pinned release's")
         check_uas_layout(entries, uas_family)
         # older: the scope carries Windows 95 and NT 3.1 to 4.0 (full and
         # noboot, from 0.1.5.0 on): their base files are required, and the
@@ -431,6 +468,7 @@ def verify_versioned_archive(archive, version, scope, root=None, *, target=None,
                    f6=f6, source_root=source_root,
                    require_fe=parts >= (0, 1, 3, 0), uas_family=parts >= UAS_FAMILY_FROM,
                    integrate=parts >= INTEGRATE_FROM, settings=parts >= SETTINGS_FROM,
+                   serial_sets=parts >= SERIAL_SETS_FROM,
                    integrate_guide=guide, settings_source=settings_source,
                    cm_folder=True if parts >= CM_FOLDER_FROM else None,
                    storage_family=True if parts >= STORAGE_FAMILY_FROM else None,
@@ -511,6 +549,7 @@ def main():
             archive_path, target, deny=deny, scope=scope, published=published, f6=f6, source_root=root,
             allow_unsigned=a.allow_unsigned, require_fe=not published, uas_family=not published,
             cm_folder=not published, storage_family=not published,
+            serial_sets=version_parts >= SERIAL_SETS_FROM,
             older=scope in ("full", "noboot") and not published)
     print(f"{base_zip}: {archive_path.stat().st_size} bytes, {len(payload)} payload files verified")
     (target / SUMS).write_bytes(manifest)

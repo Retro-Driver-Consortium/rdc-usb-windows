@@ -210,7 +210,7 @@ $core += @(Get-Item -LiteralPath $keptH)
 # RdcuCoreList. And the log export itself, its contract build
 # (src\common\usblogx.c and usblogx.h), which the door's IOCTL_RDCU_LOGX
 # calls (design record 0064; rdcu_hcd_logx.c).
-$frontRels = @("src/common/rdcufront.c", "src/common/usblogw.c", "src/common/usblogw.h",
+$frontRels = @("src/common/rdcufront.c", "src/common/rdcustart.h", "src/common/usblogw.c", "src/common/usblogw.h",
     "src/common/usblogx.c", "src/common/usblogx.h")
 foreach ($rel in $frontRels) {
     $f = Join-Path $CoreDir ($rel -replace "/", "\")

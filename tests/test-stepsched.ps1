@@ -61,15 +61,31 @@ function Add-MmioFixture([string]$Dir) {
 }
 
 function New-Sleeper([string]$Dir) {
+    # The sleeper notes its own process id and start time in a file beside it, so that
+    # the test finds its sleepers without asking WMI, which a network logon refuses.
     $path = Join-Path $Dir "sleeper.ps1"
-    [IO.File]::WriteAllLines($path, @("Start-Sleep -Seconds 180"), [Text.Encoding]::ASCII)
+    $lines = @(
+        "`$me = Get-Process -Id `$PID",
+        "[IO.File]::WriteAllText((Join-Path '$Dir' ('sleeper-' + `$PID + '.pid')), (`$PID.ToString() + ' ' + `$me.StartTime.Ticks))",
+        "Start-Sleep -Seconds 180")
+    [IO.File]::WriteAllLines($path, $lines, [Text.Encoding]::ASCII)
     return $path
 }
 
 function Get-Sleepers([string]$Path) {
-    $name = Split-Path -Leaf $ps
-    Get-CimInstance Win32_Process -Filter "Name='$name'" |
-        Where-Object { ([string]$_.CommandLine).Contains($Path) }
+    # The sleepers of New-Sleeper's script $Path still running: the process id and start
+    # time each noted, and the process of that id started at that time and not exited.
+    $dir = Split-Path -Parent $Path
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter "sleeper-*.pid" -File -ErrorAction SilentlyContinue)) {
+        $parts = ([IO.File]::ReadAllText($f.FullName)).Trim() -split " "
+        if ($parts.Count -ne 2) { continue }
+        $proc = Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue
+        if ($null -eq $proc) { continue }
+        try {
+            if ($proc.HasExited -or $proc.StartTime.Ticks -ne [int64]$parts[1]) { continue }
+        } catch { continue }
+        [pscustomobject]@{ ProcessId = $proc.Id }
+    }
 }
 
 function New-Case([string]$Name) {
@@ -300,15 +316,29 @@ try {
         $dir = New-Case "descendant"
         $sleeper = New-Sleeper $dir
         $stubDesc = Join-Path $dir "desc.ps1"
-        [System.IO.File]::WriteAllText($stubDesc, "Start-Process -FilePath '$ps' -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('`"' + '$sleeper' + '`"')) -WindowStyle Hidden | Out-Null`r`nexit 0`r`n", (New-Object System.Text.ASCIIEncoding))
+        # The stub notes the sleeper's process id and start time itself, so that the case knows it started before it judges.
+        $descText = "`$c = Start-Process -FilePath '$ps' -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('`"' + '$sleeper' + '`"')) -WindowStyle Hidden -PassThru`r`n" +
+            "[IO.File]::WriteAllText('$dir\sleeper-' + `$c.Id + '.pid', (`$c.Id.ToString() + ' ' + `$c.StartTime.Ticks))`r`nexit 0`r`n"
+        [System.IO.File]::WriteAllText($stubDesc, $descText, (New-Object System.Text.ASCIIEncoding))
         $cmdDesc = {
             param([int]$n, [string]$log)
             return @{ Exe = $ps; Args = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $stubDesc) }
         }.GetNewClosure()
         $r = Invoke-StepsParallel -Names @("a") -Deps (Get-StepDeps @("P")) -Jobs 1 -Command $cmdDesc -WorkDir (Join-Path $dir "work") 6>&1 | Where-Object { $_ -is [int] }
-        $left = @(Get-Sleepers $sleeper)
+        # The sleeper was started and has noted itself (its PID file) before the judging, so that one the scheduler failed to end cannot pass unseen.
+        $noted = $false
+        for ($k = 0; $k -lt 100; $k++) {
+            if (@(Get-ChildItem -LiteralPath $dir -Filter "sleeper-*.pid" -File -ErrorAction SilentlyContinue).Count -ge 1) { $noted = $true; break }
+            Start-Sleep -Milliseconds 100
+        }
+        $left = @()
+        for ($k = 0; $k -lt 50; $k++) {
+            $left = @(Get-Sleepers $sleeper)
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        }
         foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force } catch { } }
-        Report "a program a step started and left running is ended with the step, which ends" ($left.Count -eq 0 -and "$r" -eq "0")
+        Report "a program a step started and left running is ended with the step, which ends" ($noted -and $left.Count -eq 0 -and "$r" -eq "0")
 
         # Stopping the build the way Ctrl+C does, with the calling shell alive, ends what the steps started and leaves no folder.
         $dir = New-Case "stop"

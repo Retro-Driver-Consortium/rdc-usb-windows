@@ -27,7 +27,9 @@
  * controller driver's, rdcuehci's, its rows read and written in each of
  * its controllers' driver keys. */
 #define TRS_TAB_EHCI        2
-#define TRS_TABS            3
+#define TRS_TAB_NET         3
+#define TRS_TAB_CLASS       4
+#define TRS_TABS            5
 /* Design record 0255: an rdcuehci row's name in a request or on /set where
  * the USB tab has a row of the same name ("ehci:RdcUsbForceBulkOnly"). */
 #define TRS_EHCI_PREFIX     "ehci:"
@@ -40,6 +42,7 @@
 
 /* What a change takes to apply. On 98 SE and ME every class but REPLUG is
  * BOOT (trs_apply). */
+#define TRS_AP_NOW          0   /* read when used                         */
 #define TRS_AP_REPLUG       1   /* the drive plugged in again              */
 #define TRS_AP_BOOT         2   /* Windows restarted                       */
 #define TRS_AP_ADD          3   /* the controller found again (AddDevice)  */
@@ -89,6 +92,15 @@
 
 /* The longest row name: Settings' heading makes room for every row's
  * (task 50.39); test_trset holds the table to it. */
+#define TRS_LOC_BOOT        7
+#define TRS_LOC_ADAPTER     8
+#define TRS_LOC_UAS_FIELD   9
+#define TRS_LOC_CM_MACHINE  10
+#define TRS_LOC_CLASS       11
+#define TRS_LOC_PRINT       12
+#define TRS_LOC_HID_POLL    13
+#define TRS_LOC_USBSTOR     14
+
 #define TRS_NAME_MAX        31
 
 typedef struct _TRS_ROW {
@@ -117,9 +129,14 @@ typedef struct _TRS_ENV {
                                2000, 0 there brings back STOP 0xA5        */
     int WalkPartial;        /* the device walk was not read whole: a listed
                                controller may be missing from it          */
+    int Boot;
+    int Adapters;
+    unsigned long ClassRows;
+    int HostedUas;
     int UasDrives;          /* present UAS drives (task 49.38)            */
     int PswXhci;            /* xhci98 controllers the port switchover can
                                apply to (task 50.34; trs_ready_applies)  */
+    int UnresolvedEhci;     /* live hosted controller without a key    */
     int AnyEhci;            /* a controller rdcuehci drives (design record
                                0255): the USB 2.0 and 1.1 tab's rows      */
     unsigned long EhciTypes; /* the types, as RdcUsbDisableControllers
@@ -187,10 +204,15 @@ int trs_ready_applies(int intel, int listed, int subsysKnown,
 #define TRS_HIDE            0
 #define TRS_SHOW            1
 #define TRS_GREY            2
+const char *trs_class_service(const TRS_ROW *r);
+void trs_class_show(TRS_ENV *e, const TRS_ROW *r);
+int trs_legacy_machine(const TRS_ROW *r, const TRS_ENV *e, int scoped);
 int trs_state(const TRS_ROW *r, const TRS_ENV *e);
 /* A greyed row's "(... only)" text, or NULL. */
 const char *trs_only(const TRS_ROW *r, const TRS_ENV *e);
 int trs_loc(const TRS_ROW *r);
+int trs_drive_row(const TRS_ROW *r);
+int trs_hosted_uas_ids(const char *ids);
 
 /* The values a list row offers here, in order, into vals (at most cap);
  * adv: "Show advanced settings" (XhciCmMode's 2 and 3). 0 for a range.
@@ -239,6 +261,9 @@ typedef struct _TRS_RAW {
     int IsText;             /* OTHER: a string, Text (task 49.38)        */
     char Text[INST_TEXT_CHARS];
 } TRS_RAW;
+
+void trs_adapter_number(TRS_RAW *raw);
+void trs_field_fallback(TRS_RAW *own, const TRS_RAW *machine);
 
 /* A registry query's outcome into a reading (task 49.38): q is
  * TRS_Q_*, type the value's type (TRS_REG_*), n its length, data its
@@ -330,19 +355,24 @@ int trs_sum_exit(const TRS_SUM *s, int refused, int failed);
 
 /* ---- the elevated run's request (record 25 section 22) ------------------ */
 
-/* The window writes the request into the section it passes the elevated
- * run: "XHCITR-SET 1\n", then one line per change "name=value\ton\n" (on
- * an instance id, or "*" for every device), then "END\n", NUL. */
+/* The Settings request starts with "RDCUTR32-SET 1\n". Each row is
+ * name=value, TAB, instance ID (or "*"), TAB, driver key, TAB, HKLM
+ * destination, LF. The final "END\n" is NUL terminated. The serializer
+ * also accepts rows without pins for callers outside the elevated path. */
 #define TRS_MAX_CHANGES     48
 #define TRS_NAME_CHARS      48
 #define TRS_VAL_CHARS       64   /* XhciCmTunnelBridge's text (task 49.38) */
-#define TRS_DRV_CHARS       96
+#define TRS_DRV_CHARS       160
+#define TRS_DEST_CHARS      300
+#define TRS_REQ_BYTES       (32 + TRS_MAX_CHANGES * (TRS_NAME_CHARS + \
+    TRS_VAL_CHARS + TR_ID_CHARS + TRS_DRV_CHARS + TRS_DEST_CHARS))
 typedef struct _TRS_CHANGE {
     char Name[TRS_NAME_CHARS];
     char Value[TRS_VAL_CHARS];
     char On[TR_ID_CHARS];       /* "" for every device                    */
     char Drv[TRS_DRV_CHARS];    /* with On: the driver key the window saw,
                                    "" for no check (task 49.38)          */
+    char Dest[TRS_DEST_CHARS]; /* resolved HKLM path, by Name's value */
 } TRS_CHANGE;
 
 /* The whole request into out; 0 when it does not fit cap or a change

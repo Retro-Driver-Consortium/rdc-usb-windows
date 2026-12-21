@@ -76,11 +76,15 @@
 #include "../installer/rdcu_inst_trkeyw.h"
 #include "rdcu_tr_wcm.h"
 #include "rdcu_tr_wcmw.h"
+#include "rdcu_tr_wcm.h"
 
 static int report_snapshots(HANDLE f);
 static void save_snapshot_dialog(void);
 static void save_acpi_dialog(void);
 static void set_block(TR_TEXT *t);
+static int set_report_inputs(HANDLE f);
+static int set_report_block(HANDLE f);
+static int set_write_dword(const char *path, const char *name, DWORD v, int create);
 static const char *setBlockFind;    /* set_block's search (49.38), or NULL */
 static void settings_dialog(HWND owner, int tab, int dn);
 static void set_snapshot_file(const char *dir, char *box, size_t cap);
@@ -286,9 +290,9 @@ typedef struct _DNODE {
     int UnitOf;
     int Ejectable;          /* a unit, not blocked                          */
     int IsDisk;             /* setup class DiskDrive                        */
-    char Friendly[128];     /* a disk's friendly name, where it has one     */
-    char Canon[64];         /* xhci98's controller, xhcicm's NHI: the name
-                               of record 23 section 5.13 (task 43.73)     */
+    char Friendly[128];     /* disk or xHCI controller FriendlyName         */
+    int IsXhci;
+    char Canon[64];         /* NHI's canonical name (task 43.73)           */
     char Letters[TR_LETTERS_BYTES]; /* a disk's drive letters, where found  */
     char Cls[32];           /* the setup class                              */
     int ReadOk;             /* every property read whole                    */
@@ -812,13 +816,28 @@ static int dn_known_down(const DNODE *d)
 
 static const char *dn_name(const DNODE *d)
 {
-    return d->Canon[0] ? d->Canon : d->Desc[0] ? d->Desc : first_hw(d);
+    if (d->IsXhci) {
+        if (d->Friendly[0]) {
+            return d->Friendly;
+        }
+    } else if (d->Canon[0]) {
+        return d->Canon;
+    }
+    return d->Desc[0] ? d->Desc : first_hw(d);
 }
+
+static int legacy_nt(void)
+{
+    return envNt && envMajor >= 3 && envMajor < 5;
+}
+
+#define TR_HOST_DEVICES "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Devices"
 
 /* The driver (software) key of a devnode, relative to HKLM. */
 static void driver_key_path(const DNODE *d, char *path, size_t cap)
 {
-    join(path, cap, envNt ? "SYSTEM\\CurrentControlSet\\Control\\Class"
+    join(path, cap, envNt && envMajor >= 3 && envMajor < 5
+         ? "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Devices" : envNt ? "SYSTEM\\CurrentControlSet\\Control\\Class"
                           : "System\\CurrentControlSet\\Services\\Class",
          d->Driver);
 }
@@ -839,18 +858,41 @@ typedef struct _LVDEV {
 /* The two drivers' controllers, and since task 49.38 a third list, the
  * present UAS drives (SET_UAS), for the Settings window's drive rows. */
 #define SET_UAS             TR_LV_DRIVERS
+#define SET_NET             (SET_UAS + 1)
+#define SET_CLASS           (SET_NET + 1)
 
 /* Driver d's (TR_LV_*) level line and first radio button in the Logging
  * level window (design record 0064, section 9.3). */
 #define IDC_LV_NOW(d)   ((d) == TR_LV_EHCI ? IDC_LV_NOW2 : IDC_LV_NOW0 + (d))
 #define IDC_LV_R(d)     ((d) == TR_LV_EHCI ? IDC_LV_R2 : (d) == TR_LV_XHCICM ? IDC_LV_R1 : IDC_LV_R0)
-static LVDEV lvDev[TR_LV_DRIVERS + 1][TR_MAX_CTRL];
-static int lvCount[TR_LV_DRIVERS + 1];
+static LVDEV lvDev[SET_CLASS + 1][TR_MAX_CTRL];
+static int lvCount[SET_CLASS + 1];
+
+static int lv_is_controller(const DNODE *d, int driver)
+{
+    return tr_eq(d->Service, tr_level_driver(driver)) &&
+           inst_starts(d->Id, "PCI\\");
+}
 
 static int lv_is_device(const DNODE *d, int driver)
 {
-    return tr_eq(d->Service, tr_level_driver(driver)) &&
-           inst_starts(d->Id, "PCI\\") && tr_driver_key_ok(d->Driver);
+    return lv_is_controller(d, driver) &&
+           (legacy_nt() ? tr_wcm_pci_key_ok(d->Driver)
+                        : tr_driver_key_ok(d->Driver));
+}
+
+static int lv_has_controller_id(const char *id, int driver)
+{
+    int i;
+
+    if (*id != '\0') {
+        for (i = 0; i < gw.Count; i++) {
+            if (lv_is_controller(&gw.N[i], driver) && tr_eq(gw.N[i].Id, id)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static void read_setting_dword(HKEY k, const char *name, TR_RVAL *v)
@@ -1010,7 +1052,7 @@ static int lv_set(const int *level, char *msg, size_t cap)
         level[TR_LV_XHCI98] != level[TR_LV_EHCI]) {
         TR_RVAL shared;
         lv_machine(TR_LV_XHCI98, &shared);
-        if (shared.State != TR_RV_ABSENT) {
+        if (legacy_nt() || shared.State != TR_RV_ABSENT) {
             tr_printf(&t, "rdcuxhci and rdcuehci both read the machine-wide "
                           "RdcUsbLogVerbosity, so they take one level: %d and "
                           "%d were asked; nothing written.\n",
@@ -1032,6 +1074,20 @@ static int lv_set(const int *level, char *msg, size_t cap)
             continue;
         }
         v = (DWORD)level[d];
+        if (legacy_nt() && d == TR_LV_EHCI) {
+            int e = set_write_dword(TR_LV_MACHINE_KEY, "RdcUsbLogVerbosity", v, 1);
+            if (e == 0) {
+                wrote++;
+                tr_printf(&t, "%s set to %d - %s, machine-wide (Services\\RdcUsb).\n",
+                          name, level[d], tr_level_text(v));
+            } else {
+                failed++;
+                changed += e == -1;
+                tr_printf(&t, "%s could not be saved and verified "
+                             "machine-wide (error %d).\n", name, e);
+            }
+            continue;
+        }
         if (lvCount[d] == 0) {
             tr_printf(&t, "%s: no device is driven by %s; nothing written.\n",
                       tr_level_driver(d), tr_level_driver(d));
@@ -1336,12 +1392,22 @@ static int dn_read(DNODE *t)
             }
         }
     }
+    t->IsXhci = inst_msz_has(t->Hw, t->HwBytes, "PCI\\CC_0C0330") ||
+                inst_msz_has(t->Compat, t->CompatBytes, "PCI\\CC_0C0330");
+    if (t->IsXhci) {
+        if (envNt) {
+            cm_prop(t->Dn, TR_CM_DRP_FRIENDLYNAME, t->Friendly,
+                    sizeof(t->Friendly), NULL);
+        } else {
+            prop9x(t->Dn, t->Id, TR_CM_DRP_FRIENDLYNAME, "FriendlyName",
+                   t->Friendly, sizeof(t->Friendly));
+        }
+    } else {
+        inst_dev_canon(t->Hw, t->HwBytes, t->Compat, t->CompatBytes, t->Service,
+                       t->Canon, sizeof(t->Canon));
+    }
     tr_tidy_name(t->Desc);
     tr_tidy_name(t->Friendly);
-    /* The package's controllers and NHIs by the installer's table, whatever
-     * name the devnode carries (task 43.73). */
-    inst_dev_canon(t->Hw, t->HwBytes, t->Compat, t->CompatBytes, t->Service,
-                   t->Canon, sizeof(t->Canon));
     if (api.Status(&status, &problem, t->Dn, 0) == TR_CR_SUCCESS) {
         t->Status = status;
         t->Problem = (status & INST_DN_HAS_PROBLEM) ? problem : 0;
@@ -6054,9 +6120,9 @@ static int write_report_to(HANDLE f)
     /* The settings the Settings window shows (section 22). */
     tr_text_init(&t, text, sizeof(text));
     tr_put(&t, "Settings\n");
-    set_block(&t);
-    tr_put(&t, "\n");
     ok = ok && WriteFile(f, text, (DWORD)t.Len, &w, NULL) && w == t.Len;
+    ok = ok && set_report_block(f) && set_report_inputs(f) &&
+         WriteFile(f, "\n", 1, &w, NULL) && w == 1;
     for (i = 0; i < tnCount && ok; i++) {
         size_t need;
         int depth = depth_of(i);
@@ -6927,6 +6993,7 @@ static void elev_launch_req(HWND owner, const char *pre, const char *post,
     char exe[MAX_PATH];
     char args[INST_ID_CHARS + 160];
     int quitCode = 0;
+    DWORD sectionBytes = request != NULL ? TRS_REQ_BYTES : TR_RES_BYTES;
 
     memset(r, 0, sizeof(*r));
     r->ExitCode = INST_EXIT_FAILED;
@@ -6943,7 +7010,7 @@ static void elev_launch_req(HWND owner, const char *pre, const char *post,
     make_sa(&sa, 0x0001 /* SECTION_QUERY */);
     SetLastError(0);
     sec = CreateFileMappingA(INVALID_HANDLE_VALUE, sa.Ok ? &sa.Sa : NULL,
-                             PAGE_READWRITE, 0, TR_RES_BYTES, name);
+                             PAGE_READWRITE, 0, sectionBytes, name);
     if (sec == NULL || GetLastError() == ERROR_ALREADY_EXISTS) {
         r->Err = sec == NULL ? GetLastError() : ERROR_ALREADY_EXISTS;
         if (sec != NULL) {
@@ -6951,16 +7018,16 @@ static void elev_launch_req(HWND owner, const char *pre, const char *post,
         }
         return;
     }
-    view = MapViewOfFile(sec, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, TR_RES_BYTES);
+    view = MapViewOfFile(sec, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sectionBytes);
     if (view == NULL) {
         r->Err = GetLastError();
         CloseHandle(sec);
         return;
     }
-    memset(view, 0, TR_RES_BYTES);
+    memset(view, 0, sectionBytes);
     /* The Settings window's request rides in the section, never on the
      * command line (record 25 section 22): checked to fit by its maker. */
-    if (request != NULL && strlen(request) < TR_RES_BYTES) {
+    if (request != NULL && strlen(request) < sectionBytes) {
         memcpy(view, request, strlen(request) + 1);
     }
     tr_sprintf(args, sizeof(args), "%s /result %s%s", pre, name, post);
@@ -7438,13 +7505,15 @@ static int setPendN;
 /* A driver tab's driver (TR_LV_*): design record 0255 adds rdcuehci's. */
 static int set_tab_driver(int tab)
 {
-    return tab == TRS_TAB_CM ? TR_LV_XHCICM
+    return tab == TRS_TAB_CLASS ? SET_CLASS
+         : tab == TRS_TAB_NET ? SET_NET
+         : tab == TRS_TAB_CM ? TR_LV_XHCICM
          : tab == TRS_TAB_EHCI ? TR_LV_EHCI : TR_LV_XHCI98;
 }
 
 static int set_driver_of(const TRS_ROW *r)
 {
-    if (trs_loc(r) == TRS_LOC_DEVICE) {
+    if (trs_drive_row(r)) {
         return SET_UAS;
     }
     return set_tab_driver(r->Tab);
@@ -7476,7 +7545,8 @@ static int set_key_exists(const char *path)
 }
 
 /* One value as a raw reading. */
-static void set_raw(const char *path, const char *name, TRS_RAW *v)
+static void set_raw_at(HKEY root, const char *path, const char *name,
+                        const TRS_ROW *row, TRS_RAW *v)
 {
     HKEY k;
     DWORD type = 0;
@@ -7489,7 +7559,7 @@ static void set_raw(const char *path, const char *name, TRS_RAW *v)
     v->IsText = 0;
     v->Text[0] = '\0';
     memset(data, 0, sizeof(data));
-    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &k);
+    r = RegOpenKeyExA(root, path, 0, KEY_QUERY_VALUE, &k);
     if (r == ERROR_FILE_NOT_FOUND) {
         v->State = TRS_RAW_ABSENT;
         return;
@@ -7502,18 +7572,49 @@ static void set_raw(const char *path, const char *name, TRS_RAW *v)
     /* The pure half (tr_set.c): a zero-length REG_NONE is absent; a
      * four-byte REG_BINARY is the number on the rows whose consumers read
      * it so, and another type on the rest (design record 0252). */
-    trs_raw_from_query_row(trs_row_find(name),
-                       r == ERROR_SUCCESS ? TRS_Q_OK
-                       : r == ERROR_FILE_NOT_FOUND ? TRS_Q_NOT_FOUND
-                       : r == ERROR_MORE_DATA ? TRS_Q_MORE_DATA
-                                              : TRS_Q_ERROR,
-                       (unsigned long)type, (unsigned long)n, data, v);
+    {
+        int outcome = r == ERROR_SUCCESS ? TRS_Q_OK
+                    : r == ERROR_FILE_NOT_FOUND ? TRS_Q_NOT_FOUND
+                    : r == ERROR_MORE_DATA ? TRS_Q_MORE_DATA : TRS_Q_ERROR;
+        if (row == NULL) {
+            trs_raw_from_query(outcome, type, n, data, v);
+        } else {
+            trs_raw_from_query_row(row, outcome, type, n, data, v);
+        }
+    }
 }
+
+static void set_raw_row(const char *path, const char *name,
+                        const TRS_ROW *row, TRS_RAW *v)
+{
+    set_raw_at(HKEY_LOCAL_MACHINE, path, name, row, v);
+}
+
+static void set_raw(const char *path, const char *name, TRS_RAW *v)
+{
+    const TRS_ROW *r = trs_row_find(name);
+    set_raw_row(path, name, r, v);
+}
+
+#define SET_PRINT_KEY "SYSTEM\\CurrentControlSet\\Control\\Print\\Monitors\\USB Printer Port (RDC)"
+#define SET_HID_SERVICE "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\rdcuhdu"
+#define SET_BOOT_KEY "SYSTEM\\CurrentControlSet\\Services\\rdcuboot\\Parameters"
+#define SET_EHCI_KEY "SYSTEM\\CurrentControlSet\\Services\\rdcuehci"
+#define SET_HELPER_KEY "SYSTEM\\CurrentControlSet\\Services\\rdcuhlpr\\Parameters"
 
 /* The key a fixed-place row lives in. */
 static const char *set_fixed_key(const TRS_ROW *r)
 {
-    if (trs_loc(r) == TRS_LOC_MACHINE) {
+    if (trs_loc(r) == TRS_LOC_PRINT) {
+        return SET_PRINT_KEY;
+    }
+    if (trs_loc(r) == TRS_LOC_HID_POLL) {
+        return SET_HID_SERVICE;
+    }
+    if (trs_loc(r) == TRS_LOC_BOOT) {
+        return SET_BOOT_KEY;
+    }
+    if (trs_loc(r) == TRS_LOC_MACHINE || trs_loc(r) == TRS_LOC_CM_MACHINE) {
         return TR_LV_MACHINE_KEY;   /* design record 0249 */
     }
     return trs_loc(r) == TRS_LOC_PFW ? INST_PFW_VXD_KEY : INST_MK_PARAMS_KEY;
@@ -7523,8 +7624,9 @@ static const char *set_fixed_key(const TRS_ROW *r)
  * task 49.38 one UAS drive's own key. */
 static int set_drvlike(const TRS_ROW *r)
 {
-    return trs_loc(r) == TRS_LOC_DRIVER || trs_loc(r) == TRS_LOC_DEVICE ||
-           trs_loc(r) == TRS_LOC_CTRL;
+    return trs_loc(r) == TRS_LOC_DRIVER || trs_drive_row(r) ||
+           trs_loc(r) == TRS_LOC_CTRL || trs_loc(r) == TRS_LOC_ADAPTER ||
+           trs_loc(r) == TRS_LOC_CLASS || trs_loc(r) == TRS_LOC_USBSTOR;
 }
 
 /* Task 50.34: whether the port switchover can apply to devnode d's
@@ -7567,8 +7669,95 @@ static int dn_psw_applies(const DNODE *d)
  * for a controller's own row (XhciIntelPortSwitchReady) only a controller
  * the switchover can apply to (dn_psw_applies), and no other controller's
  * key is read or written for it. */
+static int set_native_uas(const DNODE *d);
+
+static int set_usbstor_path(const DNODE *dn, char *path, size_t cap)
+{
+    const char *id = dn->Hw;
+    unsigned i;
+    char pair[9];
+    const char hex[] = "0123456789abcdefABCDEF";
+
+    if (legacy_nt() || (!envNt && envMinor == 0) || !set_native_uas(dn) ||
+        !inst_starts(id, "USB\\VID_") || strlen(id) < 21 ||
+        !inst_starts(id + 12, "&PID_") ||
+        (id[21] != '\0' && id[21] != '&' && id[21] != '\\')) {
+        return 0;
+    }
+    for (i = 0; i < 8; i++) {
+        char c = id[(i < 4 ? 8 : 13) + i];
+
+        if (strchr(hex, c) == NULL) {
+            return 0;
+        }
+        pair[i] = c >= 'a' && c <= 'f' ? (char)(c - 'a' + 'A') : c;
+    }
+    pair[8] = '\0';
+    tr_sprintf(path, cap, "SYSTEM\\CurrentControlSet\\Control\\usbstor\\%s",
+               pair);
+    return 1;
+}
+
+static int set_hid_device_setting(const TRS_ROW *r)
+{
+    return tr_eq(r->Name, "RdcUsbHidTouchHoldTime") ||
+           tr_eq(r->Name, "RdcUsbHidMouseInterval");
+}
+
+static int set_class_takes(const TRS_ROW *r, const DNODE *dn)
+{
+    const char *service = trs_class_service(r);
+
+    if (trs_loc(r) == TRS_LOC_USBSTOR) {
+        char path[TRS_DEST_CHARS];
+        return set_usbstor_path(dn, path, sizeof(path));
+    }
+    if (service == NULL || trs_loc(r) == TRS_LOC_PRINT ||
+        trs_loc(r) == TRS_LOC_HID_POLL ||
+        (tr_eq(r->Name, "RdcUsbSerialVcomm") && envNt) ||
+        (set_hid_device_setting(r) && !legacy_nt() &&
+         (envNt || envMinor != 0))) {
+        return 0;
+    }
+    if (tr_eq(service, "rdcumsc")) {
+        const char *id = first_hw(dn);
+
+        if (inst_starts(id, "USB\\VID_0BDA&PID_0129") ||
+            inst_starts(id, "USB\\VID_0BDA&PID_0139") ||
+            inst_starts(id, "USB\\VID_0BDA&PID_0140")) {
+            return 0;
+        }
+    }
+    return tr_eq(dn->Service, service) ||
+           (tr_eq(service, "rdcumidi") && tr_eq(dn->Service, "rdcuaud"));
+}
+
+static int set_class_device(const DNODE *dn)
+{
+    int i;
+
+    if (dn->Driver[0] == '\0' ||
+        (!legacy_nt() && !tr_driver_key_ok(dn->Driver))) {
+        return 0;
+    }
+    for (i = 0; i < trs_row_count(); i++) {
+        if (set_class_takes(trs_row_at(i), dn)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int set_dev_takes(const TRS_ROW *r, int d, int k)
 {
+    if (d == SET_CLASS) {
+        return set_class_takes(r, &gw.N[lvDev[d][k].Dn]);
+    }
+    if (d == SET_UAS) {
+        return set_native_uas(&gw.N[lvDev[d][k].Dn]) ||
+               tr_eq(r->Name, "RdcUsbUasNoAtaPassThrough") ||
+               tr_eq(r->Name, "RdcUsbUasFastReset");
+    }
     if (trs_loc(r) != TRS_LOC_CTRL) {
         return 1;
     }
@@ -7582,12 +7771,140 @@ static int set_dev_takes(const TRS_ROW *r, int d, int k)
  * machine-wide value is only a fallback, read by set_read_driver. */
 static void set_raw_machine(const TRS_ROW *r, TRS_RAW *m)
 {
-    if (trs_loc(r) == TRS_LOC_CTRL || r->Tab == TRS_TAB_EHCI) {
+    if (trs_loc(r) != TRS_LOC_DRIVER ||
+        (r->Tab == TRS_TAB_EHCI && !trs_legacy_machine(r, &setEnv, 0))) {
         memset(m, 0, sizeof(*m));
         m->State = TRS_RAW_ABSENT;
         return;
     }
     set_raw(TR_LV_MACHINE_KEY, r->Name, m);
+}
+
+static int set_native_uas(const DNODE *d)
+{
+    return tr_eq(d->Service, "rdcuas");
+}
+
+static int set_hosted_uas(const DNODE *d)
+{
+    /* Use only the hosted binding's class driver key that Tree resolves. */
+    return !envNt && setEnv.Inst.Minor == 0 && d->Driver[0] != '\0' &&
+           tr_eq(d->Service, "rdcumsc") &&
+           (trs_hosted_uas_ids(d->Compat) || trs_hosted_uas_ids(d->Hw));
+}
+
+static int set_net_device(const DNODE *d)
+{
+    char path[300];
+    char image[32];
+
+    if (d->Driver[0] == '\0') {
+        return 0;
+    }
+    driver_key_path(d, path, sizeof(path));
+    if (!set_key_exists(path)) {
+        return 0;
+    }
+    if (envNt) {
+        return setEnv.Inst.Major >= 5 && tr_eq(d->Service, "rdcunet");
+    }
+    return reg_text(HKEY_LOCAL_MACHINE, path, "DeviceVxDs", image, sizeof(image)) &&
+           tr_eq(image, setEnv.Inst.Minor == 0 ? "rdcun95.sys" : "rdcunet.sys");
+}
+
+static DNODE setLegacyNet[TR_MAX_CTRL];
+static int setLegacyNetWhole;
+
+static const DNODE *set_device_at(int driver, int slot)
+{
+    if (driver == SET_NET && legacy_nt()) {
+        return &setLegacyNet[slot];
+    }
+    return &gw.N[lvDev[driver][slot].Dn];
+}
+
+static void set_legacy_net_path(const char *service, char *path, size_t cap)
+{
+    tr_sprintf(path, cap, "SYSTEM\\CurrentControlSet\\Services\\%s\\Parameters",
+               service);
+}
+
+/* The legacy INFs record the assigned service on the NetworkCards entry.
+ * Keep these bindings in Settings because they have no PnP device node. */
+static int set_legacy_net_collect(DNODE *nodes, int *count)
+{
+    static const char cardsPath[] =
+        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkCards";
+    HKEY cards;
+    DWORD i;
+    LONG rc;
+    int whole = 1;
+    char card[64], entry[180], product[INST_TEXT_CHARS], service[64], params[180];
+
+    *count = 0;
+    rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, cardsPath, 0,
+                       KEY_ENUMERATE_SUB_KEYS, &cards);
+    if (rc != ERROR_SUCCESS) {
+        return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND;
+    }
+    for (i = 0; i < 1024; i++) {
+        DNODE *dn;
+        const char *p;
+        int found;
+        HKEY key;
+        LONG status;
+
+        rc = RegEnumKeyA(cards, i, card, sizeof(card));
+        if (rc != ERROR_SUCCESS) {
+            break;
+        }
+        join(entry, sizeof(entry), cardsPath, card);
+        found = reg_text(HKEY_LOCAL_MACHINE, entry, "ProductName", product,
+                         sizeof(product));
+        if (found < 0) {
+            whole = 0;
+        }
+        if (found != 1 ||
+            !tr_eq(product, envMajor == 3 && envMinor == 10 ? "RdcuNet31A" : "RdcuNetA")) {
+            continue;
+        }
+        found = reg_text(HKEY_LOCAL_MACHINE, entry, "ServiceName", service,
+                         sizeof(service));
+        if (found < 0) {
+            whole = 0;
+        }
+        if (found != 1) {
+            continue;
+        }
+        for (p = service; (*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') ||
+                          (*p >= 'a' && *p <= 'z'); p++) {
+            /* ServiceName must be one key component. */
+        }
+        if (p == service || *p != '\0') {
+            whole = 0;
+            continue;
+        }
+        set_legacy_net_path(service, params, sizeof(params));
+        status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, params, 0, KEY_QUERY_VALUE,
+                               &key);
+        if (status != ERROR_SUCCESS) {
+            if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND) {
+                whole = 0;
+            }
+            continue;
+        }
+        RegCloseKey(key);
+        if (*count == TR_MAX_CTRL) {
+            break;
+        }
+        dn = &nodes[(*count)++];
+        memset(dn, 0, sizeof(*dn));
+        tr_copy(dn->Id, entry, sizeof(dn->Id));
+        tr_copy(dn->Desc, service, sizeof(dn->Desc));
+        tr_copy(dn->Driver, service, sizeof(dn->Driver));
+    }
+    RegCloseKey(cards);
+    return whole && rc == ERROR_NO_MORE_ITEMS;
 }
 
 static int set_is_text(const TRS_ROW *r)
@@ -7601,11 +7918,51 @@ static int set_is_text(const TRS_ROW *r)
  * (IoOpenDeviceRegistryKey, PLUGPLAY_REGKEY_DEVICE). */
 static void set_dev_key_path(const DNODE *d, char *path, size_t cap)
 {
-    if (envNt) {
+    if (legacy_nt()) {
+        tr_sprintf(path, cap, TR_HOST_DEVICES "\\%s\\Device Parameters",
+                   d->Driver);
+    } else if (envNt) {
         tr_sprintf(path, cap, "SYSTEM\\CurrentControlSet\\Enum\\%s\\"
                    "Device Parameters", d->Id);
     } else {
         tr_sprintf(path, cap, "Enum\\%s", d->Id);
+    }
+}
+
+/* The hardware key wins only when the reader finds a number there. */
+static void set_class_path(const TRS_ROW *r, const DNODE *dn, char *path,
+                           size_t cap)
+{
+    const char *service = trs_class_service(r);
+    TRS_RAW raw;
+
+    if (trs_loc(r) == TRS_LOC_USBSTOR) {
+        set_usbstor_path(dn, path, cap);
+        return;
+    }
+    if (tr_eq(service, "rdcupad") || set_hid_device_setting(r)) {
+        set_dev_key_path(dn, path, cap);
+        set_raw_row(path, r->Name, r, &raw);
+        if (raw.State == TRS_RAW_DWORD || raw.State == TRS_RAW_UNREAD) {
+            return;
+        }
+    }
+    driver_key_path(dn, path, cap);
+}
+
+static void set_target_path(const TRS_ROW *r, const DNODE *dn, char *path,
+                            size_t cap)
+{
+    int d = set_driver_of(r);
+
+    if (d == SET_UAS && set_native_uas(dn)) {
+        set_dev_key_path(dn, path, cap);
+    } else if (d == SET_NET && legacy_nt()) {
+        set_legacy_net_path(dn->Driver, path, cap);
+    } else if (d == SET_CLASS) {
+        set_class_path(r, dn, path, cap);
+    } else {
+        driver_key_path(dn, path, cap);
     }
 }
 
@@ -7617,7 +7974,7 @@ static int set_raw_is(const TRS_ROW *r, const TRS_RAW *m, const char *canon)
                (tr_eq(m->Text, canon) ||
                 (inst_bdf_auto(m->Text) && inst_bdf_auto(canon)));
     }
-    return trs_raw_holds(m, strtoul(canon, NULL, 10));
+    return !tr_eq(canon, "delete") && trs_raw_holds(m, strtoul(canon, NULL, 10));
 }
 
 typedef DWORD (WINAPI *PFN_CM_LISTSIZEX)(PULONG, PCSTR, ULONG);
@@ -7673,6 +8030,15 @@ static void set_env(TRS_ENV *e)
     e->Inst.CmNhi = lvCount[TR_LV_XHCICM] > 0;
     e->AnyEhci = lvCount[TR_LV_EHCI] > 0;   /* design record 0255 */
     e->EhciTypes = set_ehci_types(NULL);
+    if (legacy_nt()) {
+        int count = 0;
+        for (k = 0; k < gw.Count; k++) {
+            if (lv_is_controller(&gw.N[k], TR_LV_EHCI)) {
+                count++;
+            }
+        }
+        e->UnresolvedEhci = count != lvCount[TR_LV_EHCI];
+    }
     for (k = 0; k < lvCount[TR_LV_XHCI98]; k++) {
         INST_U32 vd;
         if (dn_psw_applies(&gw.N[lvDev[TR_LV_XHCI98][k].Dn])) {
@@ -7702,12 +8068,47 @@ static void set_env(TRS_ENV *e)
     /* Task 49.38: the present UAS drives, for their two rows. */
     lvCount[SET_UAS] = 0;
     for (k = 0; k < gw.Count && lvCount[SET_UAS] < TR_MAX_CTRL; k++) {
-        if (tr_eq(gw.N[k].Service, "rdcuas")) {
+        if (set_native_uas(&gw.N[k]) || set_hosted_uas(&gw.N[k])) {
+            if (set_native_uas(&gw.N[k])) {
+                e->UasDrives++;
+            } else {
+                e->HostedUas++;
+            }
             memset(&lvDev[SET_UAS][lvCount[SET_UAS]], 0, sizeof(LVDEV));
             lvDev[SET_UAS][lvCount[SET_UAS]++].Dn = k;
         }
     }
-    e->UasDrives = lvCount[SET_UAS];
+    lvCount[SET_NET] = 0;
+    if (legacy_nt()) {
+        setLegacyNetWhole = set_legacy_net_collect(setLegacyNet, &lvCount[SET_NET]);
+    } else {
+        for (k = 0; k < gw.Count && lvCount[SET_NET] < TR_MAX_CTRL; k++) {
+            if (set_net_device(&gw.N[k])) {
+                lvDev[SET_NET][lvCount[SET_NET]++].Dn = k;
+            }
+        }
+    }
+    e->Adapters = lvCount[SET_NET];
+    lvCount[SET_CLASS] = 0;
+    for (k = 0; k < gw.Count && lvCount[SET_CLASS] < TR_MAX_CTRL; k++) {
+        int i;
+
+        if (!set_class_device(&gw.N[k])) {
+            continue;
+        }
+        lvDev[SET_CLASS][lvCount[SET_CLASS]++].Dn = k;
+        for (i = 0; i < trs_row_count(); i++) {
+            const TRS_ROW *row = trs_row_at(i);
+
+            if (set_class_takes(row, &gw.N[k])) {
+                trs_class_show(e, row);
+            }
+        }
+    }
+    if (set_key_exists(SET_PRINT_KEY)) {
+        trs_class_show(e, trs_row_find("RdcUsbPrinterResetOnCancel"));
+    }
+    e->Boot = envNt && set_key_exists(SET_BOOT_KEY);
     trs_set_system(&e->Inst);   /* XhciResumeKeepBot's default (M18) */
 }
 
@@ -7843,7 +8244,7 @@ static int set_scope_of(int driver, const char *on)
         return -1;
     }
     for (k = 0; k < lvCount[driver]; k++) {
-        if (tr_eq(gw.N[lvDev[driver][k].Dn].Id, on)) {
+        if (tr_eq(set_device_at(driver, k)->Id, on)) {
             return k;
         }
     }
@@ -7863,7 +8264,19 @@ static int set_read_driver(const TRS_ROW *r, int scope, TRS_RAW *m,
     int k;
     int n = 0;
     char path[300];
+    TRS_RAW fallback;
 
+    if (trs_legacy_machine(r, &setEnv, scope >= 0)) {
+        set_raw_row(TR_LV_MACHINE_KEY, r->Name, r, m);
+        if (r->Tab == TRS_TAB_EHCI && !tr_eq(r->Name, "RdcUsbLogVerbosity") &&
+            m->State == TRS_RAW_OTHER && now) {
+            m->State = TRS_RAW_ABSENT;
+        }
+        return 0;
+    }
+    if (now && trs_loc(r) == TRS_LOC_UAS_FIELD) {
+        set_raw_row(TR_LV_MACHINE_KEY, r->Name, r, &fallback);
+    }
     if (d == SET_UAS) {
         /* A drive's value has no machine-wide form. */
         memset(m, 0, sizeof(*m));
@@ -7875,12 +8288,15 @@ static int set_read_driver(const TRS_ROW *r, int scope, TRS_RAW *m,
         if ((scope >= 0 && k != scope) || !set_dev_takes(r, d, k)) {
             continue;
         }
-        if (d == SET_UAS) {
-            set_dev_key_path(&gw.N[lvDev[d][k].Dn], path, sizeof(path));
-        } else {
-            driver_key_path(&gw.N[lvDev[d][k].Dn], path, sizeof(path));
+        set_target_path(r, set_device_at(d, k), path, sizeof(path));
+        set_raw_row(path, r->Name, r, &own[n]);
+        if (d == SET_NET && !legacy_nt()) {
+            trs_adapter_number(&own[n]);
         }
-        set_raw(path, r->Name, &own[n++]);
+        if (now && trs_loc(r) == TRS_LOC_UAS_FIELD) {
+            trs_field_fallback(&own[n], &fallback);
+        }
+        n++;
     }
     if (now && r->Tab == TRS_TAB_EHCI && !tr_eq(r->Name, "RdcUsbLogVerbosity")) {
         /* Design record 0255: rdcuehci reads its values from the
@@ -7890,7 +8306,7 @@ static int set_read_driver(const TRS_ROW *r, int scope, TRS_RAW *m,
          * reading is the value in force for it, and the machine-wide one
          * (m stays absent, set_raw_machine) neither wins nor is written. */
         TRS_RAW fb;
-        set_raw(TR_LV_MACHINE_KEY, r->Name, &fb);
+        set_raw_row(TR_LV_MACHINE_KEY, r->Name, r, &fb);
         for (k = 0; k < n; k++) {
             /* Only a key read and found to hold no number takes the
              * fallback; a key or a fallback that could not be read leaves
@@ -7953,6 +8369,48 @@ static void set_held(const TRS_ROW *r, int scope, int n, INST_U32 *held)
     }
 }
 
+static int set_legacy_ehci_ordinary(const TRS_ROW *r)
+{
+    return legacy_nt() && r->Tab == TRS_TAB_EHCI &&
+           !tr_eq(r->Name, "RdcUsbLogVerbosity");
+}
+
+static int set_hosted_child_key_missing(const TRS_ROW *r, const DNODE *dn)
+{
+    return dn->Driver[0] == '\0' && inst_starts(dn->Id, "USB\\") &&
+           (set_class_takes(r, dn) ||
+            (trs_drive_row(r) && (set_native_uas(dn) || tr_eq(dn->Service, "rdcumsc"))));
+}
+
+static const char *set_route_limit(const TRS_ROW *r, const char *on)
+{
+    if (trs_loc(r) == TRS_LOC_HID_POLL) {
+        return "HID polling reads the first registering minidriver's "
+               "DriverEntry key once. The chosen key and applied interval "
+               "are unavailable.";
+    }
+    if (set_legacy_ehci_ordinary(r)) {
+        if (setEnv.UnresolvedEhci || setEnv.WalkPartial) {
+            return "Tree could not confirm every hosted EHCI controller's driver key.";
+        }
+        if (setEnv.AnyEhci) {
+            return "The host can restore EHCI installation defaults at restart. "
+                   "Per-controller changes are unavailable.";
+        }
+    }
+    if (legacy_nt() && (trs_loc(r) == TRS_LOC_CLASS || trs_drive_row(r))) {
+        int k;
+        for (k = 0; k < gw.Count; k++) {
+            const DNODE *dn = &gw.N[k];
+            if ((*on == '\0' || tr_eq(on, dn->Id)) &&
+                set_hosted_child_key_missing(r, dn)) {
+                return "The host did not provide the exact driver key for the USB device.";
+            }
+        }
+    }
+    return NULL;
+}
+
 /* The Now column of a row for a scope. */
 static void set_now(const TRS_ROW *r, int scope, char *out, size_t cap)
 {
@@ -7966,8 +8424,13 @@ static void set_now(const TRS_ROW *r, int scope, char *out, size_t cap)
                                                          : "another system's");
         return;
     }
+    if (set_legacy_ehci_ordinary(r) &&
+        (setEnv.UnresolvedEhci || setEnv.WalkPartial)) {
+        tr_copy(out, "hosted controller key unresolved", cap);
+        return;
+    }
     if (!set_drvlike(r)) {
-        set_raw(set_fixed_key(r), r->Name, &m);
+        set_raw_row(set_fixed_key(r), r->Name, r, &m);
         trs_raw_text(r, &m, out, cap);
         return;
     }
@@ -7983,7 +8446,11 @@ static void set_now(const TRS_ROW *r, int scope, char *out, size_t cap)
 
 static void set_default_text(const TRS_ROW *r, char *out, size_t cap)
 {
-    trs_value_text(r, trs_install_def(r), out, cap);
+    if (trs_loc(r) == TRS_LOC_USBSTOR) {
+        tr_copy(out, "no override", cap);
+    } else {
+        trs_value_text(r, trs_install_def(r), out, cap);
+    }
 }
 
 /* A change's value as the window shows it. */
@@ -7993,6 +8460,10 @@ static void set_change_text(const TRS_ROW *r, const char *value, char *out,
     INST_U32 v = 0;
     const char *p;
 
+    if (tr_eq(value, "delete")) {
+        tr_copy(out, "no override", cap);
+        return;
+    }
     if (set_is_text(r)) {
         tr_copy(out, value, cap);
         return;
@@ -8009,13 +8480,34 @@ static const char *set_tab_name(int tab)
 {
     return tab == TRS_TAB_USB ? "USB (rdcuxhci)"
          : tab == TRS_TAB_EHCI ? "USB 2.0 and 1.1 (rdcuehci)"
+         : tab == TRS_TAB_CLASS ? "Class drivers"
+         : tab == TRS_TAB_NET ? "Network adapters"
                                : "Thunderbolt / USB4 (rdcucm)";
+}
+
+static int set_block_flush(TR_TEXT *t, HANDLE f)
+{
+    char line[4096];
+    DWORD w;
+    TR_TEXT fitted;
+
+    if (f == NULL || t->Len == 0) {
+        return 1;
+    }
+    tr_text_init(&fitted, line, sizeof(line));
+    tr_fit_text(&fitted, t->Buf, TR_TEXT_COLS);
+    if (t->Overflow || fitted.Overflow ||
+        !WriteFile(f, line, (DWORD)fitted.Len, &w, NULL) || w != fitted.Len) {
+        return 0;
+    }
+    tr_text_init(t, t->Buf, t->Cap);
+    return 1;
 }
 
 /* Every row the window lists, with its value now, its default and, where
  * the devices differ, each device's own; then this run's changes waiting
  * for a restart. */
-static void set_block_raw(TR_TEXT *t)
+static int set_block_raw(TR_TEXT *t, HANDLE f)
 {
     static TRS_RAW own[TR_MAX_CTRL];
     static INST_U32 held[TR_MAX_CTRL];
@@ -8032,6 +8524,7 @@ static void set_block_raw(TR_TEXT *t)
         for (i = 0; i < trs_row_count(); i++) {
             const TRS_ROW *r = trs_row_at(i);
             int st;
+            char key[TRS_NAME_CHARS];
             if (r->Tab != tab || (st = trs_state(r, &setEnv)) == TRS_HIDE ||
                 !trs_matches(r, setBlockFind)) {
                 continue;
@@ -8039,23 +8532,43 @@ static void set_block_raw(TR_TEXT *t)
             shown++;
             if (!head) {
                 tr_printf(t, "  %s\n", set_tab_name(tab));
+                if (!set_block_flush(t, f)) {
+                    return 0;
+                }
                 head = 1;
             }
             set_now(r, -1, now, sizeof(now));
             set_default_text(r, def, sizeof(def));
-            tr_printf(t, "    %s%s: %s; default %s\n", r->Name,
+            trs_row_key(r, key, sizeof(key));
+            tr_printf(t, "    %s%s: %s; default %s\n", key,
                       r->View == TRS_VIEW_ADV ? " (advanced)" : "", now, def);
+            if (tr_eq(r->Name, "RdcUsbAudioUac3")) {
+                char fallback[160];
+                trs_value_text(r, trs_absent_def(r), fallback, sizeof(fallback));
+                tr_printf(t, "      Reader fallback: %s\n", fallback);
+            }
+            if (!set_block_flush(t, f)) {
+                return 0;
+            }
             if (st == TRS_SHOW && set_drvlike(r) &&
                 strstr(now, "not the same") != NULL) {
                 TRS_RAW m;
                 int d = set_driver_of(r);
                 int n = set_read_driver(r, -1, &m, own, TR_MAX_CTRL, 1);
+                int j = 0;
                 set_held(r, -1, n, held);
-                for (k = 0; k < n && k < lvCount[d]; k++) {
-                    trs_now_text_held(r, &m, &own[k], 1, held[k], now,
+                for (k = 0; k < lvCount[d] && j < n; k++) {
+                    if (!set_dev_takes(r, d, k)) {
+                        continue;
+                    }
+                    trs_now_text_held(r, &m, &own[j], 1, held[j], now,
                                       sizeof(now));
+                    j++;
                     tr_printf(t, "      %s: %s\n",
-                              dn_name(&gw.N[lvDev[d][k].Dn]), now);
+                              dn_name(set_device_at(d, k)), now);
+                    if (!set_block_flush(t, f)) {
+                        return 0;
+                    }
                 }
             }
         }
@@ -8075,6 +8588,7 @@ static void set_block_raw(TR_TEXT *t)
         }
         tr_put(t, "\n");
     }
+    return set_block_flush(t, f);
 }
 
 /* The Settings block, fitted (task 50.39): the report's, XHCISET.TXT and
@@ -8085,64 +8599,585 @@ static void set_block(TR_TEXT *t)
     TR_TEXT r;
 
     tr_text_init(&r, raw, sizeof(raw));
-    set_block_raw(&r);
+    (void)set_block_raw(&r, NULL);
     tr_text_mark_cut(&r);
     tr_fit_text(t, raw, TR_TEXT_COLS);
     tr_text_mark_cut(t);
 }
 
+
+static int set_report_block(HANDLE f)
+{
+    char line[4096];
+    TR_TEXT t;
+
+    tr_text_init(&t, line, sizeof(line));
+    return set_block_raw(&t, f);
+}
+
+/* Stored diagnostic inputs. Include the path so a machine override and
+ * the corresponding device value can be distinguished in either report. */
+static int set_report_at(HANDLE f, HKEY root, const char *path, const char *name,
+                         int omitAbsent)
+{
+    static const char *const types[] = {
+        "REG_NONE", "REG_SZ", "REG_EXPAND_SZ", "REG_BINARY", "REG_DWORD",
+        "REG_DWORD_BIG_ENDIAN", "REG_LINK", "REG_MULTI_SZ", "REG_RESOURCE_LIST",
+        "REG_FULL_RESOURCE_DESCRIPTOR", "REG_RESOURCE_REQUIREMENTS_LIST",
+        "REG_QWORD"
+    };
+    char line[1024];
+    char data[256];
+    TR_TEXT t;
+    HKEY key;
+    DWORD w, type = 0, bytes = sizeof(data);
+    DWORD value;
+    LONG result = RegOpenKeyExA(root, path, 0, KEY_QUERY_VALUE, &key);
+
+    if (result == ERROR_SUCCESS) {
+        result = RegQueryValueExA(key, name, NULL, &type, (BYTE *)data, &bytes);
+        RegCloseKey(key);
+    }
+    if (omitAbsent && result == ERROR_FILE_NOT_FOUND) {
+        return 1;
+    }
+    tr_text_init(&t, line, sizeof(line));
+    tr_printf(&t, "    %s [%s%s]: ", name,
+              root == HKEY_CURRENT_USER ? "HKCU\\" : "", path);
+    if (result == ERROR_SUCCESS || result == ERROR_MORE_DATA) {
+        if (type < sizeof(types) / sizeof(types[0])) {
+            tr_printf(&t, "(%s, %lu bytes)", types[type], (unsigned long)bytes);
+        } else {
+            tr_printf(&t, "(registry type %lu, %lu bytes)",
+                      (unsigned long)type, (unsigned long)bytes);
+        }
+        if (result == ERROR_SUCCESS && type == REG_DWORD && bytes == sizeof(value)) {
+            memcpy(&value, data, sizeof(value));
+            tr_printf(&t, " %lu", (unsigned long)value);
+        } else if (result == ERROR_SUCCESS && type == REG_BINARY && bytes == 4) {
+            const BYTE *bin = (const BYTE *)data;
+            tr_printf(&t, " %02X %02X %02X %02X", (unsigned)bin[0],
+                      (unsigned)bin[1], (unsigned)bin[2], (unsigned)bin[3]);
+        } else if (result == ERROR_SUCCESS && type == REG_SZ && bytes > 0 &&
+                   data[bytes - 1] == '\0' &&
+                   strcspn(data, "\r\n") == bytes - 1) {
+            tr_printf(&t, " %s", data);
+        }
+    } else {
+        tr_put(&t, result == ERROR_FILE_NOT_FOUND ? "not set" : "could not read");
+    }
+    tr_put(&t, "\n");
+    return !t.Overflow && WriteFile(f, line, (DWORD)t.Len, &w, NULL) && w == t.Len;
+}
+
+static int set_report_input(HANDLE f, const char *path, const char *name,
+                            int omitAbsent)
+{
+    return set_report_at(f, HKEY_LOCAL_MACHINE, path, name, omitAbsent);
+}
+
+static int set_report_preferences(HANDLE f)
+{
+    static const char *const user[] = {
+        "View", "Splitter", "Window", "TrayAtLogin", "WarnRemoved",
+        "QuickSaveKey", "QuickSaveSound", "FasterNotice",
+        "FasterWindowsPorts", "StorageNotice", "HoldNotice"
+    };
+    unsigned i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(user) / sizeof(user[0]) && ok; i++) {
+        ok = set_report_at(f, HKEY_CURRENT_USER, INST_TREE_KEY, user[i], 1);
+    }
+    return ok;
+}
+
+static int set_report_silent_classes(HANDLE f)
+{
+    HKEY k;
+    LONG e;
+    DWORD i;
+    int ok = 1;
+
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_SILENT_KEY, 0, KEY_QUERY_VALUE, &k);
+    if (e != ERROR_SUCCESS) {
+        return e == ERROR_FILE_NOT_FOUND ||
+               set_report_input(f, INST_SILENT_KEY, "SilentClasses", 0);
+    }
+    for (i = 0; ok; i++) {
+        char name[256];
+        DWORD len = sizeof(name);
+
+        e = RegEnumValueA(k, i, name, &len, NULL, NULL, NULL, NULL);
+        if (e == ERROR_NO_MORE_ITEMS) {
+            break;
+        }
+        if (e != ERROR_SUCCESS) {
+            ok = 0;
+        } else {
+            ok = set_report_input(f, INST_SILENT_KEY, name, 1);
+        }
+    }
+    RegCloseKey(k);
+    return ok;
+}
+
+/* A per-binding line is written independently of the Settings summary. */
+static int set_report_effective(HANDLE f, const TRS_ROW *r, const char *path,
+                                const char *id)
+{
+    TRS_RAW raw;
+    char now[200], line[1024];
+    DWORD w;
+    TR_TEXT t;
+
+    set_raw_row(path, r->Name, r, &raw);
+    trs_raw_text(r, &raw, now, sizeof(now));
+    tr_text_init(&t, line, sizeof(line));
+    tr_printf(&t, "    %s [%s] %s: %s\n", r->Name, path, id, now);
+    return !t.Overflow && WriteFile(f, line, (DWORD)t.Len, &w, NULL) &&
+           w == t.Len;
+}
+
+static int set_report_audio(HANDLE f, const char *path)
+{
+    static const char *const values[] = {
+        "RdcUsbAudioQueueMs", "RdcUsbAudioRealtime", "RdcUsbAudioVolAboveZero",
+        "RdcUsbAudioLevel", "RdcUsbAudioFailOnTimeout", "RdcUsbAudioFailed",
+        "RdcUsbAudioM0Stage", "RdcUsbAudioM0Status", "RdcUsbAudioM0Config",
+        "RdcUsbAudioM0Parse", "RdcUsbAudioBuild", "RdcUsbAudioUsbStats",
+        "RdcUsbAudioUsbStatsIn", "RdcUsbAudioStreams", "RdcUsbAudioWaits",
+        "RdcUsbAudioVolMap", "RdcUsbAudioVolMapC", "RdcUsbAudioName",
+        "RdcUsbAudioNameStatus", "RdcUsbAudioNameDevnode"
+    };
+    char name[32];
+    unsigned i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(values) / sizeof(values[0]) && ok; i++) {
+        ok = set_report_input(f, path, values[i], i >= 4);
+    }
+    for (i = 1; i <= 255 && ok; i++) {
+        tr_sprintf(name, sizeof(name), "RdcUsbAudioLevelP%02X", i);
+        ok = set_report_input(f, path, name, 1);
+        tr_sprintf(name, sizeof(name), "RdcUsbAudioVolMapC%02X", i);
+        ok = ok && set_report_input(f, path, name, 1);
+    }
+    return ok;
+}
+
+static int set_report_line(HANDLE f, const char *line)
+{
+    DWORD w;
+    DWORD n = (DWORD)strlen(line);
+    return WriteFile(f, line, n, &w, NULL) && w == n;
+}
+
+static int set_report_class(HANDLE f)
+{
+    static const char *const uas[] = {
+        "RdcUsbUasCommandBytes", "RdcUsbUasCommandSource",
+        "RdcUsbUasCommandStatus", "RdcUsbUasDeviceLimit",
+        "RdcUsbUasDeviceLimitWhy", "RdcUsbUasSide"
+    };
+    int i, k;
+    int ok = 1;
+    char path[300];
+
+    for (i = 0; i < trs_row_count() && ok; i++) {
+        const TRS_ROW *r = trs_row_at(i);
+
+        if (r->Tab != TRS_TAB_CLASS || tr_eq(r->Name, "RdcUsbHidMouseInterval") || trs_state(r, &setEnv) != TRS_SHOW) {
+            continue;
+        }
+        if (!set_drvlike(r)) {
+            ok = set_report_effective(f, r, set_fixed_key(r), "");
+            continue;
+        }
+        for (k = 0; k < gw.Count && ok; k++) {
+            const DNODE *dn = &gw.N[k];
+
+            if (dn->Driver[0] != '\0' && set_class_takes(r, dn)) {
+                set_class_path(r, dn, path, sizeof(path));
+                ok = set_report_effective(f, r, path, dn->Id);
+            }
+        }
+    }
+    for (k = 0; k < gw.Count && ok; k++) {
+        const DNODE *dn = &gw.N[k];
+
+        if (legacy_nt() && dn->Driver[0] == '\0' &&
+            inst_starts(dn->Id, "USB\\")) {
+            for (i = 0; i < trs_row_count() && ok; i++) {
+                const TRS_ROW *r = trs_row_at(i);
+                if (set_hosted_child_key_missing(r, dn)) {
+                    char line[512];
+                    tr_sprintf(line, sizeof(line),
+                               "    [%s]: host did not provide the exact driver key.\n",
+                               dn->Id);
+                    ok = set_report_line(f, line);
+                    break;
+                }
+            }
+        }
+        if (dn->Driver[0] == '\0') {
+            continue;
+        }
+        if (tr_eq(dn->Service, "rdcuuac1")) {
+            driver_key_path(dn, path, sizeof(path));
+            ok = set_report_audio(f, path);
+        } else if (set_native_uas(dn)) {
+            unsigned j;
+
+            set_dev_key_path(dn, path, sizeof(path));
+            for (j = 0; j < sizeof(uas) / sizeof(uas[0]) && ok; j++) {
+                ok = set_report_input(f, path, uas[j], 1);
+            }
+            if (ok && set_usbstor_path(dn, path, sizeof(path))) {
+                ok = set_report_input(f, path, "MaximumTransferLength", 0);
+            }
+        } else if (!envNt && tr_eq(dn->Service, "rdcumsc")) {
+            set_dev_key_path(dn, path, sizeof(path));
+            ok = set_report_input(f, path, "RdcUsbStorageSide", 1);
+        }
+    }
+    if (legacy_nt()) {
+        ok = ok && set_report_input(f,
+            "SYSTEM\\CurrentControlSet\\Services\\Kbdclass\\Parameters",
+            "ConnectMultiplePorts", 0);
+        ok = ok && set_report_input(f,
+            "SYSTEM\\CurrentControlSet\\Services\\Mouclass\\Parameters",
+            "ConnectMultiplePorts", 0);
+    }
+    return ok;
+}
+
+static int set_report_hid(HANDLE f)
+{
+    const TRS_ROW *poll = trs_row_find("RdcUsbHidPollMs");
+    const TRS_ROW *mouse = trs_row_find("RdcUsbHidMouseInterval");
+    int i;
+    int found = legacy_nt() && set_key_exists(SET_HID_SERVICE);
+    int ok = 1;
+    char path[300];
+
+    if (!envNt && envMinor == 0) {
+        for (i = 0; i < gw.Count && ok; i++) {
+            const DNODE *dn = &gw.N[i];
+            if (tr_eq(dn->Service, "rdcuhdu") && tr_driver_key_ok(dn->Driver)) {
+                found = 1;
+                driver_key_path(dn, path, sizeof(path));
+                ok = set_report_input(f, path, poll->Name, 0);
+            }
+        }
+    } else if (legacy_nt()) {
+        for (i = 0; i < gw.Count && !found; i++) {
+            found = tr_eq(gw.N[i].Service, "rdcuhdu");
+        }
+        if (found) {
+            ok = set_report_input(f, SET_HID_SERVICE, poll->Name, 0);
+        }
+    }
+    if (found) {
+        char line[384];
+        tr_sprintf(line, sizeof(line), "    %s %s\n", poll->Name,
+                   set_route_limit(poll, ""));
+        ok = ok && set_report_line(f, line);
+    }
+    for (i = 0; i < gw.Count && ok; i++) {
+        const DNODE *dn = &gw.N[i];
+
+        if (dn->Driver[0] != '\0' && set_class_takes(mouse, dn)) {
+            set_class_path(mouse, dn, path, sizeof(path));
+            ok = set_report_effective(f, mouse, path, dn->Id);
+        }
+    }
+    return ok;
+}
+
+static int set_report_ehci_effective(HANDLE f, const TRS_ROW *r,
+                                     const DNODE *dn, const char *path,
+                                     const TRS_RAW *machine)
+{
+    TRS_RAW own;
+    const TRS_RAW *selected = machine;
+    const char *source = TR_LV_MACHINE_KEY;
+    char now[200], line[1024];
+    int logging = tr_eq(r->Name, "RdcUsbLogVerbosity");
+
+    if (dn != NULL) {
+        if (path == NULL) {
+            if (!logging || machine->State == TRS_RAW_ABSENT) {
+                tr_sprintf(line, sizeof(line),
+                           "    %s effective [%s]: hosted controller key unresolved\n",
+                           r->Name, dn->Id);
+                return set_report_line(f, line);
+            }
+        } else {
+            set_raw_row(path, r->Name, r, &own);
+            if ((logging && machine->State == TRS_RAW_ABSENT) ||
+                (!logging && (own.State == TRS_RAW_DWORD ||
+                              own.State == TRS_RAW_UNREAD))) {
+                selected = &own;
+                source = path;
+            }
+        }
+    }
+    trs_raw_text(r, selected, now, sizeof(now));
+    tr_sprintf(line, sizeof(line), "    %s effective [%s] %s: %s\n",
+               r->Name, source, dn == NULL ? "" : dn->Id, now);
+    return set_report_line(f, line);
+}
+
+static int set_report_ehci(HANDLE f)
+{
+    int i, k;
+    int ok = 1;
+    char path[TRS_DEST_CHARS];
+
+    if (!legacy_nt() && !setEnv.AnyEhci) {
+        return 1;
+    }
+    if (legacy_nt() && setEnv.WalkPartial) {
+        ok = set_report_line(f, "    Hosted EHCI controller list could not be read whole.\n");
+    }
+    for (i = 0; i < trs_row_count() && ok; i++) {
+        const TRS_ROW *r = trs_row_at(i);
+        TRS_RAW machine;
+
+        if (r->Tab != TRS_TAB_EHCI) {
+            continue;
+        }
+        ok = set_report_input(f, TR_LV_MACHINE_KEY, r->Name, 0);
+        set_raw_row(TR_LV_MACHINE_KEY, r->Name, r, &machine);
+        for (k = 0; k < gw.Count && ok; k++) {
+            const DNODE *dn = &gw.N[k];
+            if (!lv_is_controller(dn, TR_LV_EHCI)) {
+                continue;
+            }
+            if (lv_is_device(dn, TR_LV_EHCI)) {
+                driver_key_path(dn, path, sizeof(path));
+                ok = set_report_input(f, path, r->Name, 0) &&
+                     set_report_ehci_effective(f, r, dn, path, &machine);
+            } else {
+                ok = set_report_ehci_effective(f, r, dn, NULL, &machine);
+            }
+        }
+        if (!setEnv.AnyEhci && !setEnv.UnresolvedEhci && !setEnv.WalkPartial) {
+            ok = ok && set_report_ehci_effective(f, r, NULL, NULL, &machine);
+        }
+    }
+    return ok;
+}
+
+static int set_report_legacy_net(HANDLE f)
+{
+    const TRS_ROW *r = trs_row_find("RdcUsbNetWaitSeconds");
+    char path[180];
+    int k;
+
+    if (!legacy_nt()) {
+        return 1;
+    }
+    for (k = 0; k < lvCount[SET_NET]; k++) {
+        const DNODE *dn = set_device_at(SET_NET, k);
+
+        set_legacy_net_path(dn->Driver, path, sizeof(path));
+        if (!set_report_input(f, path, r->Name, 0) ||
+            !set_report_effective(f, r, path, dn->Id)) {
+            return 0;
+        }
+        if (envMajor == 3 && envMinor == 10) {
+            TRS_RAW raw;
+            char line[300];
+
+            set_raw_row(path, r->Name, r, &raw);
+            if (raw.State != TRS_RAW_UNREAD) {
+                /* rdcu_31_mac.c applies a second cap after configuration. */
+                unsigned long seconds = raw.State == TRS_RAW_DWORD && raw.Value != 0
+                                        ? (unsigned long)raw.Value : 10UL;
+                tr_sprintf(line, sizeof(line), "    %s startup wait [%s]: %lu seconds\n",
+                           r->Name, path, seconds > 60UL ? 60UL : seconds);
+                if (!set_report_line(f, line)) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static int set_report_inputs(HANDLE f)
+{
+    static const char *const xhci[] = {
+        "RdcUsbXhciUasMapPump",
+        "RdcUsbQemuInject",
+        "RdcUsbQemuBigRefuse",
+        "RdcUsbQemuBotDelayMs",
+        "RdcUsbQemuDeadLine",
+        "RdcUsbQemuEventRing",
+        "RdcUsbQemuHciVersion",
+        "RdcUsbQemuIsoRing",
+        "RdcUsbQemuLineConnectFail",
+        "RdcUsbQemuMapGrant",
+        "RdcUsbQemuMsg4Fail",
+        "RdcUsbQemuMsgConnectFail",
+        "RdcUsbQemuMsi86InjNoLine",
+        "RdcUsbQemuMsi86NoStrip",
+        "RdcUsbQemuNoInterrupt",
+        "RdcUsbQemuNoRouteGsi",
+        "RdcUsbQemuNoRouteListed",
+        "RdcUsbQemuPinUnreadable",
+        "RdcUsbQemuPsiE460",
+        "RdcUsbQemuPswModel",
+        "RdcUsbQemuRetryScale",
+        "RdcUsbQemuStageFault",
+        "RdcUsbQemuStageMapProbe",
+        "RdcUsbQemuStagePool",
+        "RdcUsbQemuStartHold",
+        "RdcUsbQemuStripFail",
+        "RdcUsbQemuSuspHoldDx",
+        "RdcUsbQemuTmrDelayMs"
+    };
+    static const char *const machine[] = {
+        "RdcUsbUasPerf",
+        "RdcUsbUasMaxCommands",
+        "RdcUsbUasFixedTag",
+        "RdcUsbUasMaxPieceKB",
+        "RdcUsbCmQemuForceQueuedRelease",
+        "RdcUsbCmQemuFailWorkItemAlloc",
+        "RdcUsbQemuClearBme",
+        "RdcUsbQemuStartFailLate",
+        "RdcUsbQemuThreadExitOld",
+        "RdcUsbQemuThreadExitSleep",
+        "RdcUsbQemuThreadRefCb",
+        "RdcUsbQemuThreadRefCm",
+        "RdcUsbQemuThreadRefCtl",
+        "RdcUsbQemuThreadRefReader",
+        "RdcUsbQemuCoreFail",
+        "RdcUsbQemuTakeOverHold"
+    };
+    static const char *const cm[] = {
+        "RdcUsbCmQemuIrqDead",
+        "RdcUsbCmQemuFailD0",
+        "RdcUsbCmQemuFailReenum",
+        "RdcUsbCmQemuUnitStop",
+        "RdcUsbCmQemuOscNoClear",
+        "RdcUsbCmQemuEcamFault",
+        "RdcUsbCmQemuWakePowerUpForce"
+    };
+    static const char *const net[] = {
+        "RdcUsbQemuThreadExitOld",
+        "RdcUsbQemuThreadExitSleep",
+        "RdcUsbQemuThreadRefNet"
+    };
+    char path[300];
+    size_t i;
+    int k;
+
+    static const char heading[] = "\n  Registry inputs\n";
+    DWORD w;
+    int ok = WriteFile(f, heading, sizeof(heading) - 1, &w, NULL) &&
+             w == sizeof(heading) - 1;
+    if (set_key_exists(SET_EHCI_KEY)) {
+        ok = ok && set_report_input(f, SET_EHCI_KEY, "RdcUsbEhciSystemOwn", 0);
+    }
+    if (setEnv.Boot) {
+        ok = ok && set_report_input(f, SET_BOOT_KEY, "RdcUsbBootKeysPending", 0);
+    }
+    if (setEnv.Inst.CmNhi) {
+        ok = ok && set_report_input(f, TR_LV_MACHINE_KEY, "RdcUsbInterruptMode", 0);
+    }
+    ok = ok && set_report_legacy_net(f) && set_report_class(f) &&
+         set_report_ehci(f) && set_report_hid(f) &&
+         set_report_preferences(f) &&
+         set_report_silent_classes(f);
+    if (set_key_exists(INST_MK_PARAMS_KEY)) {
+        ok = ok && set_report_input(f, INST_MK_PARAMS_KEY, INST_MK_HOLD_RUN, 1);
+        ok = ok && set_report_input(f, INST_MK_PARAMS_KEY, INST_MK_HOLD_ACK, 1);
+    }
+    if (set_key_exists("SOFTWARE\\RdcUsb\\Boot")) {
+        ok = ok && set_report_input(f, "SOFTWARE\\RdcUsb\\Boot", "Record", 1);
+    }
+    ok = ok && set_report_input(f, SET_HELPER_KEY, "RdcUsbQemuHlprInject", 0);
+    for (i = 0; i < sizeof(machine) / sizeof(machine[0]); i++) {
+        ok = ok && set_report_input(f, TR_LV_MACHINE_KEY, machine[i], 0);
+    }
+    for (i = 0; i < sizeof(xhci) / sizeof(xhci[0]); i++) {
+        ok = ok && set_report_input(f, TR_LV_MACHINE_KEY, xhci[i], 0);
+        for (k = 0; k < lvCount[TR_LV_XHCI98]; k++) {
+            driver_key_path(&gw.N[lvDev[TR_LV_XHCI98][k].Dn], path, sizeof(path));
+            ok = ok && set_report_input(f, path, xhci[i], 1);
+        }
+    }
+    for (i = 0; i < sizeof(cm) / sizeof(cm[0]); i++) {
+        ok = ok && set_report_input(f, TR_LV_MACHINE_KEY, cm[i], 0);
+        for (k = 0; k < lvCount[TR_LV_XHCICM]; k++) {
+            driver_key_path(&gw.N[lvDev[TR_LV_XHCICM][k].Dn], path, sizeof(path));
+            ok = ok && set_report_input(f, path, cm[i], 1);
+        }
+    }
+    for (k = 0; k < lvCount[TR_LV_EHCI]; k++) {
+        driver_key_path(&gw.N[lvDev[TR_LV_EHCI][k].Dn], path, sizeof(path));
+        ok = ok && set_report_input(f, path, "RdcUsbQemuTakeOverHold", 0);
+    }
+    for (k = 0; k < lvCount[SET_NET]; k++) {
+        if (envNt ? legacy_nt() || setEnv.Inst.Major > 6 ||
+                    (setEnv.Inst.Major == 6 && setEnv.Inst.Minor >= 2)
+                  : setEnv.Inst.Minor == 0) {
+            break;  /* The adapter's test inputs belong to NDIS 5. */
+        }
+        driver_key_path(&gw.N[lvDev[SET_NET][k].Dn], path, sizeof(path));
+        for (i = 0; i < sizeof(net) / sizeof(net[0]); i++) {
+            ok = ok && set_report_input(f, path, net[i], 1);
+        }
+    }
+    return ok;
+}
+
 /* ---- writing (one writer for the window, its elevated run and /set) ------- */
+
+static int set_write_value(const char *path, const char *name, DWORD type,
+                           const void *data, DWORD size, int create)
+{
+    HKEY k;
+    LONG r;
+    BYTE back[TRS_VAL_CHARS];
+    DWORD kind = 0;
+    DWORD n = sizeof(back);
+    REGSAM access = KEY_SET_VALUE | KEY_QUERY_VALUE;
+
+    if (create) {
+        r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, access,
+                            NULL, &k, NULL);
+    } else {
+        r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, access, &k);
+    }
+    if (r != ERROR_SUCCESS) {
+        return size == 0 && r == ERROR_FILE_NOT_FOUND ? 0 : (int)r;
+    }
+    if (size == 0) {
+        r = RegDeleteValueA(k, name);
+        if (r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND) {
+            r = RegQueryValueExA(k, name, NULL, &kind, NULL, &n) ==
+                ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : -1;
+        }
+    } else {
+        r = RegSetValueExA(k, name, 0, type, (const BYTE *)data, size);
+        if (r == ERROR_SUCCESS &&
+            (RegQueryValueExA(k, name, NULL, &kind, back, &n) != ERROR_SUCCESS ||
+             kind != type || n != size || memcmp(back, data, size) != 0)) {
+            r = -1;
+        }
+    }
+    RegCloseKey(k);
+    return (int)r;
+}
 
 static int set_write_dword(const char *path, const char *name, DWORD v,
                            int create)
 {
-    HKEY k;
-    LONG r;
-    TRS_RAW back;
-
-    if (create) {
-        r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_SET_VALUE,
-                            NULL, &k, NULL);
-    } else {
-        r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &k);
-    }
-    if (r != ERROR_SUCCESS) {
-        return (int)r;
-    }
-    r = RegSetValueExA(k, name, 0, REG_DWORD, (const BYTE *)&v, sizeof(v));
-    RegCloseKey(k);
-    if (r != ERROR_SUCCESS) {
-        return (int)r;
-    }
-    set_raw(path, name, &back);
-    return (back.State == TRS_RAW_DWORD && back.Value == (INST_U32)v) ? 0 : -1;
-}
-
-/* A string, as XhciCmTunnelBridge (task 49.38): 0 written and read back. */
-static int set_write_sz(const char *path, const char *name, const char *text,
-                        int create)
-{
-    HKEY k;
-    LONG r;
-    TRS_RAW back;
-
-    if (create) {
-        r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_SET_VALUE,
-                            NULL, &k, NULL);
-    } else {
-        r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &k);
-    }
-    if (r != ERROR_SUCCESS) {
-        return (int)r;
-    }
-    r = RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)text,
-                       (DWORD)strlen(text) + 1);
-    RegCloseKey(k);
-    if (r != ERROR_SUCCESS) {
-        return (int)r;
-    }
-    set_raw(path, name, &back);
-    return (back.IsText && tr_eq(back.Text, text)) ? 0 : -1;
+    return set_write_value(path, name, REG_DWORD, &v, sizeof(v), create);
 }
 
 /* The backup and restore privileges of this process's token, switched on
@@ -8264,15 +9299,17 @@ static int set_dev_present(const DNODE *dn)
  * not there, and the Tree never makes it (task 49.38, record 25). */
 #define SET_DEV_NOKEY       2
 
-static int set_write_dev(const DNODE *dn, const char *name, DWORD v)
+static int set_write_dev(const DNODE *dn, const char *path, const char *name,
+                         DWORD v)
 {
-    char path[400];
     char inst[400];
     HKEY ik;
     HKEY k;
     HANDLE token;
     SET_TP2 prev;
-    TR_RVAL back;
+    DWORD back = 0;
+    DWORD kind = 0;
+    DWORD bytes = sizeof(back);
     DWORD disp = 0;
     LONG r;
     int e;
@@ -8280,7 +9317,6 @@ static int set_write_dev(const DNODE *dn, const char *name, DWORD v)
     if (!set_dev_present(dn)) {
         return SET_DEV_GONE;
     }
-    set_dev_key_path(dn, path, sizeof(path));
     e = set_write_dword(path, name, v, 0);
     if (!envNt || e != ERROR_ACCESS_DENIED) {
         /* A key that is not there (ERROR_FILE_NOT_FOUND) is never made. */
@@ -8322,8 +9358,9 @@ static int set_write_dev(const DNODE *dn, const char *name, DWORD v)
     } else if (r == ERROR_SUCCESS) {
         r = RegSetValueExA(k, name, 0, REG_DWORD, (const BYTE *)&v, sizeof(v));
         if (r == ERROR_SUCCESS) {
-            read_setting_dword(k, name, &back);
-            if (back.State != TR_RV_DWORD || back.Value != v) {
+            if (RegQueryValueExA(k, name, NULL, &kind, (BYTE *)&back, &bytes) !=
+                ERROR_SUCCESS || kind != REG_DWORD || bytes != sizeof(back) ||
+                back != v) {
                 r = -1;
             }
         }
@@ -8358,81 +9395,92 @@ static void set_say_error(TR_TEXT *t, const char *what, int err)
     }
 }
 
-/* One change of a driver-key row: the machine-wide value where it is set
- * and the scope is every device (the Logging level dialog's rule), else
- * each device of the scope. *changed when anything was written; 0 done,
- * 1 failed (said in t). */
-static int set_write_driver(TR_TEXT *t, const TRS_ROW *r, int scope,
-                            const char *canon, int *changed)
+typedef struct _SET_DEST {
+    const DNODE *Device;     /* NULL for a fixed key */
+    char Path[TRS_DEST_CHARS];
+} SET_DEST;
+
+typedef struct _SET_PLAN {
+    int Count;
+    SET_DEST Dest[TR_MAX_CTRL];
+} SET_PLAN;
+
+static LONG set_query_value(const char *path, const char *name, DWORD *type,
+                            BYTE *data, DWORD *size)
+{
+    HKEY key;
+    LONG result = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key);
+
+    if (result == ERROR_SUCCESS) {
+        result = RegQueryValueExA(key, name, NULL, type, data, size);
+        RegCloseKey(key);
+    }
+    return result;
+}
+
+static int set_write_plan(TR_TEXT *t, const TRS_ROW *r, const SET_PLAN *plan,
+                          const char *canon, int *changed)
 {
     DWORD v = (DWORD)strtoul(canon, NULL, 10);
-    int text = set_is_text(r);
-    static TRS_RAW own[TR_MAX_CTRL];
-    TRS_RAW m;
-    char path[300];
-    char what[400];
-    int d = set_driver_of(r);
-    int n;
     int k;
-    int j = 0;
-    int e;
     int failed = 0;
 
-    n = set_read_driver(r, scope, &m, own, TR_MAX_CTRL, 0);
-    if (scope < 0 && (m.State == TRS_RAW_DWORD || m.State == TRS_RAW_OTHER)) {
-        if (set_raw_is(r, &m, canon)) {
-            return 0;
-        }
-        e = text ? set_write_sz(TR_LV_MACHINE_KEY, r->Name, canon, 0)
-                 : set_write_dword(TR_LV_MACHINE_KEY, r->Name, v, 0);
-        tr_sprintf(what, sizeof(what), "%s machine-wide (Services\\RdcUsb)",
-                   r->Name);
-        if (e == -1) {
-            *changed = 1;
-        }
-        if (e != 0) {
-            set_say_error(t, what, e);
-            return 1;
-        }
-        *changed = 1;
-        return 0;
-    }
-    for (k = 0; k < lvCount[d]; k++) {
-        const DNODE *dn = &gw.N[lvDev[d][k].Dn];
-        if ((scope >= 0 && k != scope) || !set_dev_takes(r, d, k)) {
+    for (k = 0; k < plan->Count; k++) {
+        const SET_DEST *dest = &plan->Dest[k];
+        const DNODE *dn = dest->Device;
+        int remove = tr_eq(canon, "delete");
+        int text = set_is_text(r) || (r->Tab == TRS_TAB_NET && !legacy_nt());
+        DWORD type = text ? REG_SZ : REG_DWORD;
+        const void *value = text ? (const void *)canon : (const void *)&v;
+        DWORD bytes = text ? (DWORD)strlen(canon) + 1 : sizeof(v);
+        DWORD storedType = 0;
+        BYTE data[INST_TEXT_CHARS + 2];
+        DWORD storedBytes = sizeof(data) - 1;
+        LONG result = set_query_value(dest->Path, r->Name, &storedType, data,
+                                      &storedBytes);
+        int e;
+
+        if (remove && result == ERROR_FILE_NOT_FOUND) {
             continue;
         }
-        if (j < n && set_raw_is(r, &own[j], canon)) {
-            j++;
-            continue;
+        if (!remove && result == ERROR_SUCCESS && storedBytes < sizeof(data)) {
+            TRS_RAW raw;
+            data[storedBytes] = '\0';
+            trs_raw_from_query_row(r, TRS_Q_OK, storedType, storedBytes, data, &raw);
+            if (r->Tab == TRS_TAB_NET && !legacy_nt()) {
+                trs_adapter_number(&raw);
+            }
+            if (set_raw_is(r, &raw, canon)) {
+                continue;
+            }
         }
-        j++;
-        if (d == SET_UAS) {
-            e = set_write_dev(dn, r->Name, v);
+        if (dn != NULL && set_driver_of(r) == SET_UAS && set_native_uas(dn)) {
+            e = set_write_dev(dn, dest->Path, r->Name, v);
             if (e == SET_DEV_LEFT) {
-                /* Written in the drive's own key; it left meanwhile. */
                 tr_printf(t, "%s for %s was written, but the drive left "
                              "meanwhile: it takes effect when it is plugged "
                              "in again.\n", r->Name, dn_name(dn));
                 *changed = 1;
                 continue;
             }
+        } else if (r->Tab == TRS_TAB_CLASS && result != ERROR_SUCCESS &&
+                   result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA) {
+            e = (int)result;
         } else {
-            driver_key_path(dn, path, sizeof(path));
-            e = text ? set_write_sz(path, r->Name, canon, 0)
-                     : set_write_dword(path, r->Name, v, 0);
+            int create = !remove && (trs_loc(r) == TRS_LOC_USBSTOR ||
+                         (dn == NULL && tr_eq(dest->Path, TR_LV_MACHINE_KEY) &&
+                          (!set_drvlike(r) || legacy_nt())));
+            e = set_write_value(dest->Path, r->Name, type, value,
+                                remove ? 0 : bytes, create);
         }
-        if (e == -1) {
+        if (e == 0 || e == -1) {
             *changed = 1;
         }
         if (e != 0) {
-            char key[TRS_NAME_CHARS];
-            trs_row_key(r, key, sizeof(key));
-            tr_sprintf(what, sizeof(what), "%s for %s", key, dn_name(dn));
+            char what[400];
+            tr_sprintf(what, sizeof(what), "%s [%s]", r->Name, dest->Path);
             set_say_error(t, what, e);
             failed = 1;
-        } else {
-            *changed = 1;
         }
     }
     return failed;
@@ -8448,7 +9496,7 @@ static int setRouteNames;
 
 static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                      const TRS_ROW **rows, char (*canon)[TRS_VAL_CHARS],
-                     int *scopes)
+                     int *scopes, const char **fixed)
 {
     int i;
     int j;
@@ -8475,8 +9523,9 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
          * already and is never routed: one whose driver's controllers are
          * gone is refused below. */
         if (setRouteNames) {
-            r = trs_route_name(r, setEnv.Inst.AnyXhci, setEnv.AnyEhci,
-                               set_scope_of(TR_LV_EHCI, c[i].On) >= 0,
+            r = trs_route_name(r, setEnv.Inst.AnyXhci,
+                               setEnv.AnyEhci || setEnv.UnresolvedEhci,
+                               lv_has_controller_id(c[i].On, TR_LV_EHCI),
                                set_scope_of(TR_LV_XHCI98, c[i].On) >= 0);
         }
         rows[i] = r;
@@ -8486,8 +9535,13 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                          c[i].Name);
             return INST_EXIT_REFUSED;
         }
-        /* refusals name the row as /set takes it (ehci: for a twin) */
+        /* Refusals name the row as /set takes it (ehci: for a twin). */
         trs_row_key(r, rkey, sizeof(rkey));
+        why = set_route_limit(r, c[i].On);
+        if (why != NULL) {
+            tr_printf(t, "%s: %s Nothing was changed.", rkey, why);
+            return INST_EXIT_REFUSED;
+        }
         if (!trs_parse(r, &setEnv, c[i].Value, canon[i], sizeof(canon[i]),
                        &why)) {
             tr_printf(t, "%s=%s: %s. Nothing was changed.", rkey,
@@ -8495,9 +9549,13 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
             return INST_EXIT_REFUSED;
         }
         scopes[i] = -1;
+        fixed[i] = set_drvlike(r) ? NULL : set_fixed_key(r);
+        if (trs_legacy_machine(r, &setEnv, c[i].On[0] != '\0')) {
+            fixed[i] = TR_LV_MACHINE_KEY;
+        }
         if (c[i].On[0] != '\0') {
             TRS_RAW m;
-            if (!set_drvlike(r)) {
+            if (fixed[i] != NULL) {
                 tr_printf(t, "%s is one value for the whole computer: it "
                              "takes no /on. Nothing was changed.", rkey);
                 return INST_EXIT_REFUSED;
@@ -8507,18 +9565,30 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                 tr_printf(t, "%s is not one of the %s %s sets. "
                              "Nothing was changed.", c[i].On,
                          set_driver_of(r) == SET_UAS ? "UAS drives"
+                       : set_driver_of(r) == SET_CLASS ? "class devices"
+                       : set_driver_of(r) == SET_NET ? "network adapters"
                                                      : "controllers",
                          rkey);
                 return INST_EXIT_REFUSED;
             }
             if (!set_dev_takes(r, set_driver_of(r), scopes[i])) {
+                if (set_driver_of(r) == SET_UAS) {
+                    tr_printf(t, "The UAS drive %s does not take %s. "
+                                 "Nothing was changed.", c[i].On, rkey);
+                    return INST_EXIT_REFUSED;
+                }
+                if (set_driver_of(r) == SET_CLASS) {
+                    tr_printf(t, "%s is not a setting of this computer. "
+                                 "Nothing was changed.", rkey);
+                    return INST_EXIT_REFUSED;
+                }
                 tr_printf(t, "The port switchover does not apply to %s, so "
                              "its driver never reads %s. Nothing was "
                              "changed.", c[i].On, rkey);
                 return INST_EXIT_REFUSED;
             }
             if (c[i].Drv[0] != '\0' &&
-                !tr_eq(gw.N[lvDev[set_driver_of(r)][scopes[i]].Dn].Driver,
+                !tr_eq(set_device_at(set_driver_of(r), scopes[i])->Driver,
                        c[i].Drv)) {
                 /* Task 49.38: the window's drive, not another one Windows
                  * has given that instance since. */
@@ -8536,20 +9606,30 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
                              "first. Nothing was changed.", rkey);
                 return INST_EXIT_REFUSED;
             }
-        } else if (set_drvlike(r)) {
+        } else if (set_drvlike(r) && fixed[i] == NULL) {
             TRS_RAW m;
             if (lvCount[set_driver_of(r)] == 0 ||
                 (trs_loc(r) == TRS_LOC_CTRL && setEnv.PswXhci == 0)) {
                 tr_printf(t, "No %s here takes %s. Nothing was changed.",
                          set_driver_of(r) == SET_UAS ? "UAS drive"
+                       : set_driver_of(r) == SET_NET ? "network adapter"
                                                      : "controller",
                          rkey);
                 return INST_EXIT_REFUSED;
             }
             /* Every controller's own key: only from a whole reading. */
             set_raw_machine(r, &m);
-            if (gw.Bad != 0 && m.State != TRS_RAW_DWORD &&
-                m.State != TRS_RAW_OTHER) {
+            if (m.State == TRS_RAW_DWORD || m.State == TRS_RAW_OTHER) {
+                fixed[i] = TR_LV_MACHINE_KEY;
+            }
+            if (set_driver_of(r) == SET_NET && legacy_nt() && !setLegacyNetWhole) {
+                tr_printf(t, "The network adapter list could not be read whole, so "
+                             "%s cannot be set for every adapter. Nothing was changed.",
+                          rkey);
+                return INST_EXIT_REFUSED;
+            }
+            if (gw.Bad != 0 && fixed[i] == NULL &&
+                !(set_driver_of(r) == SET_NET && legacy_nt())) {
                 tr_printf(t, "The device list could not be read whole, so "
                              "%s cannot be set for every controller. "
                              "Nothing was changed.", rkey);
@@ -8567,6 +9647,67 @@ static int set_check(const TRS_CHANGE *c, int n, TR_TEXT *t,
     return 0;
 }
 
+static int set_resolve(const TRS_CHANGE *c, int n, TR_TEXT *t,
+                       const TRS_ROW **rows, char (*canon)[TRS_VAL_CHARS],
+                       int *scopes, const char **fixed, SET_PLAN *plan)
+{
+    int i, j, a, b;
+
+    if (set_check(c, n, t, rows, canon, scopes, fixed) != 0) {
+        return INST_EXIT_REFUSED;
+    }
+    for (i = 0; i < n; i++) {
+        int d = set_driver_of(rows[i]);
+        SET_PLAN *p = &plan[i];
+
+        p->Count = 0;
+        if (fixed[i] != NULL) {
+            p->Dest[0].Device = NULL;
+            tr_copy(p->Dest[0].Path, fixed[i], sizeof(p->Dest[0].Path));
+            p->Count = 1;
+        } else {
+            for (a = 0; a < lvCount[d]; a++) {
+                SET_DEST *dest;
+                if ((scopes[i] >= 0 && scopes[i] != a) ||
+                    !set_dev_takes(rows[i], d, a)) {
+                    continue;
+                }
+                dest = &p->Dest[p->Count++];
+                dest->Device = set_device_at(d, a);
+                set_target_path(rows[i], dest->Device, dest->Path,
+                                sizeof(dest->Path));
+            }
+        }
+        if (p->Count == 0) {
+            tr_printf(t, "No device here takes %s. Nothing was changed.", rows[i]->Name);
+            return INST_EXIT_REFUSED;
+        }
+        if (c[i].Dest[0] != '\0' &&
+            (p->Count != 1 || !tr_eq(c[i].Dest, p->Dest[0].Path))) {
+            tr_put(t, "A settings destination changed. Open Settings again. "
+                      "Nothing was changed.");
+            return INST_EXIT_REFUSED;
+        }
+        for (j = 0; j < i; j++) {
+            if (!tr_eq(rows[i]->Name, rows[j]->Name) ||
+                strcmp(canon[i], canon[j]) == 0) {
+                continue;
+            }
+            for (a = 0; a < p->Count; a++) {
+                for (b = 0; b < plan[j].Count; b++) {
+                    if (tr_eq(p->Dest[a].Path, plan[j].Dest[b].Path)) {
+                        tr_printf(t, "%s has conflicting values for [%s]. "
+                                     "Nothing was changed.", rows[i]->Name,
+                                  p->Dest[a].Path);
+                        return INST_EXIT_REFUSED;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 /* The changes checked as a whole (set_check), then written; the outcome
  * into msg (LF lines) and the sum of what they take. XHCIINST's exit code
  * (record 23 section 7.4). gw is walked by the caller. */
@@ -8576,7 +9717,9 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
     static char canon[TRS_MAX_CHANGES][TRS_VAL_CHARS];
     static const TRS_ROW *rows[TRS_MAX_CHANGES];
     static int scopes[TRS_MAX_CHANGES];
+    static const char *fixed[TRS_MAX_CHANGES];
     TR_TEXT t;
+    SET_PLAN *plan;
     int i;
     int failed = 0;
     int wrote = 0;
@@ -8587,11 +9730,24 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
     for (i = 0; ok != NULL && i < n && i < TRS_MAX_CHANGES; i++) {
         ok[i] = 0;
     }
-    if (set_check(c, n, &t, rows, canon, scopes) != 0) {
+    if (n <= 0 || n > TRS_MAX_CHANGES) {
+        tr_put(&t, "No setting was given; nothing was changed.");
+        return INST_EXIT_REFUSED;
+    }
+    plan = (SET_PLAN *)malloc(n * sizeof(*plan));
+    if (plan == NULL) {
+        tr_put(&t, "There is not enough memory to check the settings destinations.");
+        return INST_EXIT_REFUSED;
+    }
+    if (set_resolve(c, n, &t, rows, canon, scopes, fixed, plan) != 0) {
+        free(plan);
         return INST_EXIT_REFUSED;
     }
     for (i = 0; i < n; i++) {
         const TRS_ROW *r = rows[i];
+        int machineIrq = fixed[i] != NULL &&
+                         tr_eq(fixed[i], TR_LV_MACHINE_KEY) &&
+                         tr_eq(r->Name, "RdcUsbInterruptMode");
         int changed = 0;
         int bad = 0;
         char key[TRS_NAME_CHARS];
@@ -8599,27 +9755,7 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
          * rdcuehci tab's twin of a shared name (design record 0255) */
         trs_row_key(r, key, sizeof(key));
         set_change_text(r, canon[i], vt, sizeof(vt));
-        if (!set_drvlike(r)) {
-            TRS_RAW m;
-            DWORD v = (DWORD)strtoul(canon[i], NULL, 10);
-            set_raw(set_fixed_key(r), r->Name, &m);
-            if (!(m.State == TRS_RAW_DWORD && m.Value == (INST_U32)v)) {
-                /* Services\RdcUsb is made where it is missing (design
-                 * record 0249); the filter's and the service's own keys
-                 * are their installs'. */
-                int e = set_write_dword(set_fixed_key(r), r->Name, v,
-                                        trs_loc(r) == TRS_LOC_MACHINE);
-                if (e == -1) {
-                    changed = 1;
-                }
-                if (e != 0) {
-                    set_say_error(&t, r->Name, e);
-                    bad = 1;
-                } else {
-                    changed = 1;
-                }
-            }
-        } else {
+        {
             DWORD v = (DWORD)strtoul(canon[i], NULL, 10);
             if (inst_eq(r->Name, "RdcUsbSilentInstall") && v == 1) {
                 /* Setup's order: the list merged and checked first, even
@@ -8640,13 +9776,16 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
                 }
             }
             if (!bad) {
-                bad = set_write_driver(&t, r, scopes[i], canon[i], &changed);
+                bad = set_write_plan(&t, r, &plan[i], canon[i], &changed);
             }
         }
         if (bad) {
             failed = 1;
             if (changed) {
                 trs_sum_add(sum, r, envNt);
+                if (machineIrq) {
+                    sum->CycleAll = 0;
+                }
                 wrote = 1;
             }
             continue;
@@ -8657,9 +9796,14 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
         if (changed) {
             wrote = 1;
             trs_sum_add(sum, r, envNt);
+            if (machineIrq || (fixed[i] != NULL && legacy_nt() &&
+                               trs_legacy_machine(r, &setEnv, scopes[i] >= 0))) {
+                sum->Restart = 1;
+                sum->CycleAll = 0;
+            }
             if (scopes[i] >= 0) {
                 tr_printf(&t, "%s set to %s for %s.\n", key, vt,
-                          dn_name(&gw.N[lvDev[set_driver_of(r)][scopes[i]].Dn]));
+                          dn_name(set_device_at(set_driver_of(r), scopes[i])));
             } else {
                 tr_printf(&t, "%s set to %s.\n", key, vt);
             }
@@ -8667,6 +9811,7 @@ static int set_apply(const TRS_CHANGE *c, int n, char *msg, size_t cap,
             tr_printf(&t, "%s stays %s: it already is.\n", key, vt);
         }
     }
+    free(plan);
     if (!wrote && !failed) {
         tr_text_init(&t, msg, cap);
         tr_put(&t, "Nothing was changed: every value already had the value "
@@ -8743,12 +9888,21 @@ static int set_tab_shown(int tab)
         return 1;               /* the tool's own tab, always */
     }
     if (tab == TRS_TAB_USB) {
-        return lvCount[TR_LV_XHCI98] > 0;
+        return legacy_nt() || lvCount[TR_LV_XHCI98] > 0 || setEnv.Boot ||
+               lvCount[SET_UAS] > 0 ||
+               trs_state(trs_row_find("RdcUsbUasMaxRequestKB"), &setEnv) == TRS_SHOW;
     }
     if (tab == TRS_TAB_EHCI) {
-        return lvCount[TR_LV_EHCI] > 0;     /* design record 0255 */
+        return legacy_nt() || lvCount[TR_LV_EHCI] > 0;
     }
-    return tab == TRS_TAB_CM && lvCount[TR_LV_XHCICM] > 0;
+    if (tab == TRS_TAB_CLASS) {
+        return setEnv.ClassRows != 0;
+    }
+    if (tab == TRS_TAB_NET) {
+        return setEnv.Adapters > 0;
+    }
+    return tab == TRS_TAB_CM &&
+           (legacy_nt() || lvCount[TR_LV_XHCICM] > 0 || setEnv.Pfw || setEnv.Mark);
 }
 
 /* The instance id a scope names now, "" for every device. */
@@ -8756,10 +9910,11 @@ static const char *set_scope_id(const TRS_ROW *r, int scope)
 {
     int d = set_driver_of(r);
 
-    if (scope < 0 || scope >= lvCount[d]) {
+    if ((d < TR_LV_DRIVERS && trs_legacy_machine(r, &setEnv, 1)) ||
+        scope < 0 || scope >= lvCount[d]) {
         return "";
     }
-    return gw.N[lvDev[d][scope].Dn].Id;
+    return set_device_at(d, scope)->Id;
 }
 
 static int set_stg_find(const TRS_ROW *r, int scope)
@@ -8777,17 +9932,19 @@ static int set_stg_find(const TRS_ROW *r, int scope)
 
 static int set_row_scope(const TRS_ROW *r)
 {
-    if (trs_loc(r) == TRS_LOC_DEVICE) {
+    if (trs_drive_row(r)) {
         return setScopeUas;
     }
-    return trs_scoped(r) ? setScope : -1;
+    return set_drvlike(r) && trs_scoped(r) &&
+           !trs_legacy_machine(r, &setEnv, 1) ? setScope : -1;
 }
 
 static void set_pend_add(const TRS_ROW *r)
 {
     int i;
 
-    if (trs_apply(r, envNt) == TRS_AP_REPLUG) {
+    if (trs_apply(r, envNt) == TRS_AP_REPLUG ||
+        trs_apply(r, envNt) == TRS_AP_NOW) {
         return;
     }
     for (i = 0; i < setPendN; i++) {
@@ -8913,10 +10070,17 @@ static void set_fill_scope(HWND dlg)
     }
     SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)(d == TR_LV_XHCICM
                                                    ? "Every Thunderbolt / USB4 controller"
-                                                   : "Every RDC USB controller"));
+                                               : d == SET_CLASS ? "Every RDC class device"
+                                               : d == SET_NET ? "Every RDC network adapter"
+                                                               : "Every RDC USB controller"));
     for (k = 0; k < lvCount[d]; k++) {
-        const DNODE *n = &gw.N[lvDev[d][k].Dn];
+        const DNODE *n = set_device_at(d, k);
         INST_U32 vd = 0;
+        if (d == SET_NET || d == SET_CLASS) {
+            tr_sprintf(text, sizeof(text), "%s  %s", dn_name(n), n->Id);
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)text);
+            continue;
+        }
         inst_pci_vendev(first_hw(n), &vd);
         if (n->HasLoc) {
             tr_sprintf(text, sizeof(text), "%s  %04lX:%04lX  PCI %lu:%lu.%lu",
@@ -9058,6 +10222,7 @@ static void set_fill_list(HWND dlg)
     for (i = 0; i < trs_row_count() && setRowN < SET_ROWS_MAX; i++) {
         const TRS_ROW *r = trs_row_at(i);
         int s;
+        char key[TRS_NAME_CHARS];
         /* Task 49.38: the rows the Find box lists (all of them when it is
          * empty); a staged change of a row it hides stays staged. */
         if (r->Tab != setTab || !trs_listed(r, &setEnv, setAdv, setFind)) {
@@ -9101,7 +10266,8 @@ static void set_fill_list(HWND dlg)
             firstItem = row;
         }
         setRows[setRowN] = r;
-        tr_sprintf(nv, sizeof(nv), "%s%s", s >= 0 ? "* " : "", r->Name);
+        trs_row_key(r, key, sizeof(key));
+        tr_sprintf(nv, sizeof(nv), "%s%s", s >= 0 ? "* " : "", key);
         set_list_add(lv, row++, setRowN++, nv, shown, def);
     }
     if (row == 0 && !inst_has_text("", setFind)) {
@@ -9151,8 +10317,8 @@ static void set_fill_choice(HWND dlg)
     const INST_VALUE *v;
     char caution[1024];
 
-    if (r != NULL && (trs_loc(r) == TRS_LOC_DEVICE) != setComboUas) {
-        setComboUas = trs_loc(r) == TRS_LOC_DEVICE;
+    if (r != NULL && (trs_drive_row(r)) != setComboUas) {
+        setComboUas = trs_drive_row(r);
         set_fill_scope(dlg);
     }
     setFilling = 1;
@@ -9173,6 +10339,9 @@ static void set_fill_choice(HWND dlg)
         return;
     }
     editable = trs_state(r, &setEnv) == TRS_SHOW;
+    if (set_route_limit(r, set_scope_id(r, set_row_scope(r))) != NULL) {
+        editable = 0;
+    }
     if (set_drvlike(r) && set_row_scope(r) >= 0) {
         TRS_RAW m;
         set_raw_machine(r, &m);
@@ -9202,8 +10371,13 @@ static void set_fill_choice(HWND dlg)
     }
     if (trs_state(r, &setEnv) == TRS_GREY) {
         tr_printf(&t, " (%s.)", trs_only(r, &setEnv) != NULL ? trs_only(r, &setEnv) : "");
+    } else if (set_route_limit(r, set_scope_id(r, set_row_scope(r))) != NULL) {
+        tr_printf(&t, " %s", set_route_limit(r, set_scope_id(r, set_row_scope(r))));
     } else if (!set_drvlike(r)) {
         tr_put(&t, " It is one value for the whole computer.");
+        if (trs_apply(r, envNt) == TRS_AP_NOW) {
+            tr_put(&t, " The monitor reads it when deleting a print job.");
+        }
     } else if (!editable && setScope >= 0) {
         tr_put(&t, " It is set machine-wide, which every controller uses: to "
                    "give this controller its own value, delete the "
@@ -9248,7 +10422,7 @@ static void set_fill_choice(HWND dlg)
                                             TR_MAX_CTRL, 1)
                           : 0;
             if (!set_drvlike(r)) {
-                set_raw(set_fixed_key(r), r->Name, &m);
+                set_raw_row(set_fixed_key(r), r->Name, r, &m);
             }
             if (set_is_text(r)) {
                 /* Task 49.38: the string in force, machine-wide first. */
@@ -9310,7 +10484,7 @@ static void set_fill_choice(HWND dlg)
                                           TR_MAX_CTRL,
                                           r->Tab != TRS_TAB_EHCI);
                 } else {
-                    set_raw(set_fixed_key(r), r->Name, &m);
+                    set_raw_row(set_fixed_key(r), r->Name, r, &m);
                 }
                 if (m.State == TRS_RAW_DWORD) {
                     tr_sprintf(want, sizeof(want), "%lu", (unsigned long)m.Value);
@@ -9353,13 +10527,14 @@ static int set_stage(HWND dlg, const TRS_ROW *r, const char *value)
     if (r == NULL) {
         return 1;
     }
-    if (!trs_parse(r, &setEnv, value, canon, sizeof(canon), &why)) {
+    scope = set_row_scope(r);
+    why = set_route_limit(r, set_scope_id(r, scope));
+    if (why != NULL || !trs_parse(r, &setEnv, value, canon, sizeof(canon), &why)) {
         char msg[300];
         tr_sprintf(msg, sizeof(msg), "%s: %s.", r->Name, why);
         MessageBoxA(dlg, msg, "RDC USB Settings", MB_OK | MB_ICONWARNING);
         return 0;
     }
-    scope = set_row_scope(r);
     {
         TRS_RAW m;
         static TRS_RAW own[TR_MAX_CTRL];
@@ -9367,7 +10542,7 @@ static int set_stage(HWND dlg, const TRS_ROW *r, const char *value)
         if (set_drvlike(r)) {
             cnt = set_read_driver(r, scope, &m, own, TR_MAX_CTRL, 0);
         } else {
-            set_raw(set_fixed_key(r), r->Name, &m);
+            set_raw_row(set_fixed_key(r), r->Name, r, &m);
         }
         if (m.State == TRS_RAW_DWORD || m.State == TRS_RAW_OTHER) {
             same = set_raw_is(r, &m, canon);
@@ -9465,9 +10640,10 @@ static void set_ehci_text(char *out, size_t cap, int *noDriver)
  * the ones the window's model holds (by instance id and driver key), or
  * it cannot tell. The model itself is left alone: the main window's tree
  * and the tray's lists hang off it. */
-static int set_model_stale(void)
+static int set_model_stale(int editNet)
 {
     static WALK sw;
+    static DNODE freshNet[TR_MAX_CTRL];
     static const char *ida[TR_MAX_CTRL];
     static const char *drva[TR_MAX_CTRL];
     static const char *idb[TR_MAX_CTRL];
@@ -9480,14 +10656,34 @@ static int set_model_stale(void)
     if (!walk(&sw) || sw.Bad != 0) {
         return 1;
     }
-    for (d = 0; d <= SET_UAS; d++) {
+    for (d = 0; d <= SET_CLASS; d++) {
+        if (d == SET_NET && legacy_nt() && !editNet) {
+            continue;
+        }
         for (k = 0; k < lvCount[d]; k++) {
-            ida[k] = gw.N[lvDev[d][k].Dn].Id;
-            drva[k] = gw.N[lvDev[d][k].Dn].Driver;
+            const DNODE *dn = set_device_at(d, k);
+
+            ida[k] = dn->Id;
+            drva[k] = dn->Driver;
+        }
+        if (d == SET_NET && legacy_nt()) {
+            if (!set_legacy_net_collect(freshNet, &m)) {
+                return 1;
+            }
+            for (k = 0; k < m; k++) {
+                idb[k] = freshNet[k].Id;
+                drvb[k] = freshNet[k].Driver;
+            }
+            if (!trs_same_devices(ida, drva, lvCount[d], idb, drvb, m)) {
+                return 1;
+            }
+            continue;
         }
         m = 0;
         for (i = 0; i < sw.Count; i++) {
-            int is = d == SET_UAS ? tr_eq(sw.N[i].Service, "rdcuas")
+            int is = d == SET_UAS ? set_native_uas(&sw.N[i]) || set_hosted_uas(&sw.N[i])
+                   : d == SET_CLASS ? set_class_device(&sw.N[i])
+                   : d == SET_NET ? set_net_device(&sw.N[i])
                                   : lv_is_device(&sw.N[i], d);
             if (!is) {
                 continue;
@@ -9506,6 +10702,67 @@ static int set_model_stale(void)
     return 0;
 }
 
+/* Expand the resolved batch to the concrete destinations the elevated
+ * process must revalidate. An unscoped fixed route stays unscoped. */
+static int set_request_changes(const TRS_CHANGE *ch, int count, TRS_CHANGE *out,
+                               TR_TEXT *error)
+{
+    static const TRS_ROW *rows[TRS_MAX_CHANGES];
+    static char canon[TRS_MAX_CHANGES][TRS_VAL_CHARS];
+    static int scopes[TRS_MAX_CHANGES];
+    static const char *fixed[TRS_MAX_CHANGES];
+    SET_PLAN *plan;
+    int n = 0;
+    int i, k;
+
+    if (count <= 0 || count > TRS_MAX_CHANGES) {
+        return 0;
+    }
+    plan = (SET_PLAN *)malloc(count * sizeof(*plan));
+    if (plan == NULL) {
+        tr_put(error, "There is not enough memory to check the settings destinations.");
+        return -1;
+    }
+    if (set_resolve(ch, count, error, rows, canon, scopes, fixed, plan) != 0) {
+        free(plan);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        for (k = 0; k < plan[i].Count; k++) {
+            const SET_DEST *dest = &plan[i].Dest[k];
+            TRS_CHANGE one = ch[i];
+            int q;
+
+            tr_copy(one.Dest, dest->Path, sizeof(one.Dest));
+            if (dest->Device != NULL) {
+                const DNODE *dn = dest->Device;
+                if (dn->Id[0] == '\0' || dn->Driver[0] == '\0') {
+                    tr_put(error, "A settings device could not be identified. "
+                                  "Nothing was changed.");
+                    free(plan);
+                    return -1;
+                }
+                tr_copy(one.On, dn->Id, sizeof(one.On));
+                tr_copy(one.Drv, dn->Driver, sizeof(one.Drv));
+            }
+            for (q = 0; q < n; q++) {
+                if (tr_eq(out[q].Name, one.Name) && tr_eq(out[q].On, one.On)) {
+                    break;
+                }
+            }
+            if (q == n) {
+                if (n == TRS_MAX_CHANGES) {
+                    free(plan);
+                    return 0;
+                }
+                out[n++] = one;
+            }
+        }
+    }
+    free(plan);
+    return n;
+}
+
 /* Apply: the port switch's question, then the changes written directly or
  * by the elevated run, then the restart's question. */
 static void set_apply_window(HWND dlg)
@@ -9513,8 +10770,7 @@ static void set_apply_window(HWND dlg)
     static ELEVRUN r;
     static TRS_CHANGE ch[TRS_MAX_CHANGES];
     static TRS_CHANGE che[TRS_MAX_CHANGES];
-    int nche = 0;
-    static char req[TR_RES_BYTES];
+    static char req[TRS_REQ_BYTES];
     static int okRow[TRS_MAX_CHANGES];
     char msg[TR_RES_BYTES + 512];
     char ask[TR_RES_BYTES + 1024];
@@ -9522,6 +10778,7 @@ static void set_apply_window(HWND dlg)
     int i;
     int code;
     int confirmed = 1;
+    int editNet = 0;
 
     if (setStgN == 0) {
         MessageBoxA(dlg, "Nothing to apply: choose a new value first.",
@@ -9591,65 +10848,31 @@ static void set_apply_window(HWND dlg)
         trs_row_key(setStg[i].R, ch[i].Name, sizeof(ch[i].Name));
         tr_copy(ch[i].Value, setStg[i].Value, sizeof(ch[i].Value));
         tr_copy(ch[i].On, setStg[i].On, sizeof(ch[i].On));
+        if (set_driver_of(setStg[i].R) == SET_NET) {
+            editNet = 1;
+        }
     }
     /* The elevated run walks afresh: the window's list is held to it
-     * first there too, so "every UAS drive" means the drives shown. */
-    if (lv_need_elev() && set_model_stale()) {
-        MessageBoxA(dlg, "The controllers or UAS drives have changed "
+     * first there too, so every drive or adapter means the devices shown. */
+    if (lv_need_elev() && set_model_stale(editNet)) {
+        MessageBoxA(dlg, "The settings devices have changed "
                     "since this window opened. Close it and open it "
                     "again; nothing was changed.", "RDC USB Settings",
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (lv_need_elev()) {
-        /* A drive row for every UAS drive goes as one change for each
-         * drive the window shows, by its instance id: the elevated run
-         * walks afresh and refuses one no longer there, and never writes
-         * a drive this window did not show (task 49.38). */
-        int over = 0;
-        for (i = 0; i < setStgN; i++) {
-            int k;
-            int all = set_driver_of(setStg[i].R) == SET_UAS &&
-                      ch[i].On[0] == '\0';
-            int cnt = all ? lvCount[SET_UAS] : 1;
-            for (k = 0; k < cnt; k++) {
-                TRS_CHANGE one = ch[i];
-                int q;
-                if (all) {
-                    tr_copy(one.On, gw.N[lvDev[SET_UAS][k].Dn].Id,
-                            sizeof(one.On));
-                }
-                if (set_driver_of(setStg[i].R) == SET_UAS) {
-                    /* The driver key the window saw, for the elevated
-                     * run to hold the drive to. */
-                    int u;
-                    for (u = 0; u < lvCount[SET_UAS]; u++) {
-                        if (tr_eq(gw.N[lvDev[SET_UAS][u].Dn].Id, one.On)) {
-                            tr_copy(one.Drv,
-                                    gw.N[lvDev[SET_UAS][u].Dn].Driver,
-                                    sizeof(one.Drv));
-                        }
-                    }
-                }
-                /* One change for each setting and device: a later staged
-                 * value replaces an earlier one, as the direct write's
-                 * order does. */
-                for (q = 0; q < nche; q++) {
-                    if (tr_eq(che[q].Name, one.Name) &&
-                        tr_eq(che[q].On, one.On)) {
-                        break;
-                    }
-                }
-                if (q < nche) {
-                    che[q] = one;
-                } else if (nche < TRS_MAX_CHANGES) {
-                    che[nche++] = one;
-                } else {
-                    over = 1;
-                }
-            }
+        TR_TEXT error;
+        int nche;
+
+        tr_text_init(&error, msg, sizeof(msg));
+        nche = set_request_changes(ch, setStgN, che, &error);
+        if (nche < 0) {
+            MessageBoxA(dlg, msg,
+                        "RDC USB Settings", MB_OK | MB_ICONWARNING);
+            return;
         }
-        if (over || !trs_req_make(che, nche, req, sizeof(req))) {
+        if (nche == 0 || !trs_req_make(che, nche, req, sizeof(req))) {
             MessageBoxA(dlg, "Too many changes at once: apply fewer.",
                         "RDC USB Settings", MB_OK | MB_ICONWARNING);
             return;
@@ -9682,9 +10905,9 @@ static void set_apply_window(HWND dlg)
         /* A controller plugged in or removed since the window opened
          * would be missed by "every controller": the devices are read
          * again apart from the window's model, and a change refuses. */
-        if (set_model_stale()) {
+        if (set_model_stale(editNet)) {
             SetCursor(old);
-            MessageBoxA(dlg, "The controllers or UAS drives have changed "
+            MessageBoxA(dlg, "The settings devices have changed "
                         "since this window opened. Close it and open it "
                         "again; nothing was changed.", "RDC USB Settings",
                         MB_OK | MB_ICONINFORMATION);
@@ -9789,6 +11012,8 @@ static void set_fill_tabs(HWND dlg)
             set_add_tab(tab, n++, t,
                         t == TRS_TAB_USB ? "USB"
                         : t == TRS_TAB_EHCI ? "USB 2.0 and 1.1"
+                        : t == TRS_TAB_CLASS ? "Class drivers"
+                        : t == TRS_TAB_NET ? "Network adapters"
                                             : "Thunderbolt / USB4");
         }
     }
@@ -9916,8 +11141,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         setScope = setFocusScope;
         tr_copy(setScopeId,
                 setScope >= 0
-                    ? gw.N[lvDev[set_tab_driver(setTab)]
-                              [setScope].Dn].Id
+                    ? set_device_at(set_tab_driver(setTab), setScope)->Id
                     : "",
                 sizeof(setScopeId));
         set_fill_tabs(dlg);
@@ -9946,7 +11170,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (setFocusUas >= 0) {
             /* The first drive row selected, the drive its scope. */
             for (i = 0; i < setRowN; i++) {
-                if (trs_loc(setRows[i]) == TRS_LOC_DEVICE) {
+                if (trs_drive_row(setRows[i])) {
                     int item;
 #ifdef RDCU_TREE_EARLY
                     int count = (int)SendMessageA(lv, LB_GETCOUNT, 0, 0);
@@ -10023,8 +11247,7 @@ static BOOL CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 setScope = (int)SendDlgItemMessageA(dlg, IDC_S_SCOPE,
                                                     CB_GETCURSEL, 0, 0) - 1;
                 tr_copy(setScopeId, setScope >= 0
-                                        ? gw.N[lvDev[set_tab_driver(setTab)]
-                                                    [setScope].Dn].Id
+                                        ? set_device_at(set_tab_driver(setTab), setScope)->Id
                                         : "",
                         sizeof(setScopeId));
                 set_fill_list(dlg);
@@ -10145,7 +11368,8 @@ static void settings_dialog(HWND owner, int tab, int dn)
     } else if (tab >= 0 && dn >= 0) {
         d = set_tab_driver(tab);
         for (k = 0; k < lvCount[d]; k++) {
-            if (lvDev[d][k].Dn == dn && lvCount[d] > 1) {
+            if (!(d == SET_NET && legacy_nt()) &&
+                lvDev[d][k].Dn == dn && lvCount[d] > 1) {
                 setFocusScope = k;
             }
         }
@@ -10187,10 +11411,11 @@ static int run_set(void)
     static char msg[TR_RES_BYTES];
     static char text[32768];
     static TRS_CHANGE ch[TRS_MAX_CHANGES];
-    static char req[TR_RES_BYTES + 1];
+    static char req[TRS_REQ_BYTES];
     static const TRS_ROW *rows[TRS_MAX_CHANGES];
     static char canon[TRS_MAX_CHANGES][TRS_VAL_CHARS];
     static int scopes[TRS_MAX_CHANGES];
+    static const char *fixed[TRS_MAX_CHANGES];
     TRS_SUM sum;
     TR_TEXT t;
     int n = 0;
@@ -10214,7 +11439,7 @@ static int run_set(void)
         HANDLE sec = OpenFileMappingA(FILE_MAP_READ | FILE_MAP_WRITE, FALSE,
                                       opts.ResultName);
         void *view = sec != NULL ? MapViewOfFile(sec, FILE_MAP_READ, 0, 0,
-                                                 TR_RES_BYTES)
+                                                 sizeof(req))
                                  : NULL;
         if (view == NULL) {
             if (sec != NULL) {
@@ -10222,8 +11447,7 @@ static int run_set(void)
             }
             return INST_EXIT_REFUSED;
         }
-        memcpy(req, view, TR_RES_BYTES);
-        req[TR_RES_BYTES] = '\0';
+        memcpy(req, view, sizeof(req));
         UnmapViewOfFile(view);
         CloseHandle(sec);
         if (!trs_req_parse(req, sizeof(req), ch, TRS_MAX_CHANGES, &n)) {
@@ -10231,7 +11455,16 @@ static int run_set(void)
                               "read; nothing was changed.");
             return INST_EXIT_REFUSED;
         }
+        for (i = 0; i < n; i++) {
+            if (ch[i].Dest[0] == '\0' ||
+                (ch[i].On[0] != '\0' && ch[i].Drv[0] == '\0')) {
+                elev_child_answer(INST_EXIT_REFUSED, "The request could not be "
+                                  "read; nothing was changed.");
+                return INST_EXIT_REFUSED;
+            }
+        }
     } else {
+        SET_PLAN *plan;
         for (i = 0; i < opts.SetCount; i++) {
             if (!trs_arg(opts.SetArg[i], &ch[n], &why)) {
                 tr_sprintf(msg, sizeof(msg), "%s %s. Nothing was changed.",
@@ -10254,7 +11487,14 @@ static int run_set(void)
          * again as it writes. */
         tr_text_init(&t, msg, opts.Result ? TR_RES_BYTES - 256 : sizeof(msg));
         setRouteNames = 1;
-        code = set_check(ch, n, &t, rows, canon, scopes);
+        plan = (SET_PLAN *)malloc(n * sizeof(*plan));
+        if (plan != NULL) {
+            code = set_resolve(ch, n, &t, rows, canon, scopes, fixed, plan);
+            free(plan);
+        } else {
+            tr_put(&t, "There is not enough memory to check the settings destinations.");
+            code = INST_EXIT_REFUSED;
+        }
         setRouteNames = 0;
         if (code != 0) {
             if (opts.Result && elev_child_answer(INST_EXIT_REFUSED, msg)) {
@@ -10335,7 +11575,9 @@ static void set_snapshot_file(const char *dir, char *box, size_t cap)
 
     tr_text_init(&t, text, sizeof(text));
     tr_printf(&t, "RDC USB Tree %s - settings\n\n", XHCITR_VERSION);
-    set_block(&t);
+    tr_put(&t, "Logging levels\n");
+    lv_block(&t);
+    tr_put(&t, "\nSettings\n");
     tr_sprintf(path, sizeof(path), "%s%sRDCUSET.TXT", dir,
                dir[0] != '\0' && dir[strlen(dir) - 1] == '\\' ? "" : "\\");
     f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
@@ -10344,6 +11586,7 @@ static void set_snapshot_file(const char *dir, char *box, size_t cap)
         return;
     }
     ok = WriteFile(f, text, (DWORD)t.Len, &w, NULL) && w == t.Len;
+    ok = ok && set_report_block(f) && set_report_inputs(f);
     ok = CloseHandle(f) && ok;
     if (ok && strlen(box) + 64 < cap) {
         tr_copy(box + strlen(box), "\n\nThe settings: RDCUSET.TXT.",

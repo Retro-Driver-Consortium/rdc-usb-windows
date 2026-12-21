@@ -330,6 +330,8 @@ if ($ReleaseScope -ne "98-up") {
             Write-Host "out\class\serial: not built: rdc-usb-function-drivers at $expected has no scripts\build-srfe.ps1; the serial front end comes with the pin that brings it"
         } else {
             Test-PinnedFiles @("src/class/serial", "src/manufacturer/serial", "src/adapt", "src/common", "src/include", "scripts/build-srfe.ps1", "scripts/check-imports.ps1", "scripts/imports")
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check-serial-wwinf.ps1") -Root $Root -ClassDir $ClassDir -ClassCommit $expected
+            if ($LASTEXITCODE -ne 0) { Write-Err "the hosted serial INF check failed"; exit 1 }
             $srObj = Join-Path $Root "obj\class\serial"
             if (Test-Path -LiteralPath $srObj) { Remove-Item -LiteralPath $srObj -Recurse -Force }
             $srArgs = $kitArgs + @("-Out", $srObj)

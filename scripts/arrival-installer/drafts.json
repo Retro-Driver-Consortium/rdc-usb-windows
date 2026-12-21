@@ -3638,6 +3638,16 @@
       "text": "Remove the USB gamepad in Device Manager and run uninstall again."
     },
     {
+      "set": "0280",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "Remove the USB serial adapter in Device Manager and run uninstall again."
+    },
+    {
+      "set": "0280",
+      "where": "src/installer/rdcu_inst_eng.c other_unstage",
+      "text": "Remove the USB serial adapter in Device Manager and run Setup again."
+    },
+    {
       "set": "8.13",
       "where": "src/installer/rdcu_inst_eng.c other_unstage",
       "text": "Remove the device using the Manufacturer driver in Device Manager and run uninstall again."

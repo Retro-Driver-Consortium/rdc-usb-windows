@@ -62,6 +62,13 @@ function Set-DriverVerDate {
     return [regex]::Replace($Text, '(?im)^([ \t]*DriverVer[ \t]*=[ \t]*)[0-9]{2}/[0-9]{2}/[0-9]{4}([ \t]*,)', ('${1}' + $Date + '${2}'))
 }
 
+function Get-Windows95Inf {
+    # The Windows 95 folder's form of an INF shared with NT 3.1 to 4.0: the
+    # lines kept as ";95 " comments for NT are taken into use.
+    param([string]$Text)
+    return [regex]::Replace($Text, '(?m)^;95 ', '')
+}
+
 function Get-InfDriverVer {
     # The first field of each DriverVer line of the INF text (outside comments).
     param([string]$Text)
@@ -97,7 +104,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/18/2026"
+$script:ClassReleaseDate = "12/21/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -128,6 +135,14 @@ function Test-InstallerClassTrustPins {
     $audio = "USBDRV/audio/nt-x64/rdcuaud.cat"
     if ($Files.ContainsKey($audio)) {
         $pins["FN_TRUST_AUDIO_CAT_SHA256"] = $audio
+    }
+    $serialPort = "USBDRV/serial/98-me/rdcusrpd.vxd"
+    if ($Files.ContainsKey($serialPort)) {
+        $pins["FN_SERIAL_PORT_SHA256"] = $serialPort
+    }
+    $serialInf = "USBDRV/serial/98-me/rdcuser9.inf"
+    if ($Files.ContainsKey($serialInf)) {
+        $pins["FN_SERIAL_INF_SHA256"] = $serialInf
     }
     # Preserve string and character literals while removing C comments.
     $code = [regex]::Replace($Source, '("(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')|/\*[\s\S]*?\*/|//[^\r\n]*', {
@@ -383,6 +398,7 @@ function Test-DriverVerDates {
             foreach ($token in @($script:DriverVerToken, $script:WindowsVersionToken)) {
                 if ($text.Contains($token)) { $errs.Add("$($f.FullName): still carries $token (the build did not stamp it)") }
             }
+            if ($Release -and $text.Contains("RDCU_SERIAL_PORTS_PLACEHOLDER")) { $errs.Add("$($f.FullName): still has the Ports placeholder") }
             if ($lines.Count -eq 0) { continue }
             $count++
             if ($lines.Count -ne 1) { $errs.Add("$($f.FullName): $($lines.Count) DriverVer lines, not one"); continue }

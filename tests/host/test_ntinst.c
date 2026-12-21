@@ -660,6 +660,22 @@ static void test_class(void)
         CHECK_EQ(d->Ids[find_id(d, "USB\\CLASS_03&SUBCLASS_01")].Type,
                  NTI_T_CHILD, "the HID ids are the devices' own");
         CHECK_EQ(d->Sects[d->Ids[0].Sect].Function, 1, "rdcuhdu is the function driver");
+        CHECK_EQ(d->HidPollMs, 10, "rdcuhdu registration poll seed");
+        for (i = 0; i < d->IdCount; i++) {
+            const NTI_SECT *sec = &d->Sects[d->Ids[i].Sect];
+            int j;
+            int seeded = 0;
+            for (j = 0; j < sec->Count; j++) {
+                const NTI_VAL *value = &d->Vals[sec->First + j];
+                if (strcmp(value->Name, "RdcUsbHidTouchHoldTime") == 0 &&
+                    value->Type == NTI_REG_DWORD && value->Size == 4 &&
+                    value->Data[0] == 0x84 && value->Data[1] == 0x03 &&
+                    value->Data[2] == 0 && value->Data[3] == 0) {
+                    seeded = 1;
+                }
+            }
+            CHECK(seeded, "rdcuhdu per-device touch hold seed");
+        }
         CHECK(strcmp(d->Class, "HIDClass") == 0, "class HIDClass");
         memset(ticked, 0, sizeof(ticked));
         (void)inst_nt_drv_filter(d, ticked);
@@ -715,10 +731,17 @@ static void test_class(void)
     }
     d = read_real("rdcuserw.inf", "rdcuser", "rdcuser.sys", NTI_T_CHILD);
     if (d != NULL) {
-        CHECK_EQ(d->IdCount, 24, "rdcuserw.inf: the CDC ACM id, seven FTDI, eight PL2303 and eight CP210x, the composite bridges' split interfaces included");
+        char ids[8192];
+        size_t n = inst_nt_hwids(d, ids, sizeof(ids));
+
+        CHECK_EQ(d->IdCount, 121, "rdcuserw.inf: one CDC ACM, 74 bridge and 46 split-interface ids");
+        CHECK(n > 0, "serial HardwareIds fits the NT Setup readback buffer");
         CHECK_EQ(inst_nt_drv_types(d, has), 0, "rdcuserw.inf serves no box type");
         for (i = 0; i < d->IdCount; i++) {
+            const char *id = multi_at(ids, n, i);
             CHECK(d->Ids[i].Type == NTI_T_CHILD, "every serial id is a child");
+            CHECK(id != NULL && strcmp(id, d->Ids[i].Id) == 0,
+                  "every serial id reaches HardwareIds in models order");
         }
         /* The composite bridges' split interfaces, as the hub drivers name
          * them (src\wdm\ehci\usbdi.c, VidPid: &MI_nn of the function's first
@@ -732,6 +755,15 @@ static void test_class(void)
         CHECK(find_id(d, "USB\\VID_10C4&PID_EA71&MI_00") >= 0 &&
               find_id(d, "USB\\VID_10C4&PID_EA71&MI_03") >= 0,
               "the CP2108's four split interfaces");
+        CHECK(find_id(d, "USB\\VID_0403&PID_6010&MI_01") >= 0 &&
+              find_id(d, "USB\\VID_0403&PID_6048&MI_03") >= 0,
+              "split FT2232 and FT4232HA interfaces");
+        CHECK(find_id(d, "USB\\VID_04E2&PID_1414&MI_06") >= 0 &&
+              find_id(d, "USB\\VID_04E2&PID_1414&MI_01") < 0,
+              "Exar functions start at the control interface");
+        CHECK(find_id(d, "USB\\VID_9710&PID_7840") >= 0 &&
+              find_id(d, "USB\\VID_9710&PID_7840&MI_01") < 0,
+              "MosChip ports share the parent hardware id");
         CHECK_EQ(d->Sects[d->Ids[0].Sect].Function, 1, "rdcuser is the function driver");
         CHECK(strcmp(d->Class, "Ports") == 0, "class Ports");
         memset(ticked, 0, sizeof(ticked));

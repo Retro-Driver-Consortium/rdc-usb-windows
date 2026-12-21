@@ -22,6 +22,7 @@
  * FILE_DEVICE_UNKNOWN, METHOD_BUFFERED, FILE_ANY_ACCESS, but REMOVE FILE_WRITE_ACCESS) and
  * src/include/wk_gate.h (WK_GATE_*). */
 #define WCM_WH_IOCTL_TREE       0x00222410UL    /* function 0x904 */
+#define WCM_WH_IOCTL_INVENTORY  0x00226430UL    /* wkhostinv.h, V1 */
 #define WCM_WH_IOCTL_REMOVE     0x0022A414UL    /* function 0x905, FILE_WRITE_ACCESS (hcontrol.h) */
 #define WCM_WK_GATE_VERSION     0x83372800UL
 #define WCM_WK_GATE_OPEN        0x83372804UL
@@ -46,6 +47,7 @@
 #define WCM_DRP_SERVICE         0x00000005UL
 #define WCM_DRP_CLASS           0x00000008UL
 #define WCM_DRP_CLASSGUID       0x00000009UL
+#define WCM_DRP_DRIVER          0x0000000AUL
 #define WCM_DRP_CAPABILITIES    0x00000010UL
 #define WCM_PNP_VETO_DEVICE     6UL
 
@@ -182,6 +184,58 @@ BOOL tr_door_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD inN, LPVOID out,
 
 /* ------------------------------------------------------------ the reading */
 
+static int wcm_probe_device_key(const char *key)
+{
+    static const char devices[] =
+        "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Devices\\";
+    char path[sizeof(devices) + TR_WCM_ID];
+    HKEY h;
+    LONG rc;
+
+    strcpy(path, devices);
+    strcat(path, key);
+    rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &h);
+    if (rc == ERROR_SUCCESS) {
+        RegCloseKey(h);
+        return 1;
+    }
+    return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND ? 0 : -1;
+}
+
+static void wcm_read_pci_keys(HANDLE h)
+{
+    unsigned char head[TR_WCM_INV_PREFIX];
+    unsigned char *data = NULL;
+    DWORD got = 0;
+    DWORD size = 0;
+    int i;
+
+    for (i = 1; i < wcm->Count; i++) {
+        const TR_WCM_NODE *n = &wcm->N[i];
+        if (n->Parent == 0 && strncmp(n->DevId, "PCI\\", 4) == 0 &&
+            n->Inst[0] >= '0' && n->Inst[0] <= '9') {
+            break;
+        }
+    }
+    if (i < wcm->Count &&
+        tr_door_ioctl(h, WCM_WH_IOCTL_INVENTORY, NULL, 0, head, sizeof(head),
+                      &got, NULL) && got == sizeof(head)) {
+        size = tr_wcm_inventory_size(head, got);
+        if (size > sizeof(head)) {
+            data = (unsigned char *)malloc(size);
+            if (data == NULL ||
+                !tr_door_ioctl(h, WCM_WH_IOCTL_INVENTORY, NULL, 0, data, size,
+                               &got, NULL) || got != size) {
+                size = 0;
+            }
+        } else {
+            size = 0;
+        }
+    }
+    tr_wcm_pci_keys(wcm, data, size, wcm_probe_device_key);
+    free(data);
+}
+
 /* rdc-winwdm's list read afresh into the shared reading. Under wcmLock. */
 static void wcm_read(void)
 {
@@ -201,6 +255,7 @@ static void wcm_read(void)
             wcmState = 2;
         } else {
             tr_wcm_parse_tree(wcm, text, (size_t)got, got == WCM_TREE_BYTES);
+            wcm_read_pci_keys(h);
         }
         if (h != INVALID_HANDLE_VALUE) {
             CloseHandle(h);
@@ -437,6 +492,9 @@ DWORD WINAPI tr_wcm_property(DWORD dn, ULONG prop, ULONG *type, void *buf,
         if (n != 0) {
             cr = wcm_give(msz, (ULONG)n, REG_MULTI_SZ, type, buf, len);
         }
+    } else if (prop == WCM_DRP_DRIVER && wcm->N[i].PciKey[0] != '\0') {
+        const char *key = wcm->N[i].PciKey;
+        cr = wcm_give(key, (ULONG)strlen(key) + 1, REG_SZ, type, buf, len);
     } else if (prop == WCM_DRP_SERVICE && wcm->N[i].Service[0] != '\0') {
         cr = wcm_give(wcm->N[i].Service, (ULONG)strlen(wcm->N[i].Service) + 1,
                       REG_SZ, type, buf, len);

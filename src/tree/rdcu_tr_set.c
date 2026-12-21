@@ -21,10 +21,19 @@ void trs_set_system(const INST_ENV *e)
     }
 }
 
+static int trs_legacy_wait(const TRS_ROW *r, const INST_ENV *e)
+{
+    return e->Nt && e->Major >= 3 && e->Major < 5 &&
+           inst_eq(r->Name, "RdcUsbNetWaitSeconds");
+}
+
 INST_U32 trs_absent_def(const TRS_ROW *r)
 {
     if (r == NULL) {
         return 0;
+    }
+    if (trs_legacy_wait(r, &trsSystem)) {
+        return 10UL;
     }
     return r->AbsentDef == TRS_DEF_SYSTEM ? inst_keepbot_default(&trsSystem)
                                           : r->AbsentDef;
@@ -34,6 +43,12 @@ INST_U32 trs_install_def(const TRS_ROW *r)
 {
     if (r == NULL) {
         return 0;
+    }
+    if (trs_legacy_wait(r, &trsSystem)) {
+        return 10UL;
+    }
+    if (inst_eq(r->Name, "RdcUsbAudioUac3") && inst_env_older(&trsSystem)) {
+        return 0UL;
     }
     return r->InstallDef == TRS_DEF_SYSTEM ? inst_keepbot_default(&trsSystem)
                                            : r->InstallDef;
@@ -149,6 +164,8 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },
     { "RdcUsbXhciCommandCheck", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
+    { "RdcUsbXhciExtendedTbc", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
+      TRS_EFF_LIST, 0x3UL, 0UL, 0UL, NULL },
     { "RdcUsbCancelStatus", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },
     { "RdcUsbUnplugComplete", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
@@ -315,7 +332,79 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_LIST, 0x7UL, 0UL, 0UL, NULL },
     { "RdcUsbLogVerbosity", TRS_TAB_EHCI, O, TRS_AP_CTRL, 0,
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL,
-      "set in the Logging level dialog (owner)" }
+      "set in the Logging level dialog (owner)" },
+    { "RdcUsbXhciCommandTimeoutMs", TRS_TAB_USB, A, TRS_AP_CTRL, 1,
+      TRS_EFF_RANGE, 0UL, 5000UL, 5000UL, NULL },
+    { "RdcUsbCmNet", TRS_TAB_CM, A, TRS_AP_NHI, 1,
+      TRS_EFF_LIST, 7UL, 0UL, 0UL, NULL },
+    { "RdcUsbInterruptMode", TRS_TAB_CM, A, TRS_AP_NHI, 0,
+      TRS_EFF_BITS, 31UL, 0UL, 0UL, NULL },
+    { "RdcUsbNetMtu", TRS_TAB_NET, A, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 1500UL, 1500UL, NULL },
+    { "RdcUsbNetWaitSeconds", TRS_TAB_NET, A, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 30UL, 30UL, NULL },
+    { "RdcUsbLendKeyboard", TRS_TAB_USB, A, TRS_AP_BOOT, 0,
+      TRS_EFF_NONZERO, 3UL, 1UL, 1UL, NULL },
+    { "RdcUsbBootLateWaitS", TRS_TAB_USB, A, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 300UL, 300UL, NULL },
+    { "RdcUsbUasMaxRequestKB", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
+      TRS_EFF_RANGE, 0UL, 64UL, 64UL, NULL },
+    { "RdcUsbUasMapper", TRS_TAB_USB, A, TRS_AP_ADD, 0,
+      TRS_EFF_ONE, 3UL, 0UL, 1UL, NULL },
+    { "RdcUsbUasMaxCommands", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
+      TRS_EFF_BITS, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbUasFixedTag", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
+      TRS_EFF_ONE, 3UL, 0UL, 0UL, NULL },
+    { "RdcUsbUasMaxPieceKB", TRS_TAB_USB, A, TRS_AP_REPLUG, 0,
+      TRS_EFF_CLAMP, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbUasPerf", TRS_TAB_USB, A, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 3UL, 0UL, 0UL, NULL },
+    { "RdcUsbStorageMaxTransferKB", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_ASIS, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbSerialMinPort", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 3UL, 3UL, NULL },
+    { "RdcUsbSerialRxSize", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 4096UL, 4096UL, NULL },
+    { "RdcUsbSerialRxTransfers", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 8UL, 8UL, NULL },
+    { "RdcUsbSerialVcomm", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_ONE, 0UL, 0UL, 1UL, NULL },
+    { "RdcUsbAudioAltHoldMs", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 200UL, 200UL, NULL },
+    { "RdcUsbAudioAltReleaseMs", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 2000UL, 2000UL, NULL },
+    { "RdcUsbAudioFeedbackLoss", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbAudioQueueGrow", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbAudioQueueMs", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_CLAMP, 0UL, 32UL, 32UL, NULL },
+    { "RdcUsbAudioUac3", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 1UL, 1UL, NULL },
+    { "RdcUsbMidiUmp", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbPadDeadzone", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbPadGuideButton", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_NONZERO, 0UL, 1UL, 1UL, NULL },
+    { "RdcUsbPadLayout", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbPadTopUsage", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 5UL, 5UL, NULL },
+    { "RdcUsbPadTriggerButtons", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_ASIS, 0UL, 4294967295UL, 4294967295UL, NULL },
+    { "RdcUsbPadTriggerThreshold", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 30UL, 30UL, NULL },
+    { "RdcUsbHidPollMs", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_RANGE, 0UL, 10UL, 10UL, NULL },
+    { "RdcUsbHidTouchHoldTime", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_ASIS, 0UL, 900UL, 900UL, NULL },
+    { "RdcUsbHidMouseInterval", TRS_TAB_CLASS, C, TRS_AP_BOOT, 0,
+      TRS_EFF_HIGH, 0UL, 0UL, 0UL, NULL },
+    { "RdcUsbPrinterResetOnCancel", TRS_TAB_CLASS, C, TRS_AP_NOW, 0,
+      TRS_EFF_NONZERO, 0UL, 0UL, 0UL, NULL },
+    { "MaximumTransferLength", TRS_TAB_CLASS, C, TRS_AP_REPLUG, 0,
+      TRS_EFF_RANGE, 0UL, 0UL, 0UL, NULL }
 };
 
 #undef C
@@ -337,7 +426,8 @@ const TRS_ROW *trs_row_at(int i)
 const TRS_ROW *trs_row_find(const char *name)
 {
     size_t pl = strlen(TRS_EHCI_PREFIX);
-    int ehci = 0;
+    int tab = -1;
+    int field = 0;
     int i;
 
     if (name == NULL) {
@@ -345,11 +435,18 @@ const TRS_ROW *trs_row_find(const char *name)
     }
     if (strlen(name) > pl && inst_eqn(name, TRS_EHCI_PREFIX, pl)) {
         name += pl;
-        ehci = 1;
+        tab = TRS_TAB_EHCI;
+    } else if (inst_eqn(name, "cm:", 3)) {
+        name += 3;
+        tab = TRS_TAB_CM;
+    } else if (inst_eqn(name, "uas:", 4)) {
+        name += 4;
+        field = 1;
     }
     for (i = 0; i < TRS_ROWS; i++) {
         if (inst_eq(trsRows[i].Name, name) &&
-            (!ehci || trsRows[i].Tab == TRS_TAB_EHCI)) {
+            (tab < 0 || trsRows[i].Tab == tab) &&
+            (!field || trs_loc(&trsRows[i]) == TRS_LOC_UAS_FIELD)) {
             return &trsRows[i];
         }
     }
@@ -366,9 +463,11 @@ void trs_row_key(const TRS_ROW *r, char *out, size_t cap)
         return;
     }
     if (trs_row_find(r->Name) != r) {
-        /* An earlier row has the name: the rdcuehci tab's twin. */
-        if (strlen(TRS_EHCI_PREFIX) + strlen(r->Name) < cap) {
-            strcpy(out, TRS_EHCI_PREFIX);
+        const char *prefix = r->Tab == TRS_TAB_CM ? "cm:"
+                           : trs_loc(r) == TRS_LOC_UAS_FIELD ? "uas:"
+                           : TRS_EHCI_PREFIX;
+        if (strlen(prefix) + strlen(r->Name) < cap) {
+            strcpy(out, prefix);
             strcat(out, r->Name);
         }
         return;
@@ -395,13 +494,16 @@ const TRS_ROW *trs_row_ehci_twin(const TRS_ROW *r)
 
 int trs_matches(const TRS_ROW *r, const char *text)
 {
+    char key[TRS_NAME_CHARS];
+
     if (inst_has_text("", text)) {
         return 1;
     }
     if (r == NULL) {
         return 0;
     }
-    return inst_has_text(r->Name, text) ||
+    trs_row_key(r, key, sizeof(key));
+    return inst_has_text(key, text) ||
            inst_value_matches(trs_value(r), text);
 }
 
@@ -501,6 +603,127 @@ static const INST_VALUE trsEhciValues[] = {
 #define TRS_EHCI_VALUES \
     ((int)(sizeof(trsEhciValues) / sizeof(trsEhciValues[0])))
 
+static const INST_VALUE trsClassValues[] = {
+    { "RdcUsbStorageMaxTransferKB", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbStorageMaxTransferKB", NULL, 0, { NULL }, 0UL, 4294967295UL },
+    { "RdcUsbSerialMinPort", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbSerialMinPort", NULL, 0, { NULL }, 1UL, 255UL },
+    { "RdcUsbSerialRxSize", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbSerialRxSize", NULL, 0, { NULL }, 64UL, 16384UL },
+    { "RdcUsbSerialRxTransfers", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbSerialRxTransfers", NULL, 0, { NULL }, 1UL, 16UL },
+    { "RdcUsbSerialVcomm", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbSerialVcomm", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbAudioAltHoldMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioAltHoldMs", NULL, 0, { NULL }, 0UL, 10000UL },
+    { "RdcUsbAudioAltReleaseMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioAltReleaseMs", NULL, 0, { NULL }, 0UL, 60000UL },
+    { "RdcUsbAudioFeedbackLoss", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioFeedbackLoss", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbAudioQueueGrow", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioQueueGrow", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbAudioQueueMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioQueueMs", NULL, 0, { NULL }, 16UL, 128UL },
+    { "RdcUsbAudioUac3", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbAudioUac3", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbMidiUmp", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbMidiUmp", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbPadDeadzone", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadDeadzone", NULL, 0, { NULL }, 0UL, 32767UL },
+    { "RdcUsbPadGuideButton", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadGuideButton", NULL, 0, { NULL }, 0UL, 1UL },
+    { "RdcUsbPadLayout", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadLayout", NULL, 0, { NULL }, 0UL, 2UL },
+    { "RdcUsbPadTopUsage", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadTopUsage", NULL, 0, { NULL }, 4UL, 5UL },
+    { "RdcUsbPadTriggerButtons", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadTriggerButtons", NULL, 0, { NULL }, 0UL, 4294967295UL },
+    { "RdcUsbPadTriggerThreshold", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPadTriggerThreshold", NULL, 0, { NULL }, 0UL, 254UL },
+    { "RdcUsbHidPollMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbHidPollMs", NULL, 0, { NULL }, 1UL, 1000UL },
+    { "RdcUsbHidTouchHoldTime", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbHidTouchHoldTime", NULL, 0, { NULL }, 0UL, 4294967295UL },
+    { "RdcUsbHidMouseInterval", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Mouse polling interval (0 uses the descriptor interval)", NULL, 0,
+      { NULL }, 0UL, 32UL },
+    { "RdcUsbPrinterResetOnCancel", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "RdcUsbPrinterResetOnCancel", NULL, 0, { NULL }, 0UL, 1UL },
+    { "MaximumTransferLength", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Windows usbstor transfer cap in bytes (shared by VID/PID)", NULL,
+      0, { NULL }, 65535UL, 2097120UL }
+};
+
+static const char *const trsClassServices[] = {
+    "rdcumsc",
+    "rdcuser",
+    "rdcuser",
+    "rdcuser",
+    "rdcuser",
+    "rdcuaud",
+    "rdcuaud",
+    "rdcuaud",
+    "rdcuaud",
+    "rdcuaud",
+    "rdcuaud",
+    "rdcumidi",
+    "rdcupad",
+    "rdcupad",
+    "rdcupad",
+    "rdcupad",
+    "rdcupad",
+    "rdcupad",
+    "rdcuhdu",
+    "rdcuhdu",
+    "rdcuhdu",
+    "rdcuprmn",
+    "rdcuas"
+};
+
+static int trs_class_index(const TRS_ROW *r)
+{
+    int i;
+
+    for (i = 0; i < (int)(sizeof(trsClassValues) / sizeof(trsClassValues[0])); i++) {
+        if (inst_eq(r->Name, trsClassValues[i].Name)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+const char *trs_class_service(const TRS_ROW *r)
+{
+    int i = r != NULL && r->Tab == TRS_TAB_CLASS ? trs_class_index(r) : -1;
+
+    return i < 0 ? NULL : trsClassServices[i];
+}
+
+static const INST_VALUE trsAuditValues[] = {
+    { "RdcUsbXhciCommandTimeoutMs", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "xHCI command timeout in milliseconds", NULL, 0, { NULL }, 1000UL, 60000UL },
+    { "RdcUsbCmNet", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 7UL,
+      "Enable Thunderbolt / USB4 networking", NULL, 0, { "off", "enabled", "native client" }, 0UL, 0UL },
+    { "RdcUsbNetMtu", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "The adapter MTU in bytes", NULL, 0, { NULL }, 1500UL, 65522UL },
+    { "RdcUsbNetWaitSeconds", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Seconds before the Windows 95 adapter slows its search or the NT startup wait ends", NULL, 0, { NULL }, 0UL, 3600UL },
+    { "RdcUsbLendKeyboard", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 3UL,
+      "Lend a USB keyboard during Windows startup", NULL, 0, { NULL }, 0UL, 0UL },
+    { "RdcUsbBootLateWaitS", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Seconds to wait for system files and the USB host before retrying driver loads", NULL, 0, { NULL }, 0UL, 3600UL },
+    { "RdcUsbUasMapper", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 3UL,
+      "Use the Windows 9x storage mapper", NULL, 0, { NULL }, 0UL, 0UL },
+    { "RdcUsbUasMaxCommands", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Cap the number of commands in flight", NULL, 0, { NULL }, 0UL, 4294967295UL },
+    { "RdcUsbUasFixedTag", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 3UL,
+      "Use tag 1 for every normal command", NULL, 0, { NULL }, 0UL, 0UL },
+    { "RdcUsbUasMaxPieceKB", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 0UL,
+      "Cap each command piece on the own-IOS path", NULL, 0, { NULL }, 0UL, 64UL },
+    { "RdcUsbUasPerf", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0UL, 3UL,
+      "Enable xHCI performance counters. Class counters require the machine-wide value (Services\\RdcUsb).", NULL, 0, { NULL }, 0UL, 0UL }
+};
+
 const INST_VALUE *trs_value(const TRS_ROW *r)
 {
     int i;
@@ -508,11 +731,21 @@ const INST_VALUE *trs_value(const TRS_ROW *r)
     if (r == NULL) {
         return NULL;
     }
+    if (r->Tab == TRS_TAB_CLASS) {
+        i = trs_class_index(r);
+        return i < 0 ? NULL : &trsClassValues[i];
+    }
     /* An rdcuehci row takes the Tree's own definition where there is one
      * (design record 0255), else Setup's. */
     for (i = 0; r->Tab == TRS_TAB_EHCI && i < TRS_EHCI_VALUES; i++) {
         if (inst_eq(trsEhciValues[i].Name, r->Name)) {
             return &trsEhciValues[i];
+        }
+    }
+    for (i = 0; i < (int)(sizeof(trsAuditValues) / sizeof(trsAuditValues[0])); i++) {
+        if (inst_eq(trsAuditValues[i].Name, r->Name) &&
+            (!inst_eq(r->Name, "RdcUsbInterruptMode") || r->Tab == TRS_TAB_CM)) {
+            return &trsAuditValues[i];
         }
     }
     i = inst_value_find(r->Name);
@@ -528,6 +761,43 @@ int trs_loc(const TRS_ROW *r)
 
     if (r == NULL) {
         return TRS_LOC_DRIVER;
+    }
+    if (r->Tab == TRS_TAB_CLASS) {
+        if (inst_eq(r->Name, "MaximumTransferLength")) {
+            return TRS_LOC_USBSTOR;
+        }
+        return inst_eq(r->Name, "RdcUsbPrinterResetOnCancel") ? TRS_LOC_PRINT :
+               inst_eq(r->Name, "RdcUsbHidPollMs") ? TRS_LOC_HID_POLL : TRS_LOC_CLASS;
+    }
+    if (r->Tab == TRS_TAB_CM && inst_eq(r->Name, "RdcUsbInterruptMode")) {
+        return TRS_LOC_CM_MACHINE;
+    }
+    if (inst_eq(r->Name, "RdcUsbNetMtu")) {
+        return TRS_LOC_ADAPTER;
+    }
+    if (inst_eq(r->Name, "RdcUsbNetWaitSeconds")) {
+        return TRS_LOC_ADAPTER;
+    }
+    if (inst_eq(r->Name, "RdcUsbLendKeyboard")) {
+        return TRS_LOC_BOOT;
+    }
+    if (inst_eq(r->Name, "RdcUsbBootLateWaitS")) {
+        return TRS_LOC_BOOT;
+    }
+    if (trs_row_find(r->Name) != r && inst_eq(r->Name, "RdcUsbUasMaxRequestKB")) {
+        return TRS_LOC_UAS_FIELD;
+    }
+    if (inst_eq(r->Name, "RdcUsbUasMaxCommands")) {
+        return TRS_LOC_UAS_FIELD;
+    }
+    if (inst_eq(r->Name, "RdcUsbUasFixedTag")) {
+        return TRS_LOC_UAS_FIELD;
+    }
+    if (inst_eq(r->Name, "RdcUsbUasMaxPieceKB")) {
+        return TRS_LOC_UAS_FIELD;
+    }
+    if (inst_eq(r->Name, "RdcUsbUasMapper")) {
+        return TRS_LOC_DEVICE;
     }
     if (v != NULL && v->Loc == INST_LOC_PFW) {
         return TRS_LOC_PFW;
@@ -547,12 +817,41 @@ int trs_loc(const TRS_ROW *r)
     return TRS_LOC_DRIVER;
 }
 
+int trs_hosted_uas_ids(const char *ids)
+{
+    static const char prefix[] = "USB\\Class_08&SubClass_";
+    size_t len = sizeof(prefix) - 1;
+
+    for (; *ids != '\0'; ids += strlen(ids) + 1) {
+        if (strlen(ids) == len + 10 && inst_starts(ids, prefix) &&
+            inst_eq(ids + len + 2, "&Prot_62")) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int trs_drive_row(const TRS_ROW *r)
+{
+    return trs_loc(r) == TRS_LOC_DEVICE || trs_loc(r) == TRS_LOC_UAS_FIELD;
+}
+
+void trs_field_fallback(TRS_RAW *own, const TRS_RAW *machine)
+{
+    /* A present hardware value of the wrong type suppresses fallback. */
+    if (own->State == TRS_RAW_ABSENT) {
+        *own = *machine;
+    }
+}
+
 int trs_scoped(const TRS_ROW *r)
 {
     if (r == NULL) {
         return 0;
     }
-    return trs_loc(r) == TRS_LOC_DRIVER || trs_loc(r) == TRS_LOC_CTRL;
+    return trs_loc(r) == TRS_LOC_DRIVER || trs_loc(r) == TRS_LOC_CTRL ||
+           trs_loc(r) == TRS_LOC_ADAPTER || trs_loc(r) == TRS_LOC_CLASS ||
+           trs_loc(r) == TRS_LOC_USBSTOR;
 }
 
 int trs_ready_applies(int intel, int listed, int subsysKnown,
@@ -573,6 +872,30 @@ static int trs_me(const TRS_ENV *e)
     return !e->Inst.Nt && e->Inst.Minor == 90UL;
 }
 
+int trs_legacy_machine(const TRS_ROW *r, const TRS_ENV *e, int scoped)
+{
+    const INST_VALUE *v = trs_value(r);
+
+    if (v == NULL || !e->Inst.Nt || !inst_env_older(&e->Inst) ||
+        trs_loc(r) != TRS_LOC_DRIVER) {
+        return 0;
+    }
+    if (r->Tab == TRS_TAB_EHCI) {
+        return inst_eq(r->Name, "RdcUsbLogVerbosity") ||
+               (!scoped && !e->AnyEhci && !e->UnresolvedEhci && !e->WalkPartial);
+    }
+    return inst_value_older_apply(v->Apply, &e->Inst);
+}
+
+void trs_class_show(TRS_ENV *e, const TRS_ROW *r)
+{
+    int i = trs_class_index(r);
+
+    if (i >= 0) {
+        e->ClassRows |= 1UL << i;
+    }
+}
+
 int trs_state(const TRS_ROW *r, const TRS_ENV *e)
 {
     const INST_VALUE *v;
@@ -584,11 +907,18 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
     if (v == NULL) {
         return TRS_HIDE;
     }
+    if (r->Tab == TRS_TAB_CLASS) {
+        int i = trs_class_index(r);
+        return i >= 0 && (e->ClassRows & (1UL << i)) ? TRS_SHOW : TRS_HIDE;
+    }
+    if (trs_legacy_machine(r, e, 0)) {
+        return TRS_SHOW;
+    }
     if (r->Tab == TRS_TAB_EHCI) {
         /* Design record 0255: where a controller runs rdcuehci, on every
          * system that driver serves; Setup's rules for the USB tab's rows
          * of the same names are rdcuxhci's. */
-        return e->AnyEhci ? TRS_SHOW : TRS_HIDE;
+        return e->AnyEhci || e->UnresolvedEhci ? TRS_SHOW : TRS_HIDE;
     }
     if (v->Loc == INST_LOC_PFW) {
         if (e->Inst.Nt) {
@@ -602,12 +932,29 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
         }
         return e->Mark ? TRS_SHOW : TRS_HIDE;
     }
-    if (v->Loc == INST_LOC_DRIVE) {
-        return e->UasDrives > 0 ? TRS_SHOW : TRS_HIDE;
+    if (trs_loc(r) == TRS_LOC_BOOT) {
+        return e->Boot ? TRS_SHOW : TRS_HIDE;
+    }
+    if (trs_loc(r) == TRS_LOC_ADAPTER) {
+        int wait = inst_eq(r->Name, "RdcUsbNetWaitSeconds");
+        return e->Adapters &&
+               wait == ((!e->Inst.Nt && e->Inst.Minor == 0) ||
+                        (e->Inst.Nt && e->Inst.Major >= 3 && e->Inst.Major < 5))
+                   ? TRS_SHOW : TRS_HIDE;
+    }
+    if (trs_loc(r) == TRS_LOC_CM_MACHINE || inst_eq(r->Name, "RdcUsbCmNet")) {
+        return e->Inst.CmNhi ? TRS_SHOW : TRS_HIDE;
+    }
+    if (trs_drive_row(r)) {
+        if (inst_eq(r->Name, "RdcUsbUasMapper") ||
+            inst_eq(r->Name, "RdcUsbUasMaxPieceKB") ||
+            inst_eq(r->Name, "RdcUsbUasMaxRequestKB")) {
+            return !e->Inst.Nt && e->UasDrives ? TRS_SHOW : TRS_HIDE;
+        }
+        return e->UasDrives || (v->Loc == INST_LOC_DRIVE && e->HostedUas)
+                   ? TRS_SHOW : TRS_HIDE;
     }
     if (v->Loc == INST_LOC_UAS_MW && inst_env_older(&e->Inst)) {
-        /* Design record 0249: Windows 95 and NT 3.1 to 4.0 run no
-         * rdcuas.sys; their UAS path reads no machine-wide UAS value. */
         return TRS_HIDE;
     }
     if (v->Loc == INST_LOC_CTRL) {
@@ -669,6 +1016,12 @@ static INST_U32 trs_mask(const TRS_ROW *r, const TRS_ENV *e)
      * Tree does, after its question (trs_a5_confirm). */
     if (v->Apply == INST_APPLY_NOROUTE) {
         return trs_nt5(e) ? v->Settable : 0;
+    }
+    if (inst_eq(r->Name, "RdcUsbCmNet")) {
+        return e->Inst.Nt ? 3UL : e->Inst.Minor == 0 ? 5UL : 7UL;
+    }
+    if (trs_loc(r) == TRS_LOC_BOOT || trs_drive_row(r)) {
+        return v->Settable;
     }
     return inst_def_set_mask(v, &e->Inst);
 }
@@ -809,11 +1162,11 @@ void trs_range_text(const TRS_ROW *r, const TRS_ENV *e, char *out, size_t cap)
     }
     if (x->Step > 1UL) {
         tr_sprintf(out, cap, "%lu to %lu, a multiple of %lu",
-                   (unsigned long)x->Lo, (unsigned long)x->Hi,
+                   (unsigned long)x->Lo, (unsigned long)trs_hi(r, x, e),
                    (unsigned long)x->Step);
     } else {
         tr_sprintf(out, cap, "%lu to %lu", (unsigned long)x->Lo,
-                   (unsigned long)x->Hi);
+                   (unsigned long)trs_hi(r, x, e));
     }
 }
 
@@ -822,6 +1175,10 @@ void trs_range_text(const TRS_ROW *r, const TRS_ENV *e, char *out, size_t cap)
 static INST_U32 trs_hi(const TRS_ROW *r, const INST_VALUE *x,
                        const TRS_ENV *e)
 {
+    if (e != NULL && trs_legacy_wait(r, &e->Inst) &&
+        !(e->Inst.Major == 3 && e->Inst.Minor == 10)) {
+        return 60UL;
+    }
     if (e != NULL && e->Inst.Arch == INST_ARCH_AMD64 &&
         inst_eq(r->Name, "RdcUsbMsiIsaIrq")) {
         return 23UL;
@@ -829,23 +1186,35 @@ static INST_U32 trs_hi(const TRS_ROW *r, const INST_VALUE *x,
     return x->Hi;
 }
 
-/* A decimal number of at most nine digits, nothing else. */
+/* A decimal DWORD. */
 static int trs_number(const char *s, INST_U32 *v)
 {
     INST_U32 n = 0;
-    int digits = 0;
-
     if (s == NULL || *s == '\0') {
         return 0;
     }
     for (; *s != '\0'; s++) {
-        if (*s < '0' || *s > '9' || ++digits > 9) {
+        if (*s < '0' || *s > '9' ||
+            n > (0xFFFFFFFFUL - (INST_U32)(*s - '0')) / 10UL) {
             return 0;
         }
         n = n * 10UL + (INST_U32)(*s - '0');
     }
     *v = n;
     return 1;
+}
+
+void trs_adapter_number(TRS_RAW *raw)
+{
+    INST_U32 value;
+
+    if (raw->IsText && trs_number(raw->Text, &value)) {
+        raw->State = TRS_RAW_DWORD;
+        raw->Value = value;
+        raw->IsText = 0;
+    } else if (raw->State == TRS_RAW_DWORD) {
+        raw->State = TRS_RAW_OTHER;
+    }
 }
 
 int trs_parse(const TRS_ROW *r, const TRS_ENV *e, const char *text,
@@ -887,14 +1256,21 @@ int trs_parse(const TRS_ROW *r, const TRS_ENV *e, const char *text,
         tr_copy(out, inst_bdf_auto(text) ? "auto" : text, cap);
         return 1;
     }
+    if (trs_loc(r) == TRS_LOC_USBSTOR &&
+        (tr_eq(text, "default") || tr_eq(text, "delete"))) {
+        tr_copy(out, "delete", cap);
+        return 1;
+    }
     if (tr_eq(text, "default")) {
-        v = trs_install_def(r);
+        v = e != NULL && trs_legacy_wait(r, &e->Inst) ? 10UL : trs_install_def(r);
     } else if (!trs_number(text, &v)) {
         *why = "not a decimal number";
         return 0;
     }
     if (x->Hi != 0 && x->PickCount == 0) {
-        if (v < x->Lo || v > trs_hi(r, x, e) ||
+        if ((inst_eq(r->Name, "RdcUsbPadTriggerButtons") &&
+             v > 1UL && v != 4294967295UL) ||
+            v < x->Lo || v > trs_hi(r, x, e) ||
             (x->Step > 1UL && v % x->Step != 0) ||
             (x->Accept != 0 && v < 32UL && (x->Accept & (1UL << v)) == 0)) {
             *why = "out of its range";
@@ -944,6 +1320,48 @@ INST_U32 trs_effective(const TRS_ROW *r, int found, INST_U32 v,
         return e;
     }
     e = v;
+    if (trs_legacy_wait(r, &trsSystem) &&
+        !(trsSystem.Major == 3 && trsSystem.Minor == 10)) {
+        *how = v == 0 ? TRS_HOW_DEFAULT : v > 60UL ? TRS_HOW_HELD : TRS_HOW_AS_SET;
+        return v == 0 ? 10UL : v > 60UL ? 60UL : v;
+    }
+    if (trs_loc(r) == TRS_LOC_USBSTOR && v >= 65535UL && v <= 2097152UL) {
+        e = (v + 2048UL) & ~4095UL;
+        *how = e == v ? TRS_HOW_AS_SET : TRS_HOW_HELD;
+        return e;
+    }
+    if (inst_eq(r->Name, "RdcUsbCmNet") && v == 2 && !trsNine) {
+        *how = TRS_HOW_DEFAULT;
+        return 0;
+    }
+    if (r->Tab == TRS_TAB_CLASS && v == 4294967295UL &&
+        (inst_eq(trs_class_service(r), "rdcupad") ||
+         inst_eq(trs_class_service(r), "rdcuaud"))) {
+        *how = TRS_HOW_DEFAULT;
+        return trs_absent_def(r);
+    }
+    if (inst_eq(r->Name, "RdcUsbPadTriggerButtons") && v > 1UL) {
+        *how = TRS_HOW_AS_ON;
+        return 1;
+    }
+    if (inst_eq(r->Name, "RdcUsbStorageMaxTransferKB") && v != 0) {
+        INST_U32 kb = v & 0x3fffffUL;
+
+        e = kb < 4UL ? 4UL : kb > 64UL ? 64UL : kb;
+        *how = e == v ? TRS_HOW_AS_SET : TRS_HOW_HELD;
+        return e;
+    }
+    if (inst_eq(r->Name, "RdcUsbUasMaxPieceKB")) {
+        if (v != 0 && v < 4) {
+            *how = TRS_HOW_HELD;
+            return 4;
+        }
+        if (v > 64 || v % 4 != 0) {
+            *how = TRS_HOW_HELD;
+            return v > 64 ? 64 : v - v % 4;
+        }
+        return v;
+    }
     switch (r->Effect) {
     case TRS_EFF_LIST:
         if (v > 31UL || (r->Accept & (1UL << v)) == 0 ||
@@ -1103,6 +1521,21 @@ void trs_raw_text_held(const TRS_ROW *r, const TRS_RAW *v, INST_U32 held,
     if (r == NULL || v == NULL) {
         return;
     }
+    if (trs_loc(r) == TRS_LOC_USBSTOR) {
+        if (v->State == TRS_RAW_UNREAD) {
+            tr_copy(out, "could not read", cap);
+        } else if (v->State == TRS_RAW_ABSENT) {
+            tr_copy(out, "no override", cap);
+        } else if (v->State != TRS_RAW_DWORD ||
+                   v->Value < 65535UL || v->Value > 2097152UL) {
+            tr_copy(out, "stored override is ignored", cap);
+        } else {
+            e = trs_effective(r, 1, v->Value, held, &how);
+            tr_sprintf(out, cap, "%lu bytes with bus transfer policy",
+                       (unsigned long)e);
+        }
+        return;
+    }
     switch (v->State) {
     case TRS_RAW_DWORD:
         if (trs_value(r) != NULL && trs_value(r)->Kind == INST_VK_TEXT) {
@@ -1185,6 +1618,28 @@ void trs_raw_from_query(int q, unsigned long type, unsigned long n,
  * drivers' UasReadFieldSetting and the page's log level reader. Any row
  * not here takes a REG_DWORD only, and a text row is never promoted. */
 static const char *const trsBinaryRows[] = {
+    "RdcUsbStorageMaxTransferKB",
+    "RdcUsbSerialMinPort",
+    "RdcUsbSerialRxSize",
+    "RdcUsbSerialRxTransfers",
+    "RdcUsbSerialVcomm",
+    "RdcUsbAudioAltHoldMs",
+    "RdcUsbAudioAltReleaseMs",
+    "RdcUsbAudioFeedbackLoss",
+    "RdcUsbAudioQueueGrow",
+    "RdcUsbAudioQueueMs",
+    "RdcUsbAudioUac3",
+    "RdcUsbMidiUmp",
+    "RdcUsbPadDeadzone",
+    "RdcUsbPadGuideButton",
+    "RdcUsbPadLayout",
+    "RdcUsbPadTopUsage",
+    "RdcUsbPadTriggerButtons",
+    "RdcUsbPadTriggerThreshold",
+    "RdcUsbHidPollMs",
+    "RdcUsbHidTouchHoldTime",
+    "RdcUsbHidMouseInterval",
+
     "RdcUsbIntelPortSwitch",
     "RdcUsbIntelIrqRoute",
     "RdcUsbIntelNoRouteIrq",
@@ -1214,6 +1669,13 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbFirstEnumPortMs",
     "RdcUsbUasNoAtaPassThrough",
     "RdcUsbUasFastReset",
+    "RdcUsbUasMapper",
+    "RdcUsbUasMaxCommands",
+    "RdcUsbUasFixedTag",
+    "RdcUsbUasMaxPieceKB",
+    "RdcUsbUasPerf",
+    "RdcUsbXhciCommandTimeoutMs",
+    "RdcUsbCmNet",
     "RdcUsbUasMaxRequestKB",
     "RdcUsbMsiStrategy",
     "RdcUsbMsiIsaIrq",
@@ -1228,6 +1690,7 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbTolerance",
     "RdcUsbDeviceIsolation",
     "RdcUsbXhciCommandCheck",
+    "RdcUsbXhciExtendedTbc",
     "RdcUsbCancelStatus",
     "RdcUsbUnplugComplete",
     "RdcUsbFailedRetrySec",
@@ -1253,6 +1716,7 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbXhciAmdSuspendBitClear",
     "RdcUsbXhciStreamDequeueAvoid",
     "RdcUsbIntelPortSwitchSetup",
+    "RdcUsbIntelPortSwitchReady",
     "RdcUsbLogVerbosity",
     "RdcUsbCmMode",
     "RdcUsbCmApprove",
@@ -1386,7 +1850,7 @@ void trs_now_text_held(const TRS_ROW *r, const TRS_RAW *machine,
     }
     for (i = 1; i < n; i++) {
         if (!trs_raw_same(&own[0], &own[i])) {
-            tr_copy(out, trs_loc(r) == TRS_LOC_DEVICE
+            tr_copy(out, trs_drive_row(r)
                              ? "not the same on every drive"
                              : "not the same on every controller", cap);
             return;
@@ -1419,7 +1883,7 @@ void trs_now_text_each(const TRS_ROW *r, const TRS_RAW *machine,
         trs_now_text_held(r, machine, &own[i], 1,
                           held != NULL ? held[i] : TRS_NO_HOLD, t, sizeof(t));
         if (strcmp(t, first) != 0) {
-            tr_copy(out, trs_loc(r) == TRS_LOC_DEVICE
+            tr_copy(out, trs_drive_row(r)
                              ? "not the same on every drive"
                              : "not the same on every controller", cap);
             return;
@@ -1435,8 +1899,8 @@ int trs_apply(const TRS_ROW *r, int nt)
     if (r == NULL) {
         return TRS_AP_BOOT;
     }
-    if (r->Apply == TRS_AP_REPLUG) {
-        return TRS_AP_REPLUG;
+    if (r->Apply == TRS_AP_REPLUG || r->Apply == TRS_AP_NOW) {
+        return r->Apply;
     }
     return nt ? r->Apply : TRS_AP_BOOT;
 }
@@ -1452,10 +1916,14 @@ void trs_sum_add(TRS_SUM *s, const TRS_ROW *r, int nt)
     size_t len;
     int ap = trs_apply(r, nt);
 
+    if (ap == TRS_AP_NOW) {
+        return;
+    }
     if (ap == TRS_AP_REPLUG) {
         /* A drive's own value, and the UAS values every drive reads at
          * its start (design record 0249), are named as they are. */
-        if (trs_loc(r) == TRS_LOC_DEVICE || trs_loc(r) == TRS_LOC_MACHINE) {
+        if (trs_drive_row(r) || trs_loc(r) == TRS_LOC_MACHINE ||
+            trs_loc(r) == TRS_LOC_USBSTOR) {
             s->Replug |= TRS_REPLUG_DRIVE;
             if (strstr(s->DriveNames, r->Name) == NULL &&
                 strlen(s->DriveNames) + strlen(r->Name) + 6 <
@@ -1593,14 +2061,18 @@ int trs_req_make(const TRS_CHANGE *c, int n, char *out, size_t cap)
             !trs_field_ok(c[i].Value, TRS_VAL_CHARS) ||
             !trs_field_ok(c[i].On, TR_ID_CHARS) ||
             !trs_field_ok(c[i].Drv, TRS_DRV_CHARS) ||
+            !trs_field_ok(c[i].Dest, TRS_DEST_CHARS) ||
             (c[i].Drv[0] != '\0' && c[i].On[0] == '\0') ||
             strchr(c[i].Name, '=') != NULL) {
             out[0] = '\0';
             return 0;
         }
         add = strlen(c[i].Name) + 1 + strlen(c[i].Value) + 1 + strlen(on) + 1;
-        if (c[i].Drv[0] != '\0') {
+        if (c[i].Drv[0] != '\0' || c[i].Dest[0] != '\0') {
             add += 1 + strlen(c[i].Drv);
+        }
+        if (c[i].Dest[0] != '\0') {
+            add += 1 + strlen(c[i].Dest);
         }
         if (len + add + 1 > cap) {
             out[0] = '\0';
@@ -1611,10 +2083,13 @@ int trs_req_make(const TRS_CHANGE *c, int n, char *out, size_t cap)
         strcat(out, c[i].Value);
         strcat(out, "\t");
         strcat(out, on);
-        if (c[i].Drv[0] != '\0') {
-            /* Task 49.38: the drive's driver key as the window saw it. */
+        if (c[i].Drv[0] != '\0' || c[i].Dest[0] != '\0') {
             strcat(out, "\t");
             strcat(out, c[i].Drv);
+        }
+        if (c[i].Dest[0] != '\0') {
+            strcat(out, "\t");
+            strcat(out, c[i].Dest);
         }
         strcat(out, "\n");
         len += add;
@@ -1658,6 +2133,7 @@ int trs_req_parse(const char *in, size_t cap, TRS_CHANGE *c, int max,
         const char *eq;
         const char *tab;
         const char *tab2;
+        const char *tab3;
         if (nl == NULL) {
             return 0;
         }
@@ -1673,15 +2149,22 @@ int trs_req_parse(const char *in, size_t cap, TRS_CHANGE *c, int max,
         tab2 = tab != NULL ? (const char *)memchr(tab + 1, '\t',
                                                   (size_t)(nl - tab - 1))
                            : NULL;
+        tab3 = tab2 != NULL ? (const char *)memchr(tab2 + 1, '\t',
+                                              (size_t)(nl - tab2 - 1))
+                            : NULL;
         c[*n].Drv[0] = '\0';
+        c[*n].Dest[0] = '\0';
         if (eq == NULL || tab == NULL ||
             !trs_span(p, eq, c[*n].Name, sizeof(c[*n].Name)) ||
             !trs_span(eq + 1, tab, c[*n].Value, sizeof(c[*n].Value)) ||
             !trs_span(tab + 1, tab2 != NULL ? tab2 : nl, c[*n].On,
                       sizeof(c[*n].On)) ||
-            (tab2 != NULL &&
-             (!trs_span(tab2 + 1, nl, c[*n].Drv, sizeof(c[*n].Drv)) ||
-              memchr(tab2 + 1, '\t', (size_t)(nl - tab2 - 1)) != NULL))) {
+            (tab2 != NULL && (tab3 == NULL || tab3 != tab2 + 1) &&
+             !trs_span(tab2 + 1, tab3 != NULL ? tab3 : nl,
+                       c[*n].Drv, sizeof(c[*n].Drv))) ||
+            (tab3 != NULL &&
+             (!trs_span(tab3 + 1, nl, c[*n].Dest, sizeof(c[*n].Dest)) ||
+              !trs_field_ok(c[*n].Dest, sizeof(c[*n].Dest))))) {
             return 0;
         }
         if (strcmp(c[*n].On, "*") == 0) {

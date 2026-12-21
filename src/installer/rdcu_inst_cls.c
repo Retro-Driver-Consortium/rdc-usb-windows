@@ -513,9 +513,10 @@ const char *inst_fn_release_file(int row, const INST_ENV *env, int file)
         }
         break;
     case INST_FN_SERIAL:
-        if (win9x || win2k || (xp && x86)) {
+        if ((win9x && (v == V(4, 90) || env->Build == 1998 ||
+                       env->Build >= 2222)) || win2k || (xp && x86)) {
             return file == 0 ? (win9x ? "rdcuser9.inf" : "rdcuser2.inf") :
-                   file == 1 ? "rdcuser.sys" : NULL;
+                   file == 1 ? "rdcuser.sys" : win9x ? "rdcusrpd.vxd" : "rdcuserc.inf";
         }
         break;
     }

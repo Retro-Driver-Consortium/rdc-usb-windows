@@ -2,6 +2,7 @@
 #include "rdcu_nodialog.h"
 #include "ext_route_fixture.h"
 #include "../installer/rdcu_inst_w95w.h"
+#include "../installer/rdcu_inst_wwdm.h"
 #include "../installer/rdcu_inst_regstr.h"
 #define W95_PATH MAX_PATH
 #include "ext_w95w_types.h"
@@ -76,10 +77,11 @@ static int record_read(int repair)
     if (recUnread) return -1;
     return inst_w95_rec_parse(record, &rec) ? 1 : 0;
 }
+static const char *failName;
 static int put_file(const char *src, const char *to)
 {
     char h[65]; CHECK(saved, "record saved before image copy");
-    if (failCopy || (failMidi && strstr(src, "rdcumidi.sys")) ||
+    if (failCopy || (failName && strstr(src, failName)) || (failMidi && strstr(src, "rdcumidi.sys")) ||
         !file_hash(src, h, NULL)) return 0;
     fx_add(to, badCopy ? "changed" : h); writes++; return 1;
 }
@@ -95,14 +97,21 @@ static BOOL fx_write(HANDLE h, const void *b, DWORD n, DWORD *w, void *o)
 }
 static BOOL fx_handle(HANDLE h) { (void)h; return TRUE; }
 static DWORD fx_short(const char *p, char *b, DWORD n) { inst_copy(b, p, n); return strlen(b); }
-static BOOL fx_setattr(const char *p, DWORD a) { (void)p; (void)a; return TRUE; }
+static const char *readOnlyPath;    /* neither deleted nor written over */
+static int read_only(const char *p) { return readOnlyPath && _stricmp(p, readOnlyPath) == 0; }
+static BOOL fx_setattr(const char *p, DWORD a)
+{
+    if (read_only(p) && a == FILE_ATTRIBUTE_NORMAL) readOnlyPath = NULL;
+    return TRUE;
+}
 static int fx_copy(const char *src, const char *to, int exclusive)
 {
     const FX_FILE *f = fx_file(src);
     (void)exclusive;
     CHECK(saved, "audio record saved before copy");
-    if (!f || f->state != 1) return 0;
+    if (!f || f->state != 1 || read_only(to)) return 0;
     if (failMidi && strstr(src, "rdcumidi.sys")) return 0;
+    if (failName && strstr(src, failName)) return 0;
     fx_add(to, failCopy || badCopy ? "changed" : f->sha);
     return !failCopy;
 }
@@ -328,6 +337,7 @@ static int delete_file(const char *path)
         attrError = ERROR_ACCESS_DENIED;
         return 0;
     }
+    if (read_only(path)) return 0;
     return fx_delete(path);
 }
 #undef DeleteFileA
@@ -1164,8 +1174,8 @@ static void native_net_install(void)
           file_state("C:\\WIN\\INF\\OTHER\\rdcun95.inf") &&
           file_state("C:\\WIN\\SYSTEM\\rdcun95.sys"), "stage both files before writing");
     CHECK(native_net_commit() && mwValue == 2, "write Windows 95 mode");
-    CHECK(inst_w95_rec_parse(record, &rec) && audio_recorded(netInf95) &&
-          audio_recorded(netImage95) && inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
+    CHECK(inst_w95_rec_parse(record, &rec) && sum_recorded(netInf95) &&
+          sum_recorded(netImage95) && inst_w95_rec_has_set(&rec, RETIRED_NET_VALUE),
           "record both native names and the setting");
     options.TbNet = 0;
     net_plan95(-1, &nativeNet);
@@ -1776,6 +1786,345 @@ static void printer_monitor_95_entry(void)
 #include "test_inst_net_w95.h"
 #include "test_inst_net_w95_cleanup.h"
 
+static void serial_port_95_ownership(void)
+{
+    static const char source[] = "C:\\PKG\\USBDRV\\serial\\95\\rdcusrpd.vxd";
+    static const char path[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char hash[] = "1111111111111111111111111111111111111111111111111111111111111111";
+    static const char other[] = "2222222222222222222222222222222222222222222222222222222222222222";
+    char at[W95_PATH];
+    int restart = 0;
+
+    reset();
+    inst_copy(serialPortSrc, source, sizeof(serialPortSrc));
+    fx_add(source, hash);
+    CHECK(serial_port_ready(&restart, at, hash) && !restart, "an empty SYSTEM accepts the serial VxD");
+    fx_add(path, other);
+    CHECK(!serial_port_ready(&restart, at, hash), "a foreign VxD blocks publication of the serial INF");
+    CHECK(inst_w95_rec_sum(&rec, serialPortName, other) &&
+          serial_port_ready(&restart, at, hash) && restart, "a recorded old VxD can be replaced");
+}
+
+static void serial_port_95_update(void)
+{
+    static const char vxd[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcuserw.inf";
+    static const char alias[] = "C:\\WIN\\INF\\OTHER\\RETROD~4.INF";
+    static const char sys[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys";
+    char from[W95_PATH], current[65], previous[65];
+    const char *notice;
+    int i, result;
+
+    inst_sha256((const unsigned char *)"new", 3, current);
+    inst_sha256((const unsigned char *)"old", 3, previous);
+    for (i = 0; i < 5; ++i) {
+        reset();
+        base_package();
+        src95(from, sizeof(from), "rdcuserw.inf");
+        fx_add(from, current);
+        src95(from, sizeof(from), "rdcuser.sys");
+        fx_add(from, current);
+        src95(from, sizeof(from), "rdcusrpd.vxd");
+        fx_add(from, current);
+        if (i != 0) {
+            fx_add(inf, previous);
+            fx_add(alias, previous);
+            fx_add(sys, previous);
+            CHECK(inst_w95_rec_sum(&rec, "rdcuserw.inf", previous) &&
+                  inst_w95_rec_sum(&rec, "rdcuser.sys", previous), "record the 0.1.9.0 serial pair");
+        }
+        if (i >= 2) fx_add(vxd, previous)->state = i == 4 ? -1 : 1;
+        if (i == 2) CHECK(inst_w95_rec_sum(&rec, serialPortName, previous), "record an owned VxD");
+        if (i != 0) CHECK(record_write(), "save the previous Windows 95 install");
+        CHECK(package_read(0), "read the complete Windows 95 serial media");
+        usbdHow = W95_USBD_KEEP;
+        options.Yes = 1;
+        result = inst_w95_run();
+        notice = strstr(output, INST_SERIAL_FOREIGN);
+        if (i < 3) {
+            CHECK(result == INST_EXIT_RESTART && notice == NULL &&
+                  fx_file(inf) && inst_eq(fx_file(inf)->sha, current) &&
+                  fx_file(sys) && inst_eq(fx_file(sys)->sha, current) &&
+                  fx_file(vxd) && inst_eq(fx_file(vxd)->sha, current) &&
+                  (i == 0 || file_state(alias) == 1),
+                  "an absent or owned VxD permits the serial update and INF refresh");
+            CHECK(inst_w95_uninstall() != INST_EXIT_FAILED &&
+                  !file_state(inf) && !file_state(sys) && !file_state(vxd) &&
+                  !file_state(alias),
+                  "uninstall removes the serial media from the updated installation");
+        } else {
+            CHECK(strstr(output, "C:\\WIN\\SYSTEM\\rdcusrpd.vxd from another installation") != NULL,
+                  "the message says where the foreign VxD is");
+            CHECK(result == INST_EXIT_STEPS && notice != NULL &&
+                  strstr(notice + 1, INST_SERIAL_FOREIGN) == NULL &&
+                  inst_eq(fx_file(inf)->sha, previous) &&
+                  inst_eq(fx_file(sys)->sha, previous) &&
+                  inst_eq(fx_file(vxd)->sha, previous),
+                  "foreign or unreadable VxD leaves the entire serial row in place");
+        }
+    }
+}
+
+static int serialScanCalls;
+static int serialScanFails;
+
+/* The names put_file leaves behind a run that was cut. A partial .RD$ stops
+ * nothing: put_file writes it again. A foreign .RD~ stops serial alone. */
+static void serial_port_95_leftovers(void)
+{
+    static const char vxd[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char part[] = "C:\\WIN\\SYSTEM\\rdcusrpd.RD$";
+    static const char aside[] = "C:\\WIN\\SYSTEM\\rdcusrpd.RD~";
+    static const char sys[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys";
+    static const char hid[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+    static const char *const name[] = { "rdcusrpd.vxd", "rdcuserw.inf", "rdcuser.sys",
+        "rdcuhdu.inf", "rdcuhdu.sys", "hidclass.sys" };
+    char from[W95_PATH], current[65], previous[65];
+    int mode, k, result;
+
+    inst_sha256((const unsigned char *)"new", 3, current);
+    inst_sha256((const unsigned char *)"old", 3, previous);
+    /* 0 a partial file, 1 an unreadable one, 2 a foreign file set aside,
+     * 3 the package's own port driver not readable */
+    for (mode = 0; mode < 4; mode++) {
+        reset();
+        base_package();
+        for (k = 0; k < 6; k++) {
+            src95(from, sizeof(from), name[k]);
+            fx_add(from, current);
+        }
+        fx_add(sys, previous);
+        CHECK(inst_w95_rec_sum(&rec, name[2], previous) && record_write(),
+              "save the earlier serial image");
+        if (mode == 2) {
+            fx_add(aside, "another kit's");
+        } else {
+            fx_add(part, "partial")->state = mode == 1 ? -1 : 1;
+        }
+        CHECK(package_read(0), "read the Windows 95 media");
+        if (mode == 3) fx_file(serialPortSrc)->state = -1;
+        usbdHow = W95_USBD_KEEP;
+        options.Yes = 1;
+        result = inst_w95_run();
+        if (mode < 2) {
+            CHECK_EQ(result, INST_EXIT_RESTART, "a cut copy does not stop Setup");
+            CHECK(fx_file(vxd) != NULL && inst_eq(fx_file(vxd)->sha, current) &&
+                  inst_eq(fx_file(sys)->sha, current),
+                  "the serial set is installed over a cut copy");
+        } else if (mode == 2) {
+            CHECK_EQ(result, INST_EXIT_STEPS, "a foreign file leaves a step");
+            CHECK(strstr(output, "C:\\WIN\\SYSTEM\\rdcusrpd.RD~ from another installation is "
+                                 "present; the serial driver was not updated\n") != NULL,
+                  "the message names the foreign file");
+            CHECK(inst_eq(fx_file(sys)->sha, previous) && file_state(vxd) == 0 &&
+                  file_state(aside) == 1, "serial and the foreign file are left alone");
+            CHECK(fx_file(hid) != NULL && inst_eq(fx_file(hid)->sha, current),
+                  "the rest is installed");
+        } else {
+            CHECK(result == INST_EXIT_REFUSED &&
+                  strstr(output, "rdcusrpd.vxd could not be read") != NULL,
+                  "an unreadable port driver in the package is named");
+        }
+    }
+    reset();
+    src95(from, sizeof(from), name[0]);
+    fx_add(from, current);
+    fx_add(part, "partial");
+    saved = 1;
+    CHECK(put_file_checked(from, vxd, NULL) && inst_eq(fx_file(vxd)->sha, current) &&
+          file_state(part) == 0, "a partial file is written again and renamed");
+    /* A copy from a CD is read-only until it is under its own name. */
+    fx_add(part, "partial");
+    readOnlyPath = part;
+    CHECK(put_file_checked(from, vxd, NULL) && inst_eq(fx_file(vxd)->sha, current) &&
+          file_state(part) == 0, "a read-only partial file is written again and renamed");
+    readOnlyPath = NULL;
+    /* Uninstall: with the port driver gone or removed the partial file goes
+     * too; beside a foreign port driver it stays. */
+    for (mode = 0; mode < 3; mode++) {
+        reset();
+        options.Yes = 1;
+        fx_add(sys, current);
+        fx_add(part, "partial");
+        if (mode) fx_add(vxd, mode == 1 ? current : "another kit's");
+        CHECK(inst_w95_rec_sum(&rec, name[2], current) &&
+              inst_w95_rec_sum(&rec, name[0], current) && record_write(),
+              "save a serial install record");
+        serialScanFails = 0;
+        CHECK(inst_w95_uninstall() != INST_EXIT_FAILED &&
+              file_state(vxd) == (mode == 2) && file_state(part) == (mode == 2),
+              "uninstall removes a partial copy with the port driver");
+    }
+}
+
+/* A file that cannot be put leaves the earlier image in use. */
+static void serial_port_95_failure(void)
+{
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcuserw.inf";
+    static const char sys[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys";
+    static const char *const name[] = { "rdcusrpd.vxd", "rdcuserw.inf", "rdcuser.sys" };
+    char from[W95_PATH], current[65], previous[65];
+    int i, k;
+
+    inst_sha256((const unsigned char *)"new", 3, current);
+    inst_sha256((const unsigned char *)"old", 3, previous);
+    for (i = 0; i < 3; i++) {
+        reset();
+        base_package();
+        for (k = 0; k < 3; k++) {
+            src95(from, sizeof(from), name[k]);
+            fx_add(from, current);
+        }
+        fx_add(inf, previous);
+        fx_add(sys, previous);
+        CHECK(inst_w95_rec_sum(&rec, name[1], previous) &&
+              inst_w95_rec_sum(&rec, name[2], previous) && record_write(),
+              "save the 0.1.9.0 serial pair");
+        CHECK(package_read(0), "read the Windows 95 serial media");
+        usbdHow = W95_USBD_KEEP;
+        options.Yes = 1;
+        failName = name[i];
+        CHECK_EQ(inst_w95_run(), INST_EXIT_FAILED, name[i]);
+        CHECK(inst_eq(fx_file(sys)->sha, previous), "the earlier serial image stays");
+        CHECK(inst_eq(fx_file(inf)->sha, i == 2 ? current : previous),
+              "the INF follows the port driver");
+        failName = NULL;
+    }
+}
+
+/* An earlier rdc-winwdm: a new installation gets no serial file, and one
+ * with the 0.1.9.0 pair keeps it byte for byte. The rest is installed. */
+static void serial_older_winwdm_95(void)
+{
+    static const char *const at[] = { "C:\\WIN\\INF\\OTHER\\rdcuserw.inf",
+        "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys", "C:\\WIN\\SYSTEM\\rdcusrpd.vxd" };
+    static const char *const name[] = { "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd" };
+    INST_W95_OPS *front = (INST_W95_OPS *)ops;
+    char from[W95_PATH], current[65], previous[65];
+    int had, i;
+
+    inst_sha256((const unsigned char *)"new", 3, current);
+    inst_sha256((const unsigned char *)"old", 3, previous);
+    for (had = 0; had < 2; had++) {
+        reset();
+        front->SerialHost = 0;
+        base_package();
+        for (i = 0; i < 3; i++) {
+            src95(from, sizeof(from), name[i]);
+            fx_add(from, current);
+            if (had && i < 2) {
+                fx_add(at[i], previous);
+                CHECK(inst_w95_rec_sum(&rec, name[i], previous), "record the 0.1.9.0 serial pair");
+            }
+        }
+        if (had) CHECK(record_write(), "save the previous Windows 95 install");
+        CHECK(package_read(0), "read the Windows 95 media");
+        usbdHow = W95_USBD_KEEP;
+        options.Yes = 1;
+        CHECK(inst_w95_plan_out() != INST_EXIT_REFUSED, "an earlier rdc-winwdm does not stop Setup");
+        CHECK(strstr(output, INST_SERIAL_WINWDM) != NULL &&
+              strstr(output, "The class driver rdcuserw.inf") == NULL,
+              "the plan says what USB serial needs and offers no serial file");
+        failSave = 1;
+        CHECK_EQ(inst_w95_run(), INST_EXIT_FAILED, "the first record write fails");
+        CHECK(!inst_w95_rec_ours_as(&rec, name[0], current) &&
+              !inst_w95_rec_ours_as(&rec, name[1], current) && !sum_recorded(name[2]),
+              "the record claims no serial file of this package");
+        failSave = 0;
+        CHECK_EQ(inst_w95_run(), INST_EXIT_DONE, "the rest is installed");
+        for (i = 0; i < 3; i++) {
+            CHECK(had && i < 2 ? inst_eq(fx_file(at[i])->sha, previous) : file_state(at[i]) == 0,
+                  "an earlier rdc-winwdm leaves the serial files as they were");
+        }
+        CHECK(sum_recorded("rdcuserw.inf") == had, "only the earlier serial receipt is kept");
+        /* rdc-winwdm updated, Setup run again, nothing ticked. */
+        nCtl = 0;
+        CHECK(!serial_owed(), "no controller of ours, no serial work");
+        nCtl = 1;
+        memset(&ctls[0], 0, sizeof(ctls[0]));
+        ctls[0].Ctrl.Owner = STK_O_OURS;
+        CHECK(!serial_owed(), "an earlier rdc-winwdm leaves no serial work");
+        front->SerialHost = 1;
+        CHECK(serial_owed(), "a later rdc-winwdm makes the missing serial files work");
+        CHECK_EQ(inst_w95_plan_out(), -1, "the run goes on with nothing ticked");
+        for (i = 0; i < 3; i++) fx_add(at[i], current);
+        CHECK(!serial_owed(), "the whole set in place is no work");
+        for (i = 0; i < 3; i++) {
+            fx_add(at[i], previous);
+            CHECK(serial_owed(), "a serial file of other bytes is work");
+            fx_add(at[i], current);
+        }
+        fx_file(at[2])->state = 0;
+        for (i = 0; i < 2; i++) {
+            if (had) fx_add(at[i], previous); else fx_file(at[i])->state = 0;
+        }
+        nCtl = 0;
+        CHECK(inst_w95_uninstall() != INST_EXIT_FAILED && !file_state(at[0]) && !file_state(at[1]),
+              "uninstall removes the kept serial pair");
+    }
+}
+
+
+static int serial_ports_removed(int *restart)
+{
+    (void)restart;
+    serialScanCalls++;
+    return serialScanFails ? -1 : 1;
+}
+
+static void serial_uninstall_scan(void)
+{
+    static const char sys[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys";
+    static const char vxd[] = "C:\\WIN\\SYSTEM\\rdcusrpd.vxd";
+    static const char inf[] = "C:\\WIN\\INF\\rdcuserw.inf";
+    static const char otherInf[] = "C:\\WIN\\INF\\OTHER\\rdcuserw.inf";
+    static const char alias[] = "C:\\WIN\\INF\\OTHER\\RETROD~4.INF";
+    static const char *const receipt[] = { "rdcuserw.inf", "rdcusrpd.vxd" };
+    static const char hash[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    char source[W95_PATH];
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        reset();
+        serialScanCalls = 0;
+        serialScanFails = 1;
+        options.Yes = 1;
+        base_package();
+        src95(source, sizeof(source), "rdcuserw.inf");
+        fx_add(source, hash);
+        src95(source, sizeof(source), "rdcuser.sys");
+        fx_add(source, hash);
+        src95(source, sizeof(source), "rdcusrpd.vxd");
+        fx_add(source, hash);
+        fx_add(sys, hash);
+        fx_add(inf, hash);
+        fx_add(otherInf, hash);
+        fx_add(alias, hash);
+        if (i) fx_add(vxd, hash);
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && serialScanCalls == 0 &&
+              file_state(sys) == i && file_state(inf) == i &&
+              file_state(otherInf) == i && file_state(alias) == i && file_state(vxd) == i,
+              "by-name uninstall keeps the serial files only with the port VxD");
+        CHECK((strstr(output, "are kept with the serial port driver.") != NULL) == i,
+              "the by-name uninstall reports keeping the serial files");
+        CHECK(sum_recorded("rdcuserw.inf"), "the by-name run read serial sums from media");
+    }
+
+    for (i = 0; i < sizeof(receipt) / sizeof(receipt[0]); i++) {
+        reset();
+        serialScanCalls = 0;
+        options.Yes = 1;
+        fx_add(sys, hash);
+        CHECK(inst_w95_rec_sum(&rec, receipt[i], hash) &&
+              inst_w95_rec_sum(&rec, "rdcuser.sys", hash) && record_write(),
+              "save a serial install receipt");
+        CHECK(inst_w95_uninstall() == INST_EXIT_STEPS && serialScanCalls == 1 &&
+              file_state(sys) == 1 && record_read(0) == 1,
+              "a serial scan failure leaves the files and receipt for retry");
+    }
+    serialScanFails = 0;
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
@@ -1785,7 +2134,10 @@ int main(void)
     front.PfwRead = pfw_read; front.HelperReady = ready; front.HelperJob = job;
     front.HelperStopped = stopped; front.Changed = change; front.Opts = &options; ops = &front;
     front.PfwRun = pfw_run;
+    front.RemoveSerialPorts = serial_ports_removed;
+    front.SerialHost = 1;
     front.SelfName = "RDCUINST.EXE";
+    serial_uninstall_scan();
     native_net_install();
     native_net_vxd_run();
     native_net_multiple_cm();
@@ -1811,6 +2163,11 @@ int main(void)
     printer_monitor_95_plan();
 #endif
     printer_monitor_95_entry();
+    serial_port_95_ownership();
+    serial_port_95_update();
+    serial_port_95_failure();
+    serial_port_95_leftovers();
+    serial_older_winwdm_95();
     printf("test_ext_w95w: %d checks, %d failures\n", checks, failures); return failures != 0;
 }
 

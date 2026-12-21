@@ -71,6 +71,7 @@ typedef struct _TR_WCM_NODE {
     char DevId[TR_WCM_ID];  /* the device id as the list gives it         */
     char ParentId[TR_WCM_ID]; /* Windows 95: the parent's, "" none        */
     char Inst[TR_WCM_INST];
+    char PciKey[TR_WCM_INST];
     char Service[TR_WCM_SVC]; /* "" where the node has no function driver */
     char Class[32];         /* NT: class:, "" where the line has none    */
     char Guid[40];          /* NT: guid:                                 */
@@ -94,6 +95,17 @@ typedef struct _TR_WCM {
     int Bad;                    /* lines or records not read, nodes dropped */
     int Nt;
 } TR_WCM;
+
+/* Controller inventory (rdc-winwdm wkhostinv.h, V1) can resolve a PCI
+ * object number to its location on hosts with location-based keys. */
+#define TR_WCM_INV_PREFIX   32UL
+#define TR_WCM_INV_LIMIT    (128UL * 1024UL)
+unsigned long tr_wcm_inventory_size(const unsigned char *data, size_t len);
+/* Probe returns 1 for present, 0 for confirmed absent, -1 otherwise. */
+typedef int (*TR_WCM_KEY_PROBE)(const char *key);
+void tr_wcm_pci_keys(TR_WCM *w, const unsigned char *data, size_t len,
+                     TR_WCM_KEY_PROBE probe);
+int tr_wcm_pci_key_ok(const char *key);
 
 /* An empty reading with the root alone. */
 void tr_wcm_reset(TR_WCM *w, int nt);
@@ -126,8 +138,8 @@ unsigned long tr_wcm_hash(const char *text);
 
 /* Node i's driver key form k into out (TR_WCM_KEY bytes), as rdc-winwdm's
  * childKey makes it: 0 its unique form, k >= 1 the form hashed over its
- * parent's form k - 1; a PCI node (a root of the host's tree) has one, its
- * instance id. 1, or 0 when k is past its forms. */
+ * parent's form k - 1. A PCI root has its resolved location key, or its
+ * instance as a hint for interface matching. 1, or 0 past its forms. */
 int tr_wcm_key(const TR_WCM *w, int i, int k, char *out);
 
 /* 1 when key is one of node i's driver key forms (NT), without case. */

@@ -76,6 +76,27 @@ static int ww_file_fn(void *ctx, const char *path)
     return ww_file(path);
 }
 
+int inst_wwdm_serial_95(char *text, size_t cap)
+{
+    HKEY k;
+    LONG e;
+    unsigned long type = 0;
+    int r;
+
+    text[0] = '\0';
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, WWDM_KIT_KEY, 0, KEY_QUERY_VALUE, &k);
+    if (e != ERROR_SUCCESS) {
+        return 0;
+    }
+    r = ww_value(k, "DisplayVersion", &type, text, cap, NULL);
+    RegCloseKey(k);
+    if (r != WWDM_PRESENT || type != REG_SZ) {
+        text[0] = '\0';
+        return 0;
+    }
+    return inst_wwdm_version_from(text, WWDM_SERIAL_MAJOR, WWDM_SERIAL_MINOR);
+}
+
 int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
 {
     WWDM_SEEN s;

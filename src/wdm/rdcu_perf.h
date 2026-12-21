@@ -124,7 +124,7 @@ static ULONG RdcuPerfFsBits(ULONG type, ULONG mps, ULONG low)
  * interval: per transaction wMaxPacketSize + wMaxPacketSize / 16 +
  * overhead bytes, times the transactions, times 8. 0 for any other type.
  * IRQL: any. No lock. */
-static ULONG RdcuPerfHsBits(ULONG type, ULONG mps, ULONG transactions)
+static ULONG RdcuPerfHsBits(ULONG type, ULONG mps, ULONG transactions, ULONG limit)
 {
     ULONG ovh;
 
@@ -139,8 +139,8 @@ static ULONG RdcuPerfHsBits(ULONG type, ULONG mps, ULONG transactions)
     if (transactions == 0) {
         transactions = 1;
     }
-    if (transactions > 48UL) {
-        transactions = 48UL;    /* 16 bursts of 3: SuperSpeed's most */
+    if (transactions > limit) {
+        transactions = limit;
     }
     return (mps + mps / 16UL + ovh) * transactions * 8UL;
 }
@@ -149,7 +149,8 @@ static ULONG RdcuPerfHsBits(ULONG type, ULONG mps, ULONG transactions)
  * One open pipe added to *bw. `speed` the core's speed class, `type` the
  * transfer type, `mps` wMaxPacketSize 10:0, `extra` the high-speed
  * additional transactions (wMaxPacketSize 12:11), `esit` a SuperSpeed
- * endpoint's Max ESIT Payload (0 when not known), `bInterval` the
+ * endpoint's Max ESIT Payload (0 when not known), `sspIso` the live SSP
+ * isochronous companion flag, `bInterval` the
  * descriptor's. Full and low speed: an interrupt endpoint's bits times 32
  * frames over its period, bInterval rounded down to a power of two; an
  * isochronous one's every frame, as usbport counts it. High speed and
@@ -158,12 +159,13 @@ static ULONG RdcuPerfHsBits(ULONG type, ULONG mps, ULONG transactions)
  */
 static VOID RdcuPerfAddPipe(RDCU_PERF_BW *bw, ULONG speed, ULONG type,
                             ULONG mps, ULONG extra, ULONG esit,
-                            ULONG bInterval)
+                            ULONG bInterval, ULONG sspIso)
 {
     ULONG bits;
     ULONG per32;
     ULONG n;
     ULONG t;
+    ULONG limit;
 
     if (type != RDCU_PERF_XFER_ISOCH && type != RDCU_PERF_XFER_INTERRUPT) {
         return;
@@ -177,13 +179,20 @@ static VOID RdcuPerfAddPipe(RDCU_PERF_BW *bw, ULONG speed, ULONG type,
         n = RdcuPerfLog2(bInterval);    /* frames, up to 2^7 */
         per32 = bits * 32UL >> n;
     } else if (speed == RDCU_PERF_BUS_HIGH || speed == RDCU_PERF_BUS_SUPER) {
+        limit = 48UL;
         mps &= 0x7FFUL;
         if (speed == RDCU_PERF_BUS_SUPER && esit != 0 && mps != 0) {
-            t = (esit + mps - 1UL) / mps;
+            /* The quotient and remainder avoid overflowing esit + mps. */
+            t = esit / mps + (esit % mps != 0);
+            if (sspIso && type == RDCU_PERF_XFER_ISOCH) {
+                limit = 512UL;
+            }
         } else {
             t = 1UL + (extra & 3UL);
         }
-        bits = RdcuPerfHsBits(type, mps, t);
+        /* Even a masked MPS of 2047 and 512 packets fit in ULONG
+         * through the 256-microframe scaling below. */
+        bits = RdcuPerfHsBits(type, mps, t, limit);
         if (bInterval < 1UL) {
             bInterval = 1UL;
         }

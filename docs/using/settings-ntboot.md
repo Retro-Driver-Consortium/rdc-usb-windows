@@ -1,16 +1,16 @@
 # Settings of the driver disk's boot piece for Windows NT
 
-USB boot is planned for release 2, including Windows Setup driver media and installed-system conversion. The settings below apply to the Windows NT 3.1 to 4.0 driver disk under rdc-winwdm.
+The `noboot` download carries no `BOOT` folder, no installed-system converter and no driver disk for Windows NT 3.1 to 4.0. The driver-disk settings in the first section apply to Windows NT 3.1 to 4.0 under rdc-winwdm in builds that carry `BOOT`.
 
-The maintainers approved the names `rdcuboot.sys`, `rdcuboot` and `RdcUsbBootKeysPending` (roadmap question 30).
+The download includes `txtsetup.oem` in `nt-x86` and `nt-x64` for [the F6 floppy for Windows 2000, XP and Server 2003](integration.md#the-f6-floppy).
 
-The driver disk for Windows NT's Setup under rdc-winwdm (`install-winwdm.md`, "Installing Windows NT from the driver disk") installs a small driver of its own, `rdcuboot.sys`, as the service `rdcuboot`. It reads two settings and keeps one record, all under `HKLM\SYSTEM\CurrentControlSet\Services\rdcuboot\Parameters`. Setup writes the settings from the disk.
+The driver disk for Windows NT's Setup under rdc-winwdm (`install-winwdm.md`, "Installing Windows NT from the driver disk") installs a small driver of its own, `rdcuboot.sys`, as the service `rdcuboot`. It reads two settings and keeps one record, all under `HKLM\SYSTEM\CurrentControlSet\Services\rdcuboot\Parameters`. Setup writes the settings from the disk. When the Parameters key is present on NT, the Tree offers both controls in Settings and /set. Both reports include the pending marker.
 
-| Value | What it sets | Default when absent | Name |
-|---|---|---|---|
-| `RdcUsbLendKeyboard` | `1` lets a USB keyboard type during the text-mode part of Windows NT's Setup, through the PS/2 keyboard's connection to Windows; `0` never does | `1` | approved |
-| `RdcUsbBootLateWaitS` | Seconds after the initial host step at a boot start to wait for system files and the host before asking it once more to load drivers; `0` disables this request; values above `3600` use `3600`. Polls are 500 ms apart; synchronous system calls can take longer. Wrong-type and wrong-size values use the default | `300` | approved |
-| `RdcUsbBootKeysPending` | Not a setting: written by `rdcuboot.sys` while it writes the hosted drivers' keys at a system's start, and removed once all of them are written, so that a start that stopped part way is finished at the next start; the installer removes it too. Do not write it by hand | none | approved |
+| Value | What it sets | Default when absent |
+|---|---|---|
+| `RdcUsbLendKeyboard` | `1` lets a USB keyboard type during the text-mode part of Windows NT's Setup, through the PS/2 keyboard's connection to Windows; `0` never does | `1` |
+| `RdcUsbBootLateWaitS` | Seconds after the initial host step at a boot start to wait for system files and the host before asking it once more to load drivers; `0` disables this request; Tree accepts `0` through `3600`. Larger stored DWORDs use `3600`. Polls are 500 ms apart; synchronous system calls can take longer. Wrong-type and wrong-size values use the default | `300` |
+| `RdcUsbBootKeysPending` | Not a setting: written by `rdcuboot.sys` while it writes the hosted drivers' keys at a system's start, and removed once all of them are written, so that a start that stopped part way is finished at the next start; the installer removes it too. Do not write it by hand | none |
 
 ## How the boot piece detects a late start
 
@@ -36,10 +36,10 @@ write, loading an absent host and keyboard lending.
 
 ## Native NT 3.1 to 4.0 boot services
 
-The installed-system converter refuses NT 3.1, 3.5, 3.51 and 4.0
-in release 1. It checks the Windows disk identity and explains where the
-controller or storage-port check stops. No WDMHOST supplied in
-release 1 provides the controller inventory. The USB-system upgrade
+The installed-system converter refuses NT 3.1, 3.5, 3.51 and 4.0.
+It checks the Windows disk identity and explains where the
+controller or storage-port check stops. The supplied WDMHOST does
+not provide the controller inventory. The USB-system upgrade
 guard still applies when the controller and storage port can be
 verified.
 
@@ -105,7 +105,7 @@ line in the `[386Enh]` section of `SYSTEM.INI` with the static
 registry load. Unowned or duplicate loading entries cause refusal.
 For each function that changes hands, the plan records the prior
 `Driver` binding, `ConfigFlags` and the INF material needed to give
-it back. The agreed controller and companion group moves together.
+it back. The selected controller and its companion group move together.
 The boot INF stays in the boot folder.
 
 ## The converter undo record

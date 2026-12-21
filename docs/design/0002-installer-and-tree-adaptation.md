@@ -522,6 +522,14 @@ Amended by the maintainers' decisions on roadmap questions 2256 ("Devices first 
 - Section 6.6, the check after the restart: a UAS parent that stage 1 moved to rdcuas never fails the check (the later decision refining Q2258, below). It is logged with its binding, status and problem code. One still on xhciuas, on rdcuas and not started, or not read, is noted; the finish's removals read it again and have Windows reinstall it only when it is then on xhciuas, or on rdcuas and read as not started. One on another driver, such as Bulk-Only's, is accepted. Neither rolls the controllers back.
 - Section 6.9, item 5: the rollback readings add a device restore that fails, after which the Tree's value and the uninstall entry are read as still removed.
 
+### 6.15 Controller names after the upgrade
+
+After the post-restart check passes and before xHCI98's records are removed, Setup reconciles the names of xHCI controllers the journal shows it moved and that are still bound to `rdcuxhci`. It compares the current FriendlyName with the value for that instance under `HKLM\Software\xhci98\Names` (xHCI98 design record 23, sections 5.13.2 and 5.13.4). If the value is absent, Setup accepts the exact form `xHCI98 USB 3 Controller (<product>)` with a nonempty product. An unreadable record or a different name leaves the devnode alone. USB4 NHIs keep their existing naming rules.
+
+Setup replaces an owned name with its own table name and records it for uninstall, or removes it if the table has no row. Uninstall clears a name it still owns. Rollback before the post-restart check succeeds leaves the xHCI98 name in place. xHCI98 Setup reconciles names on its own install runs.
+
+The USB Tree uses FriendlyName, then DeviceDesc, then the existing hardware ID fallback for xHCI controller labels. Its diagnostic Description field still reports DeviceDesc. Host fixtures cover both sources of legacy ownership, an unreadable record, a user rename, an NHI, a missing table row, a repeated run, uninstall, and the Tree's label order.
+
 ## 7. New behaviour: the NUSB classifier (tasks 11.21 to 11.27)
 
 ### 7.0 The main case, and the systems below 98 SE
@@ -1623,6 +1631,12 @@ conflicting or unreadable queue prevents a safe decision, including
 when the live bytes already match. Uninstall holds its records while a
 queued function image can return at restart. Host cases cover separate
 queue targets, a competing rename, and the Vista store and image paths.
+
+For Windows 0.2.0.0, the Windows 2000 and 32-bit XP serial set in
+`USBDRV\serial\nt-x86` contains `rdcuser2.inf`, `rdcuserc.inf` and
+`rdcuser.sys`. Setup stages the child Ports INF before binding the adapter
+with the MultiPortSerial INF. The NT 3.1 to 4.0 set keeps `rdcuserw.inf`
+with `rdcuser.sys` and lists the same bridge chips as the Windows 98 set.
 
 Class offers the carried audio, MIDI, video, printer, CDC serial, PTP and UAS rows; preserve RNDIS's existing per-system applicability too. Source under src/class is not alone evidence of carriage. The named source files at 6dd749aa include rdcuaud.inf, rdcumidi.inf, rdcuprn.inf, rdcuser9.inf and rdcuser2.inf; video source has no INF there. Do not list a future row before its package declares it. `inst_cls_way`'s copy-only result on an unserved system with no passing reading remains copy-only; selection never manufactures a passing reading. UAS keeps its own current supported-system path, consuming the rdcuuas -> rdcuas rename already done by `wt/uasname` at `a024f4bc` as a prerequisite, and its IOS bridge remains a dependency, not a second user choice.
 

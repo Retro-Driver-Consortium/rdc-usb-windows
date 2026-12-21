@@ -103,7 +103,7 @@ static void test_printer(void)
         for (c = -1; c <= 1; c++) {
             int want = a == 1 && b == 1 && c == 1 ? W95_CLS_CARRY :
                        a == 0 && b == 0 && c == 0 ? W95_CLS_NONE : W95_CLS_PARTIAL;
-            CHECK_EQ(inst_w95_prn_set(a, b, c), want, "complete printer set only");
+            CHECK_EQ(inst_w95_class_triplet(a, b, c), want, "complete printer or serial set only");
         }
     CHECK(inst_w95_own_name("RDCUPRNW.INF") &&
           inst_w95_own_name("rdcuprn.sys") && inst_w95_own_name("rdcuprmn.dll"),

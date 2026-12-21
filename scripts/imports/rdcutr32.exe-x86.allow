@@ -24,6 +24,7 @@ ADVAPI32.DLL!RegCreateKeyExA   all   xHCI98's row
 ADVAPI32.DLL!RegDeleteKeyA   all   the settings key an earlier build used, deleted once its values are moved (src/installer/rdcu_inst_trkeyw.c; design record 0002, section 2); exported by the ADVAPI32 of every system the Tree runs on, as the installer's own row of it
 ADVAPI32.DLL!RegDeleteValueA   all   xHCI98's row
 ADVAPI32.DLL!RegEnumValueA   all   xHCI98's row
+ADVAPI32.DLL!RegEnumKeyA   all   the walk of the NetworkCards key that finds the older NT network adapters' Parameters keys for Settings, added by the settings audit (src/tree/rdcutree.c; design record 0278); exported by the ADVAPI32 of every system the Tree runs on (docs/gap-analysis/user-exports.csv)
 ADVAPI32.DLL!RegEnumKeyExA   all   xHCI98's row
 ADVAPI32.DLL!RegOpenKeyExA   all   xHCI98's row
 ADVAPI32.DLL!RegQueryValueExA   all   xHCI98's row

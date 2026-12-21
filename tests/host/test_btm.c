@@ -136,7 +136,7 @@ static int launches;
 static int instUnattended, instWindow, logTried;
 static char stepsText[160];
 static INST_OPTS opts;
-static struct { int Nt; DWORD Major, Minor; } envNow;
+static INST_ENV envNow;
 
 #define INST_MY_ARCH INST_ARCH_X86
 
@@ -248,6 +248,7 @@ static void check_98_conversion(void)
     check(inst_eng_boot_offers() & 1, "98 SE wizard offers Convert");
     check(inst_eng_boot_run() == RDCUB_OK && launches == 1,
           "98 SE /boot:convert launches the 9x front end once");
+    check(envNow.Build == 2222, "boot route keeps the low word of the OS build");
 }
 #endif
 

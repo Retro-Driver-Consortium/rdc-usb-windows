@@ -5,7 +5,9 @@ The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm
 The names Device Manager shows for the controllers this project's drivers run: the USB 3 controllers `rdcuxhci.sys` serves, by PCI vendor and device id; the Thunderbolt and USB4 host interfaces the connection manager serves; the USB 2.0 controllers `rdcuehci.sys` serves; and, on Windows 95 and NT 3.1 to 4.0, the controllers the older systems' INFs (`rdcuxhcw.inf`, `rdcuehcw.inf` and `rdcucmw.inf`) bind.
 
 - **Windows 98 SE, ME, 2000 and 32-bit XP:** each controller in the table below has its own entry in `rdcuxhci.inf`, and Device Manager shows the name in the table's last column. Any other xHCI controller (PCI class `0C0330`) is "USB 3 Controller (RDC)".
-- **64-bit XP and Server 2003, and Vista to 10:** the INFs (`rdcuxhci.inf`, and `rdcuxhci-amd64.inf` for 64-bit Windows) match xHCI controllers by their class alone, under the one name "USB 3 Controller (RDC)"; on Windows 8 to 10 a line for a single controller would outrank Windows' own xHCI driver. The installer gives each controller in the table a name in Device Manager that carries its product name after the install (task 11.5 of `docs/roadmap.md`), and takes the name away at the uninstall; a name the user or another program gave a controller is left as it is.
+- **64-bit XP and Server 2003, and Vista to 10:** the INFs (`rdcuxhci.inf`, and `rdcuxhci-amd64.inf` for 64-bit Windows) match xHCI controllers by their class alone, under the one name "USB 3 Controller (RDC)"; on Windows 8 to 10 a line for a single controller would outrank Windows' own xHCI driver.
+
+  The installer gives each controller in the table a name in Device Manager that carries its product name after the install, and takes the name away at the uninstall; a name the user or another program gave a controller is left as it is.
 - **Windows 95 and NT 3.1 to 4.0, under rdc-winwdm:** the older systems' INF (`rdcuxhcw.inf`) carries the same ids and names as the table below.
 
 The devices the driver creates beneath a controller are named "USB 3 Root Hub (RDC)", "USB Hub (RDC)", "USB 3 Hub (RDC)" and "USB Composite Device (RDC)".
@@ -126,7 +128,9 @@ The table is the controllers `rdcuxhci.inf` names, with the names of its `[Strin
 
 ## The Thunderbolt and USB4 controllers
 
-The names Device Manager shows for the Thunderbolt and USB4 host interfaces the connection manager runs, by PCI vendor and device id. Each controller in the table below has its own entry in `rdcucm.inf` (and `rdcucm-amd64.inf` for 64-bit Windows) on every system the connection manager installs on, and Device Manager shows the name in the table's last column; the installer gives them no name of its own. The two Thunderbolt 1 controllers have their entries on Vista and later alone. Any other USB4 host interface (PCI class `0C0340`) is "USB4 Router (RDC)".
+The names Device Manager shows for the Thunderbolt and USB4 host interfaces the connection manager runs, by PCI vendor and device id. Each controller in the table below has its own entry in `rdcucm.inf` (and `rdcucm-amd64.inf` for 64-bit Windows) on every system the connection manager installs on, and Device Manager shows the name in the table's last column; the installer gives them no name of its own.
+
+The two Thunderbolt 1 controllers have their entries on Vista and later alone. Any other USB4 host interface (PCI class `0C0340`) is "USB4 Router (RDC)".
 
 The table is the controllers `rdcucm.inf` names, with the names of its `[Strings]` section; the installer's own table of names (`src/installer/rdcu_inst_core.c`) lists the same controllers.
 
@@ -160,9 +164,9 @@ The PCI port filter's INF (`rdcucmf.inf`, and its 64-bit form) names the switch 
 
 On Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, `rdcuxhcw.inf` and `rdcucmw.inf` carry the same ids and names as the two tables above; `rdcucmw.inf` leaves out the two Thunderbolt 1 controllers, as `rdcucm.inf` does before Vista.
 
-## The USB 2.0 controller driver (approved names)
+## The USB 2.0 controller driver
 
-The names Device Manager shows for what `rdcuehci.sys` runs, on Windows 98 SE, ME, 2000 and 32-bit XP. The maintainers approved these names (roadmap question 30). `rdcuehci.inf` and the driver carry every row below.
+The names Device Manager shows for what `rdcuehci.sys` runs, on Windows 98 SE, ME, 2000 and 32-bit XP. `rdcuehci.inf` and the driver carry every row below.
 
 | What | Name |
 |---|---|
@@ -174,7 +178,9 @@ The names Device Manager shows for what `rdcuehci.sys` runs, on Windows 98 SE, M
 
 The driver has no table of controllers by PCI id: every EHCI controller has the one name above. On 32-bit Vista and later the INF matches no controller, and Windows' own EHCI driver serves them. The companion USB 1.1 controllers (UHCI or OHCI) of each EHCI controller keep Windows' own drivers and names.
 
-On Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, the older-systems INF (`rdcuehcw.inf`) binds the UHCI, OHCI and EHCI controllers and their devices; the EHCI part keeps the names above, and the other two are these, also approved by the maintainers. The UHCI controllers are named by their PCI class alone, and so are the OHCI ones; the EHCI ones by class and, for Windows 95's PCI enumerator, by vendor and device id.
+On Windows 95 and NT 3.1 to 4.0 under rdc-winwdm, the older-systems INF (`rdcuehcw.inf`) binds the UHCI, OHCI and EHCI controllers and their devices. The EHCI part keeps the names above.
+
+The INF names UHCI and OHCI controllers by PCI class alone. It names EHCI controllers by class and, for Windows 95's PCI enumerator, by vendor and device id.
 
 | What | Name |
 |---|---|

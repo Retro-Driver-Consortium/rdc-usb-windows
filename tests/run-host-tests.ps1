@@ -357,7 +357,7 @@ $suites = @(
     @{ Name = "test_trnet"; Src = "test_trnet.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qnet.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
     @{ Name = "test_trnet_device"; Src = "test_trnet_device.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qnet.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
     @{ Name = "test_ej9x"; Src = "test_ej9x.c ..\installer\rdcu_inst_ej9x.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_mark"; Src = "test_mark.c ..\wdm\rdcu_mark_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_mark"; Src = "/Ifakewin test_mark.c ..\wdm\rdcu_mark_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_silent"; Src = "/I..\include test_silent.c ..\wdm\rdcu_silent.c" },
     @{ Name = "test_silreg"; Src = "/I..\include test_silreg.c ..\wdm\rdcu_silent.c" },
     @{ Name = "test_mwkey"; Src = "test_mwkey.c" },
@@ -387,6 +387,7 @@ $suites = @(
     @{ Name = "test_help_98up"; Src = "/DRDCU_SCOPE_98UP test_help.c ..\installer\rdcu_inst_help.c" },
     @{ Name = "test_help_noboot"; Src = "/DRDCU_SCOPE_NOBOOT test_help.c ..\installer\rdcu_inst_help.c" },
     @{ Name = "test_trset"; Src = "test_trset.c ..\tree\rdcu_tr_set.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c ..\include\xhci_psw.c ..\include\cm\rdcu_cm_query.c" },
+    @{ Name = "test_trset_registry"; Src = "test_trset_registry.c ..\tree\rdcu_tr_core.c ..\tree\rdcu_tr_set.c ..\tree\rdcu_tr_red.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_pci.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_netw.c ..\tree\rdcu_tr_diag.c ..\tree\rdcu_tr_acpi.c ..\tree\rdcu_tr_pop.c ..\tree\rdcu_tr_popw.c ..\tree\rdcu_tr_snap.c ..\tree\rdcu_tr_cms.c ..\tree\rdcu_tr_cmsw.c ..\tree\rdcu_tr_ctx.c ..\tree\rdcu_tr_reg.c ..\tree\rdcu_tr_regw.c ..\tree\rdcu_tr_rst.c ..\tree\rdcu_tr_wcm.c ..\tree\rdcu_tr_wcmw.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_silent.c ..\installer\rdcu_inst_ej9x.c ..\installer\rdcu_inst_safe.c ..\installer\rdcu_inst_safew.c ..\installer\rdcu_inst_trkey.c ..\installer\rdcu_inst_trkeyw.c ..\wdm\rdcu_mark_core.c ..\include\xhci_psw.c ..\tree\rdcu_tr_pswt.c ..\include\xhci_pirq.c"; WindowsHeaders = $true; Optimize = $true },
     @{ Name = "test_names"; Src = "test_names.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_nusb"; Src = "test_nusb.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ehcistage"; Src = "test_ehcistage.c" },
@@ -409,7 +410,7 @@ $suites = @(
     @{ Name = "test_una"; Src = "test_una.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_trkey"; Src = "test_trkey.c ..\installer\rdcu_inst_trkey.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_urbx"; Src = "test_urbx.c ..\include\xhci_pipe.c" },
-    @{ Name = "test_isofill"; Src = "test_isofill.c ..\include\xhci_pipe.c" },
+    @{ Name = "test_isofill"; Src = "/I..\coreinc test_isofill.c ..\include\xhci_pipe.c ..\wdm\rdcu_wsvc_pure.c" },
     @{ Name = "test_perf"; Src = "test_perf.c" },
     @{ Name = "test_hcdperf"; Src = "/I..\include test_hcdperf.c" },
     @{ Name = "test_snap"; Src = "/I..\include test_snap.c ..\include\xhci_snap.c" },
@@ -425,8 +426,8 @@ $suites = @(
     @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
     @{ Name = "test_xhci_start"; Src = "/I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_xhci_start_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_xhci_work"; Src = "/I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
-    @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
+    @{ Name = "test_xhci_work"; Src = "/DTEST_BOUNCE_LIFECYCLE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
+    @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /DTEST_BOUNCE_LIFECYCLE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
     @{ Name = "test_xhci_fdo_work"; Src = "/I. /I..\coreinc test_xhci_fdo_work.c"; Amd64 = $true },
     @{ Name = "test_csvc"; Src = "/DRDCU_CSVC_HOST /I. /I..\coreinc test_csvc.c ..\wdm\rdcu_hcd_csvc.c"; Amd64 = $true },
     @{ Name = "test_hcd_clientstate"; Src = "/DRDCU_CLIENTSTATE_HOST /I. /I..\coreinc test_hcd_clientstate.c ..\wdm\rdcu_hcd_enum.c"; Amd64 = $true },
@@ -705,6 +706,9 @@ if ($LASTEXITCODE -ne 0) { throw "amd64 boot recipe staging failed" }
 # The Own adapter uses the class headers from the same input as its build.
 $msbvStage = Join-Path $stage "msbv\adapt"
 [void](New-Item -ItemType Directory -Path $msbvStage -Force)
+if ($suites.Name -contains "test_ehci") {
+    Copy-Item -LiteralPath (Join-Path $Root 'src\vxd\msbv\rdcumsbo.c') -Destination (Split-Path $msbvStage)
+}
 foreach ($file in @("rdcuclad.c", "rdcuclac.h")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\vxd\msbv\adapt\$file") -Destination $msbvStage
 }
@@ -882,6 +886,40 @@ foreach ($name in @("hcdUxFree", "HcdIoUxReleaseKeptWork", "hcdUxDrop",
     }
     $uxBodies += $body
 }
+$stageSource = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_stage.c") -Raw
+foreach ($part in @(
+    @{ Source = $stageSource; Pattern = '^NTSTATUS HcdStageOpen\([^;{}]*\)\s*\{.*?^\}'; Name = "stage open" },
+    @{ Source = $uxSource; Pattern = '^static HCD_WORK_ROUTINE\(hcdUxBounceWork\)\s*\{.*?^\}'; Name = "bounce worker" },
+    @{ Source = $uxSource; Pattern = '^static VOID hcdUxMapPiece\([^;{}]*\)\s*\{.*?^\}'; Name = "map route" }
+)) {
+    $found = [regex]::Matches($part.Source, "(?ms)" + $part.Pattern)
+    if ($found.Count -ne 1) { throw "xHCI transfer work fixture: $($part.Name)" }
+    if ($part.Name -eq "bounce worker") {
+        $uxBodies = @($found[0].Value) + $uxBodies
+    } else {
+        $uxBodies += $found[0].Value
+    }
+}
+$wide = [regex]::Matches($uxSource, '(?ms)^        wideIsoIn = hc->StageEnabled.*?;')
+$latch = [regex]::Matches($uxSource, '(?m)^        u->WideIsoIn = [^\r\n]+;')
+$cancel = [regex]::Matches($uxSource, '(?ms)^    latched = u->Latched;\r?\n    if \(!latched && !RdcuWsvcCallEnter.*?(?=^    XhciControllerLockAcquire)')
+if ($wide.Count -ne 1 -or $latch.Count -ne 1 -or $cancel.Count -ne 1) {
+    throw "xHCI transfer work fixture: dispatch or cancel"
+}
+Set-Content -LiteralPath (Join-Path $testDir "xhci_work_iso.h") -Value @(
+    'static VOID classify_iso(PHCD_URB_XFER u, PHCD_PIPE pipe, ULONG pipeIn, ULONG pipeType)',
+    '{', '    PHCD_CONTROLLER hc = u->Controller;', '    ULONG wideIsoIn;',
+    $wide[0].Value, $latch[0].Value, '}',
+    'static VOID hcdUxSubmitPiece(PHCD_URB_XFER u)',
+    '{', '    PHCD_CONTROLLER hc = u->Controller;', '    TEST_SLOT *s = &Slot;',
+    '    ULONG latched;', '    KIRQL oldIrql;',
+    '    KeAcquireSpinLock(&hc->XferLock, &oldIrql);', $cancel[0].Value,
+    '    CoreSubmits++;',
+    '    KeAcquireSpinLock(&hc->XferLock, &oldIrql);',
+    '    RdcuWsvcCallLeave(&s->Gate);',
+    '    KeReleaseSpinLock(&hc->XferLock, oldIrql);',
+    '    hcdUxDrop(u);', '}'
+) -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $testDir "xhci_work_bodies.h") -Value $uxBodies -Encoding Ascii
 
 $dmaSource = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_dma.c") -Raw
@@ -918,7 +956,23 @@ foreach ($name in @("hcdUxVa", "hcdMapProcessor", "hcdMapQueueDone", "hcdMapPump
     if ($found.Count -ne 1) { throw "DMA map pump function: $name" }
     $mapParts += $found[0].Value
 }
+$mapRoute = [regex]::Match($uxSource, '(?ms)^static VOID hcdUxMapPiece\([^;{}]*\)\s*\{.*?^\}')
+if (!$mapRoute.Success) { throw "DMA map route fixture" }
+$mapParts += $mapRoute.Value
+$isoParts = @()
+foreach ($name in @("hcdUxIsoCopyOut", "hcdUxIsoCopied", "hcdUxPieceUndo")) {
+    $found = [regex]::Match($uxSource, "(?ms)^static \w+ $name\([^;{}]*\)\s*\{.*?^\}")
+    if (!$found.Success) { throw "Isochronous copy-back fixture: $name" }
+    $isoParts += $found.Value
+}
+Set-Content -LiteralPath (Join-Path $testDir "test_isocopy.inc") -Value $isoParts -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $testDir "test_hcdmap.inc") -Value $mapParts -Encoding Ascii
+$drain = [regex]::Match($dmaSource, '(?ms)^VOID HcdDmaMapDrain\([^;{}]*\)\s*\{.*?^\}')
+if (!$drain.Success) { throw "xHCI bounce drain fixture" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_work_drain.h") -Encoding Ascii -Value @(
+    ($mapParts | Where-Object { $_ -match '^#define HCD_MAP_(PHASE_ASKED|QUARANTINE_ROUNDS)\b' })
+    $drain.Value
+)
 
 $pumpDispatch = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_urb.c") -Raw
 $candidate = [regex]::Matches($pumpDispatch, '(?ms)^static ULONG hcdMapPumpCandidate\([^;{}]*\)\s*\{.*?^\}')
@@ -960,6 +1014,16 @@ Set-Content -LiteralPath (Join-Path $testDir "xhci_fdo_work_bodies.h") -Value $f
 # (test_bootp, test_silentinst): the host has no Windows header, and the
 # suites supply every routine the units call. A file missing fails those
 # suites by name.
+if ($Suite -eq "" -or $selected -contains "test_mark") {
+    $markSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\mark\rdcumark.c")).Replace("`r`n", "`n")
+    $markBodies = foreach ($name in @("mk_bridge_req_at", "mk_bridge_req")) {
+        $body = [regex]::Match($markSource, ('(?ms)^static [^\n;]+\b' + $name + '\([^;\n]*\)\n\{.*?^\}'))
+        if (!$body.Success) { throw "Mark service reader: missing $name" }
+        $body.Value
+    }
+    [IO.File]::WriteAllLines((Join-Path $testDir "test_mark_bridge.inc"),
+        @(($markBodies -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+}
 $fakeStage = Join-Path $testDir "fakewin"
 [void](New-Item -ItemType Directory -Path $fakeStage -Force)
 foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Root "tests\host\fakewin") -File)) {
@@ -994,6 +1058,12 @@ foreach ($caller in $waitCallers) {
 $waitSource = $bound.Value + "`n" + $wait.Value + "`n"
 [IO.File]::WriteAllText((Join-Path $testDir "test_hcd_keepwait.inc"),
     $waitSource.Replace("`n", "`r`n"), [Text.Encoding]::ASCII)
+
+# Read the Own controller-start settings fill with the class adapter fixture.
+$msbvSettings = Get-Content -LiteralPath (Join-Path $Root "src\vxd\msbv\rdcumsbh.c") -Raw
+$found = [regex]::Match($msbvSettings, '(?ms)^void RdcuMsBhSettings\([^;{}]*\)\s*\{.*?^\}')
+if (!$found.Success) { throw "Own controller settings fixture" }
+Set-Content -LiteralPath (Join-Path $testDir "test_msbv_settings.inc") -Value $found.Value -Encoding Ascii
 
 # Run the interrupt, DPC, start and EHCI gate bodies with modelled kernel calls.
 $ctlSource = [IO.File]::ReadAllText((Join-Path $stage "wdm\rdcu_hcd_ctl.c")).Replace("`r`n", "`n")

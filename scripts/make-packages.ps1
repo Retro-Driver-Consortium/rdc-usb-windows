@@ -806,6 +806,7 @@ function Get-OlderPlaces {
         return $places
     }
     if ($null -ne $script:olderTableError) { return @() }
+    if ($Name -ieq "rdcusrpd.vxd") { return @("USBDRV\serial\95\$Name") }
     $only95 = @("rdcupg.dll", "RDCUPFW.VXD", "rdcumsiw.inf", "rdcumsio.pdr", "rdcuau95.inf", "rdcumd95.inf")
     $onlyNt = @("rdcuauwn.inf", "rdcumdwn.inf")
     # The HID pair and its stand-in are in USBDRV\hid\.
@@ -883,6 +884,25 @@ function Get-ClassReleaseOffers([hashtable]$Files) {
     }
 }
 
+function Get-ClassSerialPaths([string]$Family) {
+    $names = switch ($Family) {
+        "95" { "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd" }
+        "98-me" { "rdcuser9.inf", "rdcuser.sys", "rdcusrpd.vxd" }
+        "nt-x86" { "rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf" }
+    }
+    $names | ForEach-Object { "USBDRV/serial/$Family/$_" }
+}
+
+function Test-ClassSerialSet([hashtable]$Files, [version]$WindowsVersion, [string]$Family) {
+    $members = @(Get-ClassSerialPaths $Family)
+    $count = @($members | Where-Object { $Files.ContainsKey($_) }).Count
+    if ($count -eq $members.Count) { return $true }
+    if ($WindowsVersion -ge [version]"0.2.0.0") { return $false }
+    # Earlier packages carried a pair when the serial row was present.
+    return ($count -eq 0 -or ($count -eq 2 -and
+            $Files.ContainsKey($members[0]) -and $Files.ContainsKey($members[1])))
+}
+
 # ---- the class drivers' commit (task 8.8) ---------------------------------------
 # Read only where a package is made: a downloads-only run copies a package
 # already made.
@@ -905,6 +925,14 @@ if ($ClassCommit -ne "") {
 }
 
     $classReleaseFiles = Get-ClassReleaseFiles $expectedClass
+    $windowsVersion = [version](Get-WindowsVersion $Root)
+    foreach ($family in @("98-me", "nt-x86")) {
+        if (-not (Test-ClassSerialSet $classReleaseFiles $windowsVersion $family)) {
+            $names = (Get-ClassSerialPaths $family | ForEach-Object { Split-Path $_ -Leaf }) -join ", "
+            Write-Err "serial/${family}: invalid serial set ($names)"
+            exit 1
+        }
+    }
     $classPaths = @($classFiles | ForEach-Object { $_.Source })
     # A newer checkout or stale build output may have a receipt that the
     # pin does not provide. Only the pin's tree selects the receipt files.
@@ -1449,6 +1477,12 @@ function Test-OfferTree([string]$Pkg) {
         foreach ($row in @(Get-ClassReleaseOffers (Get-ClassReleaseFiles $script:ClassReleasePin))) {
             $declared["USBDRV/$($row.Kind)/$($row.Families[0])/$($row.Name)"] = $true
         }
+    }
+
+    # The source table declares the serial set even when the package omits it.
+    foreach ($rel in @((Get-ClassSerialPaths "98-me")
+                       (Get-ClassSerialPaths "nt-x86"))) {
+        $declared[$rel] = $true
     }
 
     # Compare the declared paths in both directions. The catalog and viewer
@@ -2310,7 +2344,7 @@ foreach ($fl in $Flavour) {
                               "rdcuauwn.inf", "rdcuaud.sys", "rdcumdwn.inf", "rdcumidi.sys",
                               "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll",
                               "rdcumscw.inf", "rdcumsc.sys", "rdcuserw.inf",
-                              "rdcuser.sys", "rdcumsiw.inf", "rdcumsio.pdr",
+                              "rdcuser.sys", "rdcusrpd.vxd", "rdcumsiw.inf", "rdcumsio.pdr",
                               "rdcuau95.inf", "rdcumd95.inf")
             foreach ($e in $wwFiles) {
                 if ($e.Contains("Part") -and -not $wwCarried[$e.Part]) { continue }
@@ -2414,7 +2448,20 @@ foreach ($fl in $Flavour) {
                     }
                 }
                 $im = @($im | Sort-Object -Unique)
-                if ($im.Count -ne 1) {
+                if ($e.Inf -eq "rdcuserw.inf" -and $windowsVersion -ge [version]"0.2.0.0") {
+                    $portRel = "USBDRV/serial/98-me/rdcusrpd.vxd"
+                    if (-not $classReleaseFiles.ContainsKey($portRel)) {
+                        Fail "serial/95: missing rdcusrpd.vxd in the pinned function-driver release"
+                        continue
+                    }
+                    if ($im.Count -eq 1 -and $im[0] -ieq "rdcuser.sys") {
+                        $port = Get-ClassPackageSource $portRel ""
+                        if (Copy-PackageFile $port (Join-Path $wwDst "rdcusrpd.vxd") (Get-OlderLabel "rdcusrpd.vxd") "pinned function-driver release") {
+                            $wwStgSer["rdcusrpd.vxd"] = $portRel
+                        }
+                    }
+                }
+                if ($im.Count -ne 1 -or ($e.Inf -eq "rdcuserw.inf" -and $im[0] -ine "rdcuser.sys")) {
                     Fail "95 and nt3-4: $($e.Dir)\$($e.Inf) names $($im.Count) file(s) in [SourceDisksFiles], not one image"
                 } else {
                     foreach ($name in @($e.Inf, $im[0])) {
@@ -2423,6 +2470,17 @@ foreach ($fl in $Flavour) {
                         if (Test-Path -LiteralPath $to) { Fail "$(Get-OlderLabel $name): the name is in the folder twice"; continue }
                         if (Copy-PackageFile (Join-Path $Root ($e.Dir + "\" + $name)) $to (Get-OlderLabel $name) "scripts\build-class.ps1 makes it where the class pin holds the front end") { $wwStgSer[$name.ToLowerInvariant()] = $e.Dir }
                     }
+                }
+            }
+
+            if ($windowsVersion -ge [version]"0.2.0.0") {
+                $serial95 = @{}
+                foreach ($path in (Get-ClassSerialPaths "95")) {
+                    $leaf = Split-Path -Leaf $path
+                    if ($wwStgSer.ContainsKey($leaf)) { $serial95[$path] = $true }
+                }
+                if (-not (Test-ClassSerialSet $serial95 $windowsVersion "95")) {
+                    Fail "serial/95: invalid serial set (rdcuserw.inf, rdcuser.sys, rdcusrpd.vxd)"
                 }
             }
 
@@ -2546,6 +2604,9 @@ foreach ($fl in $Flavour) {
                     if (Test-Path -LiteralPath $to) { Fail "${rel}: the name is in the folder twice"; continue }
                     if (Copy-PackageFile $f.FullName $to $rel "the staged copy") {
                         $olderFam = Get-OlderFamily $rel
+                        if ($olderFam -eq "95" -and $local -ieq "rdcuserw.inf") {
+                            [IO.File]::WriteAllText($to, (Get-Windows95Inf ([IO.File]::ReadAllText($to, [Text.Encoding]::ASCII))), [Text.Encoding]::ASCII)
+                        }
                         $olderPlaced[$olderFam][$local.ToLowerInvariant()] = $rel
                     }
                 }

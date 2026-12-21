@@ -792,6 +792,20 @@ static void test_start_interrupt_caps(void)
           !LineRefusalLogs, "gone cancellation prohibits a polling retry after a failed line start");
     CoreLeave();
 
+    ResetWatchdog();
+    CHECK(CoreEnter(CoreRundown), "abandoned line start owns the lifecycle gate");
+    CaseHost.State = RDCU_EHCI_HS_CREATED;
+    CaseExt.Interrupt = NULL;
+    CaseExt.IntArmed = 0;
+    FirstStartAnswer = RDCU_E_CANCELLED;
+    CHECK(HcStart(&CaseExt) == RDCU_E_CANCELLED &&
+          StartCalls == 1 && StartSeen.IrqMode == RDCU_IRQ_LINE &&
+          Connects == 1 && Disconnects == 1 && CoreClosed == 1 && StartReleases == 1 &&
+          CaseExt.Interrupt == NULL && CaseHost.State == RDCU_EHCI_HS_RELEASED &&
+          CaseHost.Cancel == RDCU_CANCEL_STOPPING && !CaseExt.IntLineRefused &&
+          !LineRefusalLogs, "cancelled line start releases without polling and preserves status");
+    CoreLeave();
+
     for (i = 0; i < 2; i++) {
         ResetWatchdog();
         CHECK(CoreEnter(CoreRundown), "unsafe start failure owns the lifecycle gate");

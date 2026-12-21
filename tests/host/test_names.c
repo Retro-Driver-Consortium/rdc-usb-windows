@@ -582,31 +582,114 @@ static void name_action(void)
     const char *c = "USB 3 Controller (Red Hat QEMU xHCI) (RDC)";
     int rec = -1;
 
-    CHECK_EQ(inst_name_action(1, c, "", NULL, &rec), INST_NAME_SET,
+    CHECK_EQ(inst_name_action(1, c, "", NULL, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_SET,
              "ours, no name: set");
     CHECK_EQ(rec, 1, "ours, no name: recorded");
-    CHECK_EQ(inst_name_action(1, c, c, NULL, &rec), INST_NAME_NONE,
+    CHECK_EQ(inst_name_action(1, c, c, NULL, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_NONE,
              "ours, already the name: nothing written");
     CHECK_EQ(rec, 1, "ours, already the name: recorded");
     CHECK_EQ(inst_name_action(1, c, "USB 3 Controller (Old) (RDC)",
-                              "USB 3 Controller (Old) (RDC)", &rec),
+                              "USB 3 Controller (Old) (RDC)", INST_NAME_X98_OFF, NULL, &rec),
              INST_NAME_SET, "ours, a name this installer wrote before: set anew");
     CHECK_EQ(rec, 1, "ours, its own earlier name: recorded");
-    CHECK_EQ(inst_name_action(1, c, "My controller", NULL, &rec),
+    CHECK_EQ(inst_name_action(1, c, "My controller", NULL, INST_NAME_X98_OFF, NULL, &rec),
              INST_NAME_NONE, "ours, a name the user gave: kept");
     CHECK_EQ(rec, 0, "ours, the user's name: not recorded");
-    CHECK_EQ(inst_name_action(1, c, "My controller", "Another", &rec),
+    CHECK_EQ(inst_name_action(1, c, "My controller", "Another", INST_NAME_X98_OFF, NULL, &rec),
              INST_NAME_NONE, "ours, a name not the one recorded: kept");
     CHECK_EQ(rec, 0, "ours, a name not the one recorded: not recorded");
-    CHECK_EQ(inst_name_action(0, NULL, c, c, &rec), INST_NAME_CLEAR,
+    CHECK_EQ(inst_name_action(0, NULL, c, c, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_CLEAR,
              "not ours now, the name this installer wrote: removed");
     CHECK_EQ(rec, 0, "not ours now: the record forgotten");
-    CHECK_EQ(inst_name_action(0, c, "Vendor name", c, &rec), INST_NAME_NONE,
+    CHECK_EQ(inst_name_action(0, c, "Vendor name", c, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_NONE,
              "not ours, another's name: kept");
-    CHECK_EQ(inst_name_action(0, NULL, "", c, &rec), INST_NAME_NONE,
+    CHECK_EQ(inst_name_action(0, NULL, "", c, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_NONE,
              "not ours, no name: nothing to remove");
-    CHECK_EQ(inst_name_action(1, NULL, "", NULL, &rec), INST_NAME_NONE,
+    CHECK_EQ(inst_name_action(1, NULL, "", NULL, INST_NAME_X98_OFF, NULL, &rec), INST_NAME_NONE,
              "ours, an id the table does not hold: nothing written");
+}
+
+static void name_upgrade(void)
+{
+    const char *old = "xHCI98 USB 3 Controller (ASMedia ASM1042)";
+    const char *canon = "USB 3 Controller (ASMedia ASM1042) (RDC)";
+    int rec;
+
+    CHECK_EQ(inst_name_action(1, canon, "xHCI98 alias", NULL,
+                              INST_NAME_X98_READ, "xHCI98 alias", &rec),
+             INST_NAME_SET, "upgrade replaces the name in xHCI98's record");
+    CHECK_EQ(rec, 1, "upgrade records the replacement");
+    CHECK_EQ(inst_name_action(1, canon, old, NULL,
+                              INST_NAME_X98_ABSENT, NULL, &rec),
+             INST_NAME_SET, "upgrade recognises the canonical name without a record");
+    CHECK_EQ(rec, 1, "upgrade records the pattern-based replacement");
+    CHECK_EQ(inst_name_action(1, canon, "My controller", NULL,
+                              INST_NAME_X98_READ, old, &rec),
+             INST_NAME_NONE, "upgrade keeps a user rename");
+    CHECK_EQ(inst_name_action(1, canon, old, NULL,
+                              INST_NAME_X98_READ, "Another name", &rec),
+             INST_NAME_NONE, "a readable mismatch precludes the pattern fallback");
+    CHECK_EQ(inst_name_action(1, canon, old, NULL,
+                              INST_NAME_X98_UNREAD, NULL, &rec),
+             INST_NAME_NONE, "an unreadable legacy record leaves the name alone");
+    CHECK_EQ(inst_name_action(1, canon, "xHCI98 USB 3 Controller ()", NULL,
+                              INST_NAME_X98_ABSENT, NULL, &rec),
+             INST_NAME_NONE, "the pattern requires a product");
+    CHECK_EQ(inst_name_action(1, canon, old, NULL,
+                              INST_NAME_X98_OFF, NULL, &rec),
+             INST_NAME_NONE, "outside the upgrade the name is left alone");
+    CHECK_EQ(inst_name_action(1, NULL, old, NULL,
+                              INST_NAME_X98_OFF, NULL, &rec),
+             INST_NAME_NONE, "an NHI is excluded from migration");
+    CHECK_EQ(inst_name_action(1, NULL, old, NULL,
+                              INST_NAME_X98_ABSENT, NULL, &rec),
+             INST_NAME_CLEAR, "upgrade removes a stale name without a table row");
+    CHECK_EQ(rec, 0, "a cleared name needs no record");
+    CHECK_EQ(inst_name_action(1, canon, canon, canon,
+                              INST_NAME_X98_READ, old, &rec),
+             INST_NAME_NONE, "a second upgrade pass leaves the RDC name alone");
+    CHECK_EQ(inst_name_action(0, NULL, canon, canon,
+                              INST_NAME_X98_OFF, NULL, &rec),
+             INST_NAME_CLEAR, "uninstall clears the recorded replacement");
+}
+
+static void name_upgrade_from_019(void)
+{
+    static const struct {
+        INST_U32 ven, dev;
+        const char *name;
+    } controllers[] = {
+        { 0x1B21, 0x1042, "xHCI98 USB 3 Controller (ASMedia ASM1042)" },
+        { 0x8086, 0x1E31, "xHCI98 USB 3 Controller (Intel 7 Series)" }
+    };
+    char canon[INST_NAME_MAX + 8];
+    int i, rec;
+
+    for (i = 0; i < sizeof(controllers) / sizeof(controllers[0]); i++) {
+        const char *old = controllers[i].name;
+        CHECK_EQ(inst_xhci_name(controllers[i].ven, controllers[i].dev,
+                                canon, sizeof(canon)), 1, "reported controller is in the table");
+        CHECK_EQ(inst_name_action(1, canon, old, NULL,
+                                  INST_NAME_X98_ABSENT_EXACT, NULL, &rec),
+                 INST_NAME_SET, "replace the exact name left by 0.1.9.0");
+        CHECK_EQ(rec, 1, "record the repaired name");
+        CHECK_EQ(inst_name_action(1, canon, old, NULL, INST_NAME_X98_READ, old, &rec),
+                 INST_NAME_SET, "replace the name from a surviving xHCI98 record");
+        CHECK_EQ(inst_name_action(1, canon, controllers[1 - i].name, NULL,
+                                  INST_NAME_X98_ABSENT_EXACT, NULL, &rec),
+                 INST_NAME_NONE, "keep a name that resembles xHCI98 but names another product");
+        CHECK_EQ(inst_name_action(1, canon, "My controller", NULL,
+                                  INST_NAME_X98_ABSENT_EXACT, NULL, &rec),
+                 INST_NAME_NONE, "keep a user rename");
+        CHECK_EQ(inst_name_action(1, canon, old, NULL, INST_NAME_X98_UNREAD, NULL, &rec),
+                 INST_NAME_NONE, "keep the name when the xHCI98 record is unreadable");
+        CHECK_EQ(inst_name_action(1, canon, canon, canon, INST_NAME_X98_OFF, NULL, &rec),
+                 INST_NAME_NONE, "the second ordinary run keeps the repaired name");
+        CHECK_EQ(rec, 1, "the second ordinary run keeps the RDC name record");
+    }
+    CHECK_EQ(inst_name_action(1, "USB4 Router (RDC)", controllers[0].name, NULL,
+                              INST_NAME_X98_OFF, NULL, &rec),
+             INST_NAME_NONE, "ordinary reconciliation leaves an NHI's given name alone");
 }
 
 /* ------------------------------------------------------------------------ */
@@ -874,6 +957,8 @@ int main(void)
     CHECK(inst_name_visit(0, 1), "install reconciles names on live controllers");
     CHECK(inst_name_visit(1, 0), "uninstall reconciles names on absent controllers");
     name_action();
+    name_upgrade();
+    name_upgrade_from_019();
     infs_and_doc();
     printf("test_names: %d checks, %d failures\n", checks, failures);
     return failures != 0;

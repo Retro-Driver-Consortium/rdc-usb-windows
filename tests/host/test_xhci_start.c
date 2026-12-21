@@ -204,6 +204,8 @@ static NTSTATUS HcdCtlQemuReadMachineDword(const wchar_t *name, PULONG value)
 #define XHCI_DBG_VALUE(key, value) ((void)0)
 static CORE core;
 static int checks, failures;
+static ULONG releasedWithHandBack;
+static unsigned releaseCalls;
 
 #define CHECK(label, condition) do { \
     ++checks; \
@@ -526,7 +528,11 @@ static void HcdLogFlush(PHCD_CONTROLLER hc, ULONG reason, ULONG counters)
         flushedUnknown = unknownKey;
     }
 }
-#define hcdRelease(hc) ((void)0)
+static void hcdRelease(PHCD_CONTROLLER hc)
+{
+    releaseCalls++;
+    releasedWithHandBack = hc->HandBackOwed;
+}
 #define HcdPowerGateLeave(hc) ((void)0)
 #define HcdMsg4Live(hc) 0
 #define HcdMsg4Open(hc) 0
@@ -616,6 +622,19 @@ RDCU_STATUS RdcuCtlResume(RDCU_CTL *ctl)
 #define PoSetPowerState(device, type, state) ((void)(++powerReports, reportedPower = (state).DeviceState))
 #define IoCompleteRequest(irp, boost) ((void)(++completions, completedStatus = (irp)->IoStatus.Status))
 
+#define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
+#define STATUS_OBJECT_TYPE_MISMATCH ((long)-2)
+static long ExtendedTbcStatus = -1;
+static ULONG ExtendedTbcValue;
+
+static long hcdReadDword(PHCD_CONTROLLER hc, const wchar_t *name, ULONG *value)
+{
+    (void)hc;
+    (void)name;
+    *value = ExtendedTbcValue;
+    return ExtendedTbcStatus;
+}
+
 #include "xhci-start-paths.h"
 
 static void reset(PHCD_CONTROLLER hc)
@@ -641,6 +660,8 @@ static void reset(PHCD_CONTROLLER hc)
     flushedBlockedStart = flushedBlockedValue = flushedFailed = flushedFailedValue = 0;
     logSwitchReads = flushedSwitchReads = failureFlushCalls = 0;
     contractFailure = NULL;
+    releaseCalls = 0;
+    releasedWithHandBack = 0;
     unknownKey = flushedUnknown = "";
     failureFlushes = flushedBridgeNotes = flushedCommandNotes = flushedMapNotes = 0;
     caps = irqMode = commandValid = 0;
@@ -1344,6 +1365,8 @@ static void testContractFailureRecord(void)
             CHECK(test->Name, startContractResult(&hc) ==
                   (test->Result == RDCU_E_NOMEM ? STATUS_INSUFFICIENT_RESOURCES
                                                : STATUS_DEVICE_CONFIGURATION_ERROR));
+            CHECK("ordinary failed start releases with hand-back owed",
+                  releaseCalls == 1 && releasedWithHandBack == 1);
             CHECK(test->Name, hc.SfrStep ==
                   (bridgeRecord ? RDCU_SFR_STEP_OTHER : RDCU_SFR_STEP_OF_INIT(test->Step)) &&
                   hc.SfrDetail == (bridgeRecord ? RDCU_SFR_AT_BRIDGE : test->Step) &&
@@ -1359,6 +1382,29 @@ static void testContractFailureRecord(void)
                       (test->Step << 16) | (test->Status & 0xFFFFUL) : 0UL));
         }
     }
+}
+
+static void testAbandonedStart(void)
+{
+    static const struct contractFailure gone = {
+        "gone", RDCU_E_GONE, 0, 0, 0, {0}, 0, 0, 0
+    };
+    static const struct contractFailure cancelled = {
+        "cancelled", RDCU_E_CANCELLED, 0, 0, 0, {0}, 0, 0, 0
+    };
+    HCD_CONTROLLER hc;
+
+    reset(&hc);
+    contractFailure = &gone;
+    CHECK("gone start fails and releases without firmware hand-back",
+          startContractResult(&hc) == STATUS_UNSUCCESSFUL &&
+          releaseCalls == 1 && releasedWithHandBack == 0);
+
+    reset(&hc);
+    contractFailure = &cancelled;
+    CHECK("cancelled start fails and releases with firmware hand-back owed",
+          startContractResult(&hc) == STATUS_UNSUCCESSFUL &&
+          releaseCalls == 1 && releasedWithHandBack == 1);
 }
 
 int main(void)
@@ -1497,6 +1543,7 @@ int main(void)
     testBridgeResume();
     testBlockedBridgeResume();
     testContractFailureRecord();
+    testAbandonedStart();
     testPowerRefusals();
     testRecords();
     printf("%d checks, %d failures\n", checks, failures);

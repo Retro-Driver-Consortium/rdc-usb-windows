@@ -853,6 +853,36 @@ exit 1
             with self.assertRaisesRegex(ValueError, "differs from the pinned manifest"):
                 reader(self.work, self.work, pin)
 
+    def test_inventory_adds_serial_companions_when_the_pin_first_supplies_them(self):
+        path = self.work / RUN["INVENTORY"]
+        path.parent.mkdir()
+        pin, next_pin = "a" * 40, "b" * 40
+        base = "serial/nt-x86/rdcuser2.inf"
+        names = ("serial/98-me/rdcusrpd.vxd", "serial/nt-x86/rdcuserc.inf")
+        data = {name: name.encode("ascii") for name in (base, *names)}
+        hashes = {name: sha256(blob).hexdigest() for name, blob in data.items()}
+        header = (f"# Pin {pin}, releases/MANIFEST.md.\n"
+                  f"# Function-driver release 0.1.9.0, DriverVer={DAY:%m/%d/%Y},0.1.9.0.\n")
+        path.write_text(header + f"{hashes[base]}  USBDRV/{base}  {base}\n", encoding="ascii")
+        reader = RUN["inventory_at"]
+        for supplied in (names[:1], names[1:], names):
+            with self.subTest(supplied=supplied):
+                manifest = f"## Release fixture (0.2.0.0), {DAY}\n" + "".join(
+                    f"| `{name}` | {len(data[name])} | `{hashes[name]}` |\n"
+                    for name in (base, *supplied))
+                def blob(_repo, _pin, source):
+                    name = source.removeprefix("releases/")
+                    return manifest.encode("ascii") if name == "MANIFEST.md" else data[name]
+
+                with patch.dict(reader.__globals__, blob=blob):
+                    updated, _, checked = reader(self.work, self.work, next_pin, refresh=True)
+                    self.assertEqual(checked, {f"usbdrv/{name}": hashes[name] for name in (base, *supplied)})
+                    for name in supplied:
+                        self.assertIn(f"{hashes[name]}  USBDRV/{name}  {name}\n", updated)
+                    for name in set(names) - set(supplied):
+                        self.assertNotIn(name, updated)
+                    self.assertIn(f"# Pin {next_pin}, releases/MANIFEST.md.", updated)
+
     def test_steps_preserve_exit_and_continue_after_an_exception(self):
         run = RUN["Run"](self.work / "out")
 

@@ -9,6 +9,7 @@
 #
 # MODULE!SYMBOL   FLAVOURS   notes
 
+hal.dll!KeGetCurrentIrql                   all
 hal.dll!KeStallExecutionProcessor           all
 hal.dll!KfAcquireSpinLock                   all
 hal.dll!KfReleaseSpinLock                   all
@@ -27,16 +28,18 @@ ntoskrnl.exe!IoDeleteSymbolicLink           all
 ntoskrnl.exe!IoDetachDevice                 all
 ntoskrnl.exe!IofCallDriver                  all
 ntoskrnl.exe!IofCompleteRequest             all
+ntoskrnl.exe!IoGetDeviceProperty           all
 ntoskrnl.exe!IoInitializeIrp                all
+ntoskrnl.exe!IoInvalidateDeviceRelations   all
 ntoskrnl.exe!IoIsWdmVersionAvailable        all
 ntoskrnl.exe!IoOpenDeviceRegistryKey        all
 ntoskrnl.exe!IoReleaseCancelSpinLock        all
 ntoskrnl.exe!KeCancelTimer                  all
 ntoskrnl.exe!KeClearEvent                   all
 ntoskrnl.exe!KeDelayExecutionThread         all
-ntoskrnl.exe!KeGetCurrentThread             all  Added by the 0.1.9.0 function drivers (FD release 0.1.9.0)
 ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel   all
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel all
+ntoskrnl.exe!KeGetCurrentThread             all  Added by the 0.1.9.0 function drivers (FD release 0.1.9.0)
 ntoskrnl.exe!KeInitializeDpc                all
 ntoskrnl.exe!KeInitializeEvent              all
 ntoskrnl.exe!KeInitializeSpinLock           all
@@ -44,11 +47,13 @@ ntoskrnl.exe!KeInitializeTimer              all
 ntoskrnl.exe!KeInitializeTimerEx            all
 ntoskrnl.exe!KeInsertQueueDpc               all
 ntoskrnl.exe!KeQueryInterruptTime           all
+ntoskrnl.exe!KeQuerySystemTime             all
 ntoskrnl.exe!KeSetEvent                     all
 ntoskrnl.exe!KeSetTimer                     all
 ntoskrnl.exe!KeWaitForMultipleObjects       all
 ntoskrnl.exe!KeWaitForSingleObject          all
 ntoskrnl.exe!ObfDereferenceObject           all
+ntoskrnl.exe!ObfReferenceObject            all
 ntoskrnl.exe!ObReferenceObjectByHandle      all
 ntoskrnl.exe!PoCallDriver                   all
 ntoskrnl.exe!PoStartNextPowerIrp            all
@@ -57,6 +62,11 @@ ntoskrnl.exe!PsTerminateSystemThread        all
 ntoskrnl.exe!RtlDeleteRegistryValue         all
 ntoskrnl.exe!RtlInitUnicodeString           all
 ntoskrnl.exe!RtlWriteRegistryValue          all
+ntoskrnl.exe!ZwCreateKey                    all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the device map key HARDWARE\DEVICEMAP\SERIALCOMM it creates
+ntoskrnl.exe!ZwEnumerateKey                 all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the walk of Enum subkeys for the parent's device instance
+ntoskrnl.exe!ZwEnumerateValueKey            all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the scan of SERIALCOMM for COM names in use
 ntoskrnl.exe!ZwClose                        all
+ntoskrnl.exe!ZwOpenKey                      all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the port's Enum key, SERIALCOMM and the Enum paths it opens
 ntoskrnl.exe!ZwQueryValueKey                all
+ntoskrnl.exe!ZwSetValueKey                 all
 ntoskrnl.exe!ZwWaitForSingleObject          all

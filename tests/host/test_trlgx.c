@@ -469,12 +469,16 @@ struct RdcuHost {
 };
 typedef struct { ULONG Vendor, Device, Class, Revision; } RDCU_PCI_ID;
 typedef int RDCU_STATUS;
+typedef ULONG RDCU_U32;
 #define RDCU_OK 0
+#define RDCU_E_CANCELLED (-4)
 #define USB_OK 0
+#define USB_ERR_NODEV RDCU_EHCI_R_NODEV
 
 enum {
     START_OK, START_LOCATE, START_HEADER, START_ALLOC,
-    START_MAP, START_PROBE, START_CREATE, START_CONTROLLER, START_CONNECT
+    START_MAP, START_PROBE, START_CREATE, START_CONTROLLER, START_CONNECT,
+    START_GONE, START_CANCELLED
 };
 
 #define RAM_HEADER 0xC0010020UL
@@ -484,6 +488,7 @@ static const ULONG unusedWindow[1024];
 static unsigned unmapCalls;
 static unsigned failAt, disableTypes, recordBytes, recordWrites;
 static unsigned handBacks, doorNames, symbolicNames, createCalls, startCalls;
+static BOOLEAN stopGone;
 static int vmm, OnNt, amd756;
 static unsigned descriptorReads;
 static ULONG coexVerdict, ownedSlot;
@@ -628,13 +633,20 @@ static int HcStart(PRDCU_EHCI_EXT ext)
 {
     startCalls++;
     ext->IntConnectFailure = failAt == START_CONNECT ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    if (failAt == START_GONE) {
+        return USB_ERR_NODEV;
+    }
+    if (failAt == START_CANCELLED) {
+        return RDCU_E_CANCELLED;
+    }
     return failAt == START_CONTROLLER || failAt == START_CONNECT ? -3 : USB_OK;
 }
-static void HandBack(PRDCU_EHCI_EXT ext, int reason, int surprise, const char *when)
+static RDCU_STATUS RdcuCtlBiosReturn(PVOID ctl, RDCU_U32 *outcome)
 {
-    (void)ext; (void)surprise; (void)when;
-    CHECK_EQ(reason, RDCU_EHCI_HB_START_FAILED, "hand-back on core start failure");
+    (void)ctl;
+    *outcome = 0;
     handBacks++;
+    return RDCU_OK;
 }
 
 static PIO_STACK_LOCATION IoGetCurrentIrpStackLocation(PIRP irp) { return &irp->Stack; }
@@ -747,7 +759,12 @@ static void RdcuEhciDoorCtrlStart(PRDCU_EHCI_EXT ext)
 
 static void RdcuEhciDoorCtrlStop(PRDCU_EHCI_EXT ext) { ext->IfaceOn = FALSE; }
 static int RdcuEhciStopGone(int gone, ULONG state) { return gone || state != RDCU_EHCI_D0; }
-static int HcStop(PRDCU_EHCI_EXT ext, BOOLEAN gone) { (void)ext; (void)gone; return USB_OK; }
+static int HcStop(PRDCU_EHCI_EXT ext, BOOLEAN gone)
+{
+    (void)ext;
+    stopGone = gone;
+    return USB_OK;
+}
 static int HcRelease(PRDCU_EHCI_EXT ext) { (void)ext; return USB_OK; }
 static void CoreKeepIf(PRDCU_EHCI_EXT ext, const char *what, int answer)
 {
@@ -786,7 +803,9 @@ static void test_ehci_start_failure(void)
         { START_MAP, RDCU_SFR_STEP_MAP, STATUS_INSUFFICIENT_RESOURCES, 0 },
         { START_PROBE, RDCU_SFR_STEP_CAPS, STATUS_DEVICE_CONFIGURATION_ERROR, RAM_HEADER },
         { START_CREATE, RDCU_SFR_STEP_CAPS, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)-2 },
-        { START_CONTROLLER, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)-3 }
+        { START_CONTROLLER, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)-3 },
+        { START_GONE, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)USB_ERR_NODEV },
+        { START_CANCELLED, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)RDCU_E_CANCELLED }
     };
     struct {
         CM_RESOURCE_LIST List;
@@ -820,6 +839,7 @@ static void test_ehci_start_failure(void)
     ext.MmioRaw = 0xF7F00000UL;
     ext.MmioLen = 4096;
     ext.Slot = 1;
+    ext.DState = RDCU_EHCI_D0;
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         unsigned unmaps = unmapCalls;
         unsigned backs = handBacks;
@@ -827,7 +847,13 @@ static void test_ehci_start_failure(void)
         failAt = cases[i].failure;
         creates = createCalls;
         starts = startCalls;
-        CoreAdd(&ext);
+        CHECK(!CoreAdd(&ext), "CoreAdd reports the start failure");
+        if (failAt == START_CONTROLLER || failAt == START_GONE || failAt == START_CANCELLED) {
+            CHECK_EQ(handBacks - backs, failAt == START_GONE ? 0 : 1,
+                     "only present failed starts reach firmware return");
+            CHECK_EQ(stopGone, failAt == START_GONE, "CoreRemove stops a gone start as gone");
+            CHECK(ext.Host == NULL && unmapCalls == unmaps + 1, "failed start drops its host and window");
+        }
         if (failAt == START_PROBE) {
             CHECK_EQ(createCalls, creates, "probe refusal never creates a controller");
             CHECK_EQ(startCalls, starts, "probe refusal never starts a controller");
@@ -849,7 +875,6 @@ static void test_ehci_start_failure(void)
         CHECK_EQ(rec.IntLevel, 11, "raw line in second full resource descriptor");
         CHECK_EQ(rec.IntVector, 43, "translated vector");
     }
-    CHECK_EQ(handBacks, 1, "only a core start failure hands the controller back");
 
     raw.Next.PartialResourceList.PartialDescriptors[0].Flags = CM_RESOURCE_INTERRUPT_MESSAGE;
     raw.Next.PartialResourceList.PartialDescriptors[0].u.Interrupt.Level = 0x00080000UL;

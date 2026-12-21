@@ -46,6 +46,9 @@
 #     exist only under the running image;
 #   * rdcumsiw.inf has the Windows 95 IOS disk binding and the empty CD
 #     binding, with the port driver prestaged in SYSTEM\IOSUBSYS;
+#   * rdcuserw.inf has the Windows 95 Ports child in ";95 " comment lines,
+#     which the Windows 95 folder's copy takes into use and NT never reads:
+#     one model line, *vcomm and the prestaged rdcusrpd.vxd, no copy;
 #   * no *NTKERN anywhere: that is Windows 98's loader;
 #   * every line of an AddReg section a Windows 95 form reads (each
 #     undecorated install section's, [ClassInstall]'s) with flags in the
@@ -81,6 +84,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot "common.psm1") -Force
+. (Join-Path $PSScriptRoot "driverver.ps1")
 if ($Root -eq "") { $Root = Get-RepoRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
@@ -559,6 +563,24 @@ function Test-WwInf {
         if (-not $nt.ContainsKey("sourcedisksfiles") -or
             ($nt["sourcedisksfiles"][0] -split '=')[0].Trim() -ine $image) {
             $errs.Add("Windows 95 must name the same hosted image as $ntName")
+        }
+    }
+
+    if ($FileName -ieq "rdcuserw.inf") {
+        $w = Read-Inf (Get-Windows95Inf $Text)
+        $port = @($w["sermodels"] | Where-Object { $s["sermodels"] -notcontains $_ })
+        if ($port.Count -ne 1 -or $port[0] -ne '%Port%=RDCUSER.Port,RDCUSER\PORT') {
+            $errs.Add("the Windows 95 lines must bind RDCUSER\PORT alone, to [RDCUSER.Port]")
+        }
+        $rows = @($w["rdcuser.port.addreg"])
+        if (-not $w.ContainsKey("rdcuser.port") -or (@($w["rdcuser.port"]) -join "|") -ine "AddReg=RDCUSER.Port.AddReg" -or
+            $rows -notcontains "HKR,,DevLoader,,*vcomm" -or $rows -notcontains "HKR,,PortDriver,,rdcusrpd.vxd" -or
+            $w["strings"] -notcontains 'Port="USB Serial Port (RDC)"') {
+            $errs.Add("the Windows 95 Ports child must register *vcomm and the prestaged rdcusrpd.vxd, with its name")
+        }
+        foreach ($k in $w.Keys) {
+            if ($k -like "rdcuser.port*" -or $k -in @("sermodels", "strings")) { continue }
+            if ((@($w[$k]) -join "|") -cne (@($s[$k]) -join "|")) { $errs.Add("a Windows 95 line changes [$k]") }
         }
     }
 

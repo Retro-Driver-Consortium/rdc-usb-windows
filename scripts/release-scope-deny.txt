@@ -23,14 +23,16 @@
 | ^(?!nt-(?:x86|x64)/txtsetup\.oem$)(?:.*/)?txtsetup\.oem$
 | ^nt-x86/rdcuxhci\.cat$
 # Hosted-only provider, boot images, stand-ins and front ends.
+# The Windows 95 serial triplet is excluded by its family directory above.
 | ^(?!USBDRV/(?:
     audio/(98-me|nt-x86|nt-x64)/rdcuaud\.sys |
     midi/(98-me|nt-x86|nt-x64)/rdcumidi\.sys |
     printer/98-me/rdcupr(n\.sys|mn\.dll) |
-    serial/(98-me|nt-x86)/rdcuser\.sys
+    serial/(98-me|nt-x86)/rdcuser\.sys |
+    serial/98-me/rdcusrpd\.vxd
 )$)
 (?:.*/)?(
-    rdcudisk\.sys | winwdm\.386 | wkndis\.sys | hidclass\.sys | stream\.sys |
+    rdcusrpd\.vxd | rdcudisk\.sys | winwdm\.386 | wkndis\.sys | hidclass\.sys | stream\.sys |
     rdcu(usbd\.sys|pg\.dll|prmn\.dll|(hdu|aud|midi|prn|ser)\.sys|
          (xhcw|ehcw|cmw|netw|hdu|mscw|msiw|serw|prnw|auwn|mdwn|au95|md95)\.inf)
 )$
