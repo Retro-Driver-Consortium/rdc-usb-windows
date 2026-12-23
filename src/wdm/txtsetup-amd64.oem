@@ -3,7 +3,7 @@
 # (roadmap task 8.3; design record 0001, sections 4.5 and 6.1; task 8.14,
 # question 2259). The release download carries this file as
 # nt-x64\txtsetup.oem, and at the root of the floppy image
-# rdc-usb-f6-2kxp-x64-<version>.img published beside it (design records
+# rdc-usb-f6-xp-x64-<version>.img published beside it (design records
 # 0110 and 0012, amendments). Builds that carry BOOT also use it as
 # txtsetup.oem in BOOT\SETUP-NT\X64 and BOOT\IMAGES (record 0002, section
 # 9.8).

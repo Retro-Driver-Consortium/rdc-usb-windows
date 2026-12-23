@@ -45,3 +45,12 @@ These are host readings. The live host key query for hosted children,
 restart persistence of ordinary legacy NT EHCI controller values and
 the HID stand-in's registration status are still open. Guest Settings,
 the real elevation prompt and live device effects await readings.
+
+Design record 0286, host readings: `test_trset` made 15,574 checks and
+`test_trset_registry` 21,666, both with exit 0. On NT 3.1, 3.5, 3.51
+and 4.0 the CM machine-wide interrupt input was offered and parsed
+without a hosted host interface, `RdcUsbCmAsm4242Reads` and
+`RdcUsbIntelPortSwitchReady` were not offered with or without a hosted
+host interface and controller, and the 2000 and 98 rules were unchanged.
+The machine-wide logging writes of `/setlevel` have no host suite; the
+NT 4.0 settings leg of the old-systems Tree rig is to read them.

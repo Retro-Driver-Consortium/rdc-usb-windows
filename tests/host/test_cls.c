@@ -813,10 +813,64 @@ static void check_description(const char *text, int lines)
           "the description leaves room for the blank line and status");
 }
 
+/* Task 8.16: the 64-bit serial set has four members, the catalog last,
+ * each at its USBDRV\serial\nt-x64 path; no other row gains a fourth. */
+static void test_serial_x64_members(void)
+{
+    static const char *const want[] = {
+        "rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat"
+    };
+    static const int x64[][2] = { { 5, 2 }, { 6, 0 }, { 6, 1 } };
+    static const int none[][3] = {
+        { 6, 2, INST_ARCH_AMD64 }, { 6, 3, INST_ARCH_AMD64 },
+        { 10, 0, INST_ARCH_AMD64 }, { 5, 0, INST_ARCH_AMD64 },
+        { 6, 1, INST_ARCH_AMD64 + 1 }
+    };
+    char expected[80];
+    int i, k;
+
+    for (i = 0; i < (int)(sizeof(x64) / sizeof(x64[0])); i++) {
+        INST_ENV e = sys(1, x64[i][0], x64[i][1], INST_ARCH_AMD64);
+        for (k = 0; k < 4; k++) {
+            const char *file = inst_fn_release_file(INST_FN_SERIAL, &e, k);
+            const char *rel = file != NULL ? inst_pkg_rel(INST_FAM_NT64, file) : NULL;
+            sprintf(expected, "USBDRV\\serial\\nt-x64\\%s", want[k]);
+            CHECK(file != NULL && inst_eq(file, want[k]), "64-bit serial member in order");
+            CHECK(rel != NULL && inst_eq(rel, expected), "64-bit serial member at its package path");
+        }
+        CHECK(inst_fn_release_file(INST_FN_SERIAL, &e, 4) == NULL, "64-bit serial set has four members");
+        CHECK(inst_fn_release_file(INST_FN_GAMEPAD, &e, 3) == NULL &&
+              inst_fn_release_file(INST_FN_MIDI, &e, 3) == NULL,
+              "the 64-bit gamepad and MIDI sets keep three members");
+    }
+    for (i = 0; i < (int)(sizeof(none) / sizeof(none[0])); i++) {
+        INST_ENV e = sys(1, none[i][0], none[i][1], none[i][2]);
+        CHECK(inst_fn_release_file(INST_FN_SERIAL, &e, 0) == NULL &&
+              !inst_fn_for(INST_FN_SERIAL, &e),
+              "no serial offer outside XP x64 and 64-bit Vista and 7");
+    }
+    {
+        INST_ENV xp = sys(1, 5, 1, INST_ARCH_X86);
+        INST_ENV me = sys(0, 4, 90, INST_ARCH_X86);
+        INST_ENV se = sys(0, 4, 10, INST_ARCH_X86);
+        CHECK(inst_fn_release_file(INST_FN_SERIAL, &xp, 2) != NULL &&
+              inst_fn_release_file(INST_FN_SERIAL, &xp, 3) == NULL &&
+              inst_fn_release_file(INST_FN_SERIAL, &me, 3) == NULL,
+              "the 32-bit serial sets keep three members");
+        CHECK(inst_fn_release_file(INST_FN_PRINTER, &se, 2) != NULL &&
+              inst_fn_release_file(INST_FN_PRINTER, &se, 3) == NULL,
+              "the printer set keeps three members");
+        CHECK(inst_pkg_rel(INST_FAM_NT86, "rdcuser.cat") == NULL &&
+              inst_pkg_rel(INST_FAM_9X, "rdcuser.cat") == NULL,
+              "the serial catalog is in the 64-bit folder alone");
+    }
+}
+
 static void test_descriptions(void)
 {
     enum { SE = 1, ME = 2, W95 = 4, NT_OLD = 24, NT2K = 32,
            XP86 = 64, XP64 = 128, VISTA = 768, W7 = 3072,
+           VISTA64 = 512, W7_64 = 2048,
            XP_TO_7 = XP86 | XP64 | VISTA | W7,
            XP_UP = XP_TO_7 | (63 << 12) };
     static const int systems[][4] = {
@@ -852,7 +906,8 @@ static void test_descriptions(void)
         { "For Windows 98 SE, ME and 2000 through Vista.", SE | ME | NT2K | XP86 | XP64 | VISTA },
         { "For Windows 98 SE, ME and 2000 through 10.", SE | ME | NT2K | XP_UP },
         { "For Windows 98 SE.", SE },
-        { "For Windows 98 SE, ME, 2000 and XP x86.", SE | ME | NT2K | XP86 },
+        { "For Windows 98 SE, ME, 2000 and XP, and 64-bit Vista and 7.",
+          SE | ME | NT2K | XP86 | XP64 | VISTA64 | W7_64 },
         { "", SE | ME | NT2K | XP_UP },
     };
     int i;
@@ -931,6 +986,7 @@ int main(void)
     test_selection_regressions();
     test_class_mw_values();
     test_descriptions();
+    test_serial_x64_members();
     CHECK(inst_text_lines(inst_page_text(INST_PT_CLASS), inst_page_cols(284)) <= 3,
           "the Function drivers heading fits three rows");
     {

@@ -1,0 +1,219 @@
+rdc-usb-windows: adding the drivers to a Windows setup
+======================================================
+
+This is the guide to adding the drivers to a Windows setup, with the
+commands.
+
+WHICH FOLDER
+
+  98-me\    Windows 98 SE and ME (98-me\fe\: Windows 98 first edition).
+            No integration route: install with SETUP.EXE, or point the
+            hardware wizard at this folder.
+  95\       Windows 95. No integration route: install rdc-winwdm 1.5 or
+            later first, then run SETUP.EXE from within Windows.
+  nt3-4\    Windows NT 3.1 to 4.0. No integration route: install
+            rdc-winwdm 1.5 or later first, then run SETUP.EXE from within
+            Windows.
+  nt-x86\   32-bit Windows 2000, XP, Server 2003, Vista, 7, 8, 8.1, 10
+  nt-x64\   Windows XP x64, Server 2003 x64 and 64-bit Vista to 10
+
+The folders 95\ and nt3-4\ hold the drivers that rdc-winwdm loads; nothing
+of them goes into Setup or install media, and their INFs are for no other
+Windows. Each holds the storage driver (rdcumscw.inf and rdcumsc.sys, and
+in 95\ its port driver pair), which is also the UAS driver there, beside
+the controller drivers. The Thunderbolt 3 / USB4 connection manager is in
+cm\.
+
+nt-x86\ and nt-x64\ each hold, at their root, the xHCI controller driver
+(rdcuxhci.inf), the UAS driver (rdcuas.inf, with rdcuas.cat in nt-x64\)
+and the floppy driver INF (rdcuflpn.inf); nt-x86\ also holds the USB 2.0
+(EHCI) driver (rdcuehci.inf). The Thunderbolt 3 / USB4 connection manager
+is in cm\ and Thunderbolt networking in cm\tbnet\. The other USB drivers
+are in USBDRV\<kind>\<family>\, where <family> is the folder above.
+
+NLITE, NTLITE AND DISM
+
+Add the INFs you want as Plug and Play drivers: the controller, EHCI and
+UAS INFs from the family folder (nt-x86\ or nt-x64\), and any class INF
+from its USBDRV\<kind>\<family>\ folder:
+
+  nLite          Windows 2000, XP and Server 2003. Choose Drivers among
+                 the tasks, insert rdcuxhci.inf, then the UAS and other
+                 INFs wanted, each as a Plug and Play driver. Add
+                 rdcuehci.inf (nt-x86 only) only for Windows 2000 before
+                 Service Pack 4 or XP before Service Pack 1: later
+                 service packs have Windows' own USB 2.0 driver, which
+                 this one must not replace. Write the image and start
+                 Setup from it.
+  NTLite         Windows 7 to 10. On the Drivers page add rdcuxhci.inf
+                 from nt-x86\ or nt-x64\, to each edition of install.wim
+                 wanted.
+  DISM           dism /Image:<mounted image> /Add-Driver
+                 /Driver:<folder>\rdcuxhci.inf /ForceUnsigned
+                 Repeat for rdcuas.inf and each class INF wanted. Use
+                 /ForceUnsigned: the 32-bit drivers are unsigned and the
+                 64-bit ones carry a test signature that DISM does not
+                 take as a signature without it.
+
+Integrating with nLite does not avoid the F6 step on Windows 2000 and
+XP. On an integrated CD, Windows 2000 stops at the first boot, and on XP
+the USB keyboard stops working during "Installing Devices". Use the F6
+floppy with the four files of your Windows CD (TEXT-MODE SETUP (F6)
+below), or use a PS/2 keyboard and install the drivers after Setup.
+
+Where the image is Windows Vista (placement only: the recipes above are for
+Windows 7 to 10) to 10, put rdcuxhci.inf in install.wim and in both images
+of the media's boot.wim too (index 1 is Windows PE, index 2 is Setup),
+where a USB 3 controller is to serve a keyboard, mouse or stick during
+Setup itself; the other INFs go to the images that need them. Windows 8,
+8.1 and 10 have a USB 3 driver of their own: integrate ours only where it
+is wanted in place of Windows' own.
+
+An integrated Plug and Play driver loads when Windows configures the
+controller. On 64-bit Vista to 10 that needs test signing, below.
+
+TEST SIGNING, 64-BIT
+
+The nt-x64\ controller drivers carry this project's test signature
+(readme.txt, section 2), which 64-bit Vista to 10 load only in
+test-signing mode (or on a start with enforcement disabled by F8), with
+nt-x64\rdcutest.cer trusted. XP x64 and Server 2003 x64 need neither. Put
+the certificate in the Local Computer Root and TrustedPublisher stores of
+each Windows PE image that gets the driver (the commands are under "X64
+WINPE TEST SIGNING FOR NTLITE AND DISM", below), turn Secure Boot off on
+the test computer, and set test signing on in the medium's boot
+configuration:
+
+  bcdedit /store "<medium>\boot\bcd" /set {default} testsigning on
+
+The installed Windows needs test signing too. On Vista or 7 x64, press F8
+at each start of the installed Windows, Setup's own restarts included, and
+choose Disable Driver Signature Enforcement, until test signing is on as
+below. Windows 8, 8.1 and 10 start with their own USB 3 driver.
+
+Use the medium's efi\microsoft\boot\bcd on UEFI. On the installed Windows
+run, from an administrator command prompt in the unpacked download:
+
+  certutil -addstore Root nt-x64\rdcutest.cer
+  certutil -addstore TrustedPublisher nt-x64\rdcutest.cer
+  bcdedit /set testsigning on
+
+The 64-bit UAS, gamepad, MIDI and audio drivers are signed by
+rdc-usb-function-drivers; trust their certificate the same way:
+
+  certutil -addstore Root USBDRV\rdc-usb-function-drivers.cer
+  certutil -addstore TrustedPublisher USBDRV\rdc-usb-function-drivers.cer
+
+Restart; bcdedit /enum {current} then shows "testsigning Yes". The driver
+loads only in test-signing mode or on a start with signature enforcement
+disabled by F8; until then it is installed but not loaded. If BitLocker
+protects the system drive, suspend it before changing the setting.
+
+X64 WINPE TEST SIGNING FOR NTLITE AND DISM
+
+On the servicing PC, open an administrator command prompt in the unpacked
+download and install nt-x64\rdcutest.cer in the servicing PC's Root and
+TrustedPublisher stores with the certutil commands above. Find its
+thumbprint with
+
+  certutil -dump nt-x64\rdcutest.cer
+
+and remove any spaces from it. With the first boot.wim index mounted at
+C:\work\mount, replace <thumbprint> in these commands with that value:
+
+  reg load HKLM\RdcWinPE C:\work\mount\Windows\System32\config\SOFTWARE
+  reg copy "HKLM\SOFTWARE\Microsoft\SystemCertificates\Root\Certificates\<thumbprint>" "HKLM\RdcWinPE\Microsoft\SystemCertificates\Root\Certificates\<thumbprint>" /s /f
+  reg copy "HKLM\SOFTWARE\Microsoft\SystemCertificates\TrustedPublisher\Certificates\<thumbprint>" "HKLM\RdcWinPE\Microsoft\SystemCertificates\TrustedPublisher\Certificates\<thumbprint>" /s /f
+  reg unload HKLM\RdcWinPE
+
+Commit the image after both copies succeed and the hive is unloaded.
+Repeat for each other boot.wim index that gets the driver. Then turn off
+Secure Boot on the test computer and set test signing on the media, as
+above.
+
+TEXT-MODE SETUP (F6)
+
+nt-x86\TXTSETUP.OEM (32-bit Windows 2000, XP and Server 2003) and
+nt-x64\TXTSETUP.OEM (XP x64 and Server 2003 x64) let text-mode Setup load
+the USB 3 controller driver from a floppy, so a USB keyboard, mouse or
+stick on a USB 3 controller works during Setup. Each release also
+offers two ready 1.44 MB floppy images as separate files on its release
+page, beside this download:
+  rdc-usb-f6-2kxp-x86-<version>.img  Windows 2000 and 32-bit XP and
+                                     Server 2003, from nt-x86
+  rdc-usb-f6-xp-x64-<version>.img    XP x64 and Server 2003 x64, from
+                                     nt-x64
+The floppy carries the USB 3 controller driver (and, on the 32-bit
+floppy, its helper rdcuhlpr.sys) and no other RDC driver; add the other
+drivers after Setup with SETUP.EXE, or integrate them as above.
+
+For the initial F6 and floppy-selection prompts on either architecture,
+use a keyboard that works before the RDC driver loads, such as a USB
+keyboard with firmware support, a PS/2 keyboard, or equivalent virtual
+machine input.
+
+Before starting Setup on XP x64 or Server 2003 x64, have a PS/2 keyboard
+or equivalent virtual machine input available for graphical Setup,
+including product-key entry and unsigned-driver questions.
+
+  1. Download the image for the Windows being installed from the
+     release page (its SHA-256 is in the .sha256 file beside it).
+  2. Write the image to a 1.44 MB floppy with a disk image writer, or
+     give it to the virtual machine as its floppy drive A:.
+  3. 32-bit only: copy USBD.SY_, HIDCLASS.SY_, HIDPARSE.SY_ and
+     USBSTOR.SY_ from the I386 folder of the Windows CD being installed
+     to the root of the floppy (for an image, with a floppy image tool).
+     They are Windows' own files; no download carries them, and the
+     image leaves room for them.
+  4. Start Setup from the Windows CD with the floppy in drive A:. When
+     the bottom line says "Press F6 if you need to install a third party
+     SCSI or RAID driver", press F6.
+  5. At "Setup could not determine the type of one or more mass storage
+     devices", press S, then Enter with the floppy in drive A:.
+  6. Choose the driver and press Enter, then Enter again to go on. On
+     the 32-bit floppy the default is "RDC USB 3 Controller (2000/XP,
+     USB keyboard/mouse, files from CD)", which needs the four CD files.
+  7. Select a disk on the computer's own disk controller. Setup may list
+     the USB stick as an install target, but Windows installed there may
+     fail to boot. When text-mode Setup finishes copying files, eject
+     the floppy, leave the Windows CD available for graphical Setup,
+     and boot from the target disk.
+  8. When Windows has started, run SETUP.EXE from this download.
+
+The Recovery Console, started from the CD, takes the floppy the same way.
+To make the floppy by hand, copy to an empty floppy's root TXTSETUP.OEM,
+rdcuxhci.sys, rdcuhlpr.sys and rdcuxhci.inf from nt-x86 (with the four
+CD files), or TXTSETUP.OEM, rdcuxhci.sys, rdcuxhci.inf and rdcuxhci.cat
+from nt-x64. A whole folder does not fit on a floppy.
+
+Known issues:
+  - Without the four CD files (the choice "RDC USB 3 Controller (32-bit
+    Windows 2000/XP)"), Windows 2000 stops at its first graphical start
+    with STOP c000026c when a USB keyboard, mouse or stick was used in
+    text mode, and Windows XP leaves a USB keyboard without a driver
+    until "Installing Devices" ends, so its unsigned-driver questions
+    cannot be answered from it. The default choice avoids both.
+  - XP x64 and Server 2003 x64 have no such choice: answer the
+    unsigned-driver questions of "Installing Devices" with a PS/2
+    keyboard, or integrate the driver as a Plug and Play driver.
+  - Installing Windows onto a USB disk is not supported in this
+    release: graphical Setup sets the USB storage driver back to demand
+    start, so that Windows does not start from the USB disk. It is
+    planned for release 2.
+  Windows 98 SE and ME have no text-mode Setup.
+
+AFTER AN INTEGRATED INSTALL, RUN SETUP.EXE
+
+Run SETUP.EXE from the download in the installed Windows. It adds what an
+integration leaves out: the RDC USB Tree, the applicable filters and the
+entry in Add/Remove Programs.
+
+WHAT TO LEAVE OUT
+
+Leave cm\ out to leave out the Thunderbolt 3 / USB4 connection manager
+and its networking; leave out cm\tbnet\ only, keeping the rest of cm\, to
+leave out just the networking.
+Leave out any USBDRV\<kind>\ folder whose class of device you do not
+need. Do not integrate or rename the .inx file in cm\: it is not
+named .inf on purpose, so that a search of the folder never offers it for
+a bridge.

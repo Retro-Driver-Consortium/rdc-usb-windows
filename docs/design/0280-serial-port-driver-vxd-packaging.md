@@ -32,6 +32,7 @@ the serial set and skips the serial INF refresh. It prints
 "rdcusrpd.vxd from another installation is present; the serial driver was not updated"
 once and reports steps remaining. The INF refresh of record 0269
 recognizes the previous serial INF from the 0.1.9.0 inventory.
+As in 0.1.9.0, a Have Disk rdcuser9.inf from an older kit is not recognized.
 
 Uninstall uses the existing Windows device removal path for the serial
 children and their driver registrations, before their adapter. It
@@ -176,6 +177,127 @@ For uninstall exit 2 or 4, the judge reads Setup's reported outcome
 and requires the retained serial OEM INF to match the corresponding
 parent or child binding in the final snapshot.
 
+## Setup on 64-bit Windows
+
+Roadmap task 8.16. rdc-usb-function-drivers builds the whole amd64 serial
+driver (its task 9.3, its design record 0038, section 13): rdcuser2.inf
+and rdcuserc.inf carry NTamd64 models and name rdcuser.cat for amd64.
+The package carries them in USBDRV\serial\nt-x64 as rdcuser2.inf, the
+amd64 rdcuser.sys, rdcuserc.inf and rdcuser.cat, the release's signed
+bytes unchanged, as the audio, gamepad and MIDI sets are carried.
+
+What decides whether the set is carried is the pinned function-driver
+release's own content, not this package's version: the set came with a
+function-driver release later than the version rule of the 98-me and
+nt-x86 sets, and the audio catalog was brought in the same way. The
+pinned release has all four files or none; one, two or three of them
+stop the packaging, the base download check and, through the inventory
+refresh's mapping of every release file, the cut. A package made on a
+release before the set carries no USBDRV\serial\nt-x64 and Setup does
+not offer serial on 64-bit Windows from it.
+
+On 64-bit Vista and 7 an installed adapter and its Ports children are
+bound through two driver store packages, one of rdcuser2.inf and one of
+rdcuserc.inf, each with the shared image and catalog. An update verifies,
+stages and rebinds each device from the package of its own INF
+(fn_image_inf, fn_release_store); test_ext_eng.c, test_serial_x64_pair,
+covers both, a child package that does not verify, alone and after a
+restart the adapter already asked for, a store path of the other INF, and
+/list.
+
+Setup offers serial on XP x64 and on 64-bit Vista and 7, the systems of
+task 8.16, when the package has the four files. The media list of the
+local copy has the four names, the catalog last; the steps are those of
+2000 and XP x86 above: the Ports child INF staged from the local media,
+the adapter INF for Have Disk, the same receipts, refresh, retirement and
+uninstall. As for the other signed 64-bit sets, Setup adds the shared
+function-driver certificate before it stages them, and uninstall keeps
+it while a device is bound to rdcuser2.inf or rdcuserc.inf whose catalog
+is the release's (by its digest, else by its signer, else by Setup's own
+copy of an earlier release's media). The digest in Setup is a
+zero placeholder until the pinned release has rdcuser.cat, and the cut
+sets it from the inventory. The signing of the package leaves the set
+out of its plan, as audio's, and the signed download's check
+(fill-sign-win.py) holds the four files to the pinned bytes.
+
+Host checks cover the offer and its systems, the four members and their
+package paths, the 64-bit media list, the trust rows and placeholder, the
+packaging's whole-or-none rule, the scope pattern and the download check.
+Guest readings on XP x64 and 7 x64 are owed with the release that
+carries the set.
+
+## Uninstall: the kept COM numbers on Windows NT
+
+On Windows NT, rdcuser.sys keeps each adapter's COM number in a
+registry key of its own, one REG_SZ value per adapter identity with the
+COM name as data and no subkey (rdc-usb-function-drivers' design record
+0038, section 12). Under WDMHOST the key is
+HKLM\SYSTEM\CurrentControlSet\Services\WDMHOST\RdcUsbSerialPorts; on
+Windows 2000 and later, XP x64 and 64-bit Vista and 7 included, it is
+the RdcUsbSerialPorts subkey of the rdcuser service key. There the
+driver's ports are Ports children, whose numbers are kept in PortName
+(that record's sections 11.10 and 13), so the current driver does not
+choose the table and the subkey is normally absent; Setup deletes it with
+its own serial row, as below. That record
+asks this package's Setup to delete both keys at the serial driver's
+uninstall, under the maintainers' decision on its question 12.1, option
+(a): state the driver keeps for itself is removed at uninstall.
+
+On Windows NT 3.1 to 4.0 (rdcu_inst_ntw.c, un_serial_ports) the
+uninstall deletes the hosted drivers' keys its record names, and the
+table is not under Drivers\rdcuser. Where the record names
+Services\WDMHOST\Drivers\rdcuser, the table is added to the inventory as one more key entry. It is then
+listed, deleted with its values and any subkey, and reported as the
+other keys are; it is kept with them where the system was installed
+from the RDC USB driver disk. A record without the serial driver's key
+leaves the table. Where the record is lost, nothing shows that Setup
+installed the serial driver: the uninstall leaves the table and says so,
+as it leaves the hosted audio and MIDI keys. Nothing else under Services\WDMHOST is touched.
+
+On Windows 2000 and later (rdcu_inst_eng.c, fn_serial_ports_remove)
+Windows leaves Services\rdcuser when the devices go, and the uninstall
+deletes only the package's own services, so the service key is not
+deleted wholesale. The serial row's withdrawal deletes
+Services\rdcuser\RdcUsbSerialPorts, at uninstall and when USB serial
+ports is unticked, whenever the per-driver rule withdraws the row. It
+runs after the row's staging is withdrawn, so a withdrawal Windows holds
+because an adapter still uses the driver keeps the table. It runs before
+the last of the row's records goes, so a stopped run or a refused delete
+is retried by the next run: Selection stays, and a row that has only
+staging or move receipts left gets the value PortsOwed, saved before its
+staging goes, until the delete succeeds. An absent key is no error. A
+driver installed by Have Disk without Setup has no row, so its table
+stays. So does the table where a device is still bound to rdcuser after
+the row's own staging is gone: that device has the driver from a copy the
+row does not own, and Setup says which device it is. A row kept for
+the function drivers' certificate keeps its table: only the release
+withdrawal (fn_remove_release) visits the serial row at uninstall, and
+the final cleanup does not. /list runs the
+row's withdrawal checks, names the key where they pass, and changes
+nothing. What only the uninstall itself learns it does not foretell:
+Windows can still refuse a delete, and a staging an earlier run left
+unfinished is resolved, or found not resolvable, only then. The service key and its other
+values stay.
+
+Host checks: tests/host/test_ext_ntw.c, hosted_serial_ports_uninstall,
+covers both keys present (the table with its values and subkey gone
+with the driver's key), the table absent, the boot exception, a record
+without the serial driver, the lost record, and a refused delete with the
+next run after it. It checks that the host's key, its values and its
+other subkeys stay, and that another vendor's serial keys stay.
+tests/host/test_ext_eng.c, the 2000 and XP serial scenarios 11, 20 and
+21, covers the table removed at uninstall and at untick, kept while the
+withdrawal is held and while a device uses a copy the row does not own,
+a refused delete kept for a retry with Selection and with staging alone,
+a mark that cannot be saved, an absent table and /list; its fixture fails any other delete under the rdcuser service
+key. The guest readings are in "Uninstall readings" below.
+
+A plain Setup run after an uninstall, or after an untick, that stopped
+between these steps can tick serial again, because the row's surviving
+Selection reads as an installed driver. That run then installs serial
+completely; the uninstall run again, or /nodrv:rdcuser, finishes the
+withdrawal. Windows starts in either case.
+
 ## Function-driver dependencies
 
 rdc-usb-function-drivers supplies the Windows 95 and Windows 98 first
@@ -233,3 +355,36 @@ question came for the adapter. 0.1.9.0's Windows 95 INF has no
 rdc-winwdm 1.5 gave the port no name and no COM number on either edition,
 which is why serial there needs 1.6. Results: the rig's legs
 rig95-t95a-abc, -d, -ef and -g on each system.
+
+## Uninstall readings
+
+Emulator readings in QEMU, one run each. The package was the 0.2.0.0 kit
+with Setup built from this branch before it was brought onto the later
+release branch (RDCUINST.EXE, SHA-256
+bd0e78ca283637de896d55b38b0532d3a9b5885e3ba906561ee6363311e51b60); its
+source differs from the merged one only by the two xHCI setting rows of
+that branch. No serial adapter was attached: the rig wrote a table with
+two adapters' numbers, and beside it a value and a subkey of the service
+key's own and another vendor's serial service with a table of the same
+name. Setup had recorded the serial driver. On the 64-bit systems the kit
+held the 64-bit serial set, signed with the test key.
+
+| Leg | System | Result |
+|---|---|---|
+| uwserkeys-r1-xp | XP SP3 | pass |
+| uwserkeys-r1-xp64 | XP x64 | pass |
+| uwserkeys-r1-764 | 7 x64 | pass; the rig's first verdict failed one row because the console had wrapped the line it looked for, and the same logs pass with the wrap undone |
+| uwserkeys-r4-nt40 | NT 4.0 with rdc-winwdm 1.6 | the serial checks pass |
+| uwserkeys-ctl-xp | XP SP3, Setup without this change | fails the four table checks and no other, read from the saved logs by the corrected judge; the first one stopped on a file name |
+| uwserkeys-ctl4-nt40 | NT 4.0 with rdc-winwdm 1.6, Setup without this change | the serial checks fail in the four table rows and no other |
+
+In both NT 4.0 runs the install rig itself ended with one failed check of
+its own: it expects four file comparisons and the output holds three, all
+equal.
+
+A pass means: /list named the table and changed nothing, the uninstall
+said it removed it, the table was gone after the uninstall and after the
+restart, and the other values, subkeys and the other vendor's key stayed.
+On Windows NT 4.0 the driver's own key was gone as well and the host's
+key stayed. Windows NT 3.1, 3.5 and 3.51, Windows 2000 and Vista were not
+read.

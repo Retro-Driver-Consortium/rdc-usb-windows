@@ -108,6 +108,7 @@ typedef struct {
 #define WTD_STATEACTION_CLOSE   2
 #endif
 #include <errno.h>
+#include <io.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -6905,7 +6906,7 @@ static DWORD copy_same(const char *from, const char *to, BOOL failIfExists)
 {
     DWORD e;
 
-    if (!CopyFileA(from, to, failIfExists)) {
+    if (!inst_jrnw_copy(from, to, failIfExists, envNow.Nt)) {
         e = GetLastError();
         return e != 0 ? e : ERROR_GEN_FAILURE;
     }
@@ -7173,7 +7174,7 @@ static int tray_put(const char *from, const TRAY_PATHS *t)
 
     CreateDirectoryA(t->Dir, NULL);
     SetFileAttributesA(t->Tmp, FILE_ATTRIBUTE_NORMAL);
-    if (!CopyFileA(from, t->Tmp, FALSE)) {
+    if (!inst_jrnw_copy(from, t->Tmp, FALSE, envNow.Nt)) {
         out("RDC USB Tree could not be copied to %s (error %lu).\n",
             t->Tmp, (unsigned long)GetLastError());
         delete_file(t->Tmp);
@@ -9143,8 +9144,8 @@ static int flat_inf_bytes(const char *from, const char *rel, char **bytes,
     return 1;
 }
 
-#define FN_SERIAL_INF_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
-#define FN_SERIAL_INF_PREVIOUS_SHA256 "b86b4cd003751bfdf4b225e4ca1305377a0468817cff7f54f96174bfaca386d6"
+#define FN_SERIAL_INF_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
+#define FN_SERIAL_INF_PREVIOUS_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
 
 static int serial_inf_shipped(const char *hash)
 {
@@ -9157,6 +9158,14 @@ static int serial_inf_name(const char *path)
     const char *leaf = strrchr(path, '\\');
 
     return inst_eq(leaf == NULL ? path : leaf + 1, "rdcuser9.inf");
+}
+
+/* A copy's file list on the disk, not only in the cache. A power cut that
+ * lost the list, or a line of it, would leave files that every later run
+ * takes for the user's and stops at. 1 done, 0 failed. */
+static int list_flush(FILE *list)
+{
+    return fflush(list) == 0 && _commit(_fileno(list)) == 0;
 }
 
 static int flat_inf_copy(const char *from, const char *rel, const char *to,
@@ -9179,7 +9188,7 @@ static int flat_inf_copy(const char *from, const char *rel, const char *to,
         }
         /* Journal the final path and the bytes that will be published. */
         if (fprintf(receipt, "%s|%s\n", rel, sourceHash) < 0 ||
-            fflush(receipt) != 0) {
+            !list_flush(receipt)) {
             if (projected) free(bytes);
             out("The copy's file list could not be saved.\n");
             return 0;
@@ -9188,7 +9197,7 @@ static int flat_inf_copy(const char *from, const char *rel, const char *to,
     if (projected == 0) {
         logonly("%s: 9x media path could not be set; copying INF as is.\n",
                 rel);
-        return CopyFileA(from, to, receipt != NULL);
+        return inst_jrnw_copy(from, to, receipt != NULL, envNow.Nt);
     }
     file = CreateFileA(to, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                        FILE_ATTRIBUTE_NORMAL, NULL);
@@ -9223,14 +9232,15 @@ static int copy_one(const char *rel, void *ctx)
     serialReceipt = !haveDiskCopy && !envNow.Nt && serial_inf_name(rel) &&
                     other_hash(from, hash) == 1 && serial_inf_shipped(hash);
     if (!serialReceipt) {
-        /* Listed before it is copied, so a cleanup finds every file. */
+        /* Listed, on the disk, before it is copied: a cleanup finds every
+         * file. */
         if (haveDiskCopy) {
             if (have_disk_hash(from, hash) != 1) return 0;
             saved = fprintf(c->List, "%s|%s\n", rel, hash);
         } else {
             saved = fprintf(c->List, "%s\n", rel);
         }
-        if (saved < 0 || fflush(c->List) != 0) {
+        if (saved < 0 || !list_flush(c->List)) {
             out("The copy's file list could not be saved.\n");
             return 0;
         }
@@ -9243,12 +9253,19 @@ static int copy_one(const char *rel, void *ctx)
             out("%s could not be prepared.\n", rel);
             return 0;
         }
-    } else if (!CopyFileA(from, to, haveDiskCopy)) {
+    } else if (!inst_jrnw_copy(from, to, haveDiskCopy, envNow.Nt)) {
         out("%s could not be copied (error %lu).\n", rel,
             (unsigned long)GetLastError());
         return 0;
     }
     SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+    /* On NT the copy is CopyFile's, still in the cache: its bytes go to the
+     * disk before the list's END says the whole copy is good. */
+    if (envNow.Nt && !inst_jrnw_flush_name(to, 1)) {
+        out("%s could not be copied (error %lu).\n", rel,
+            (unsigned long)GetLastError());
+        return 0;
+    }
     c->Count++;
     return 1;
 }
@@ -9283,6 +9300,214 @@ static int local_committed(const char *dir)
         (n > 3 && strcmp(text + n - 4, "\nEND") == 0);
     free(text);
     return r;
+}
+
+static int have_disk_parent(const char *dir, const char *rel);
+static void offer_prune(const char *rootDir, const char *rel);
+
+/* What a power cut leaves of a file written with the whole bytes at a: those
+ * bytes from the start, then only zeros or nothing. 2 the whole file, 1 a
+ * part of it, 0 anything else, or it cannot be read. */
+static int cut_bytes(const char *a, DWORD whole, const char *path)
+{
+    DWORD attr = GetFileAttributesA(path);
+    DWORD have;
+    DWORD i = 0;
+    char *b;
+    int form = 0;
+
+    if (attr == 0xFFFFFFFFUL ||
+        (attr & (FILE_ATTRIBUTE_DIRECTORY | 0x400UL)) != 0) {
+        return 0;
+    }
+    b = read_file(path, &have);
+    if (b != NULL && have <= whole) {
+        while (i < have && a[i] == b[i]) {
+            i++;
+        }
+        form = have == whole && i == have ? 2 : 1;
+        while (i < have) {
+            if (b[i++] != '\0') {
+                form = 0;
+                break;
+            }
+        }
+    }
+    free(b);
+    return form;
+}
+
+/* cut_bytes for a copy of the file from. */
+static int cut_form(const char *from, const char *path)
+{
+    DWORD whole;
+    char *a = read_file(from, &whole);
+    int form = a != NULL ? cut_bytes(a, whole, path) : 0;
+
+    free(a);
+    return form;
+}
+
+typedef struct _CUT_CTX {
+    const char *Dir;    /* the copy's folder */
+    const char *Name;   /* the entry looked for, below Dir */
+    int Form;           /* cut_form's answer for it, 0 not this package's */
+} CUT_CTX;
+
+static int cut_match_one(const char *rel, void *ctx)
+{
+    CUT_CTX *c = (CUT_CTX *)ctx;
+    char from[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
+    size_t n;
+
+    pkg_src(rel, from, sizeof(from));
+    rel = inst_pkg_stage_rel(rel, staged, sizeof(staged));
+    if (inst_eq(rel, c->Name)) {
+        join(path, sizeof(path), c->Dir, rel);
+        c->Form = cut_form(from, path);
+        return 1;
+    }
+    /* The device installer's precompiled copy of one of its INFs. */
+    n = strlen(rel);
+    if (n > 4 && strlen(c->Name) == n && inst_eq(rel + n - 4, ".inf") &&
+        inst_eq(c->Name + n - 4, ".PNF") &&
+        _strnicmp(rel, c->Name, n - 4) == 0) {
+        c->Form = 2;
+    }
+    return 1;
+}
+
+/* A local copy named by this package's content (NT): 1 when every entry of
+ * it is one Setup put there, a file whole or in part, 0 when an entry is
+ * anything else or cannot be read. drop: each such file is deleted, read
+ * again first. */
+static int local_cut(const char *dir, const char *sub, int drop)
+{
+    char at[INST_PATH_CHARS];
+    char glob[INST_PATH_CHARS];
+    char name[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS];
+    WIN32_FIND_DATAA fd;
+    CUT_CTX c;
+    HANDLE h;
+    int r = 1;
+
+    if (sub[0] != '\0') {
+        join(at, sizeof(at), dir, sub);
+    } else {
+        inst_copy(at, dir, sizeof(at));
+    }
+    join(glob, sizeof(glob), at, "*.*");
+    h = FindFirstFileA(glob, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) {
+            continue;
+        }
+        if (sub[0] != '\0') {
+            join(name, sizeof(name), sub, fd.cFileName);
+        } else {
+            inst_copy(name, fd.cFileName, sizeof(name));
+        }
+        join(path, sizeof(path), dir, name);
+        if (fd.dwFileAttributes & 0x400UL) {
+            r = 0;
+        } else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            r = sub[0] == '\0' && inst_eq(name, "nt") ?
+                local_cut(dir, name, drop) : 0;
+        } else if (sub[0] != '\0' || (!inst_eq(name, "RDCUINST.LST") &&
+                                      !inst_eq(name, FN_RETIRED_LIST))) {
+            c.Dir = dir;
+            c.Name = name;
+            c.Form = 0;
+            if (!package_files(cut_match_one, &c) || c.Form == 0 ||
+                (drop && !delete_file(path))) {
+                r = 0;
+            }
+        }
+    } while (r != 0 && FindNextFileA(h, &fd));
+    if (r != 0 && GetLastError() != ERROR_NO_MORE_FILES) {
+        r = 0;
+    }
+    FindClose(h);
+    return r;
+}
+
+/* On 98 SE and ME the serial INF is listed with its hash, so the staging
+ * folder's cleanup keeps one cut short while it was written, and the folder
+ * with it: it is deleted here, held against the bytes Setup writes. */
+static void cut_serial(const char *dir)
+{
+    const char *rel = "USBDRV\\serial\\98-me\\rdcuser9.inf";
+    char from[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
+    char *bytes = NULL;
+    size_t size = 0;
+    int projected;
+    int form;
+
+    pkg_src(rel, from, sizeof(from));
+    rel = inst_pkg_stage_rel(rel, staged, sizeof(staged));
+    join(path, sizeof(path), dir, rel);
+    projected = flat_inf_bytes(from, rel, &bytes, &size);
+    form = projected > 0 ? cut_bytes(bytes, (DWORD)size, path) :
+           projected == 0 ? cut_form(from, path) : 0;
+    if (projected > 0) {
+        free(bytes);
+    }
+    if (form == 1 && delete_file(path)) {
+        flagChanged = 1;
+    }
+    /* Its folder is made before its line is in the list. */
+    offer_prune(dir, rel);
+}
+
+/* A finished local copy with a file cut short, or none: that file is copied
+ * again in its place, since Windows' own copies of the INFs may name the
+ * folder. Any other difference is left for check_one to refuse. */
+static int local_mend_one(const char *rel, void *ctx)
+{
+    char from[INST_PATH_CHARS];
+    char to[INST_PATH_CHARS];
+    char staged[INST_PATH_CHARS];
+
+    (void)ctx;
+    pkg_src(rel, from, sizeof(from));
+    join(to, sizeof(to), srcDir, inst_pkg_stage_rel(rel, staged, sizeof(staged)));
+    if (file_state(to) == 0 || cut_form(from, to) == 1) {
+        SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+        if (inst_jrnw_copy(from, to, 0, envNow.Nt)) {
+            SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+            (void)inst_jrnw_flush_name(to, envNow.Nt);
+            logonly("%s was incomplete and was copied again.\n", to);
+            flagChanged = 1;
+        }
+    }
+    return 1;
+}
+
+/* A Have Disk copy of a run cut short: this package's files, whole or in
+ * part, deleted, and the folders this leaves empty. Any other file stays. */
+static int cut_drop_one(const char *rel, void *ctx)
+{
+    const char *dir = (const char *)ctx;
+    char from[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS];
+
+    pkg_src(rel, from, sizeof(from));
+    join(path, sizeof(path), dir, rel);
+    if (have_disk_parent(dir, rel)) {
+        if (cut_form(from, path) != 0 && delete_file(path)) {
+            flagChanged = 1;
+        }
+        offer_prune(dir, rel);
+    }
+    return 1;
 }
 
 /* Record 23 section 4.4: the copy is built in <name>.NEW and published
@@ -9325,6 +9550,8 @@ static int make_local_copy(void)
         return 0;
     }
     if (committed > 0) {
+        /* The list may have reached the disk, and a file's bytes not. */
+        (void)package_files(local_mend_one, NULL);
         /* The same content is already there: never rewritten, only checked. */
         if (!package_files(check_one, NULL)) {
             return 0;
@@ -9334,6 +9561,13 @@ static int make_local_copy(void)
     }
     if (GetFileAttributesA(srcDir) != 0xFFFFFFFFUL) {
         out("Removing an unfinished local copy first.\n");
+        /* A power cut can lose the list that names the files. The folder is
+         * named by this package's content, so each file is held against the
+         * package's; with one that is not accounted for, only what the
+         * list still names goes, as before. */
+        if (local_cut(srcDir, "", 0) != 0 && local_cut(srcDir, "", 1) != 0) {
+            flagChanged = 1;
+        }
         local_remove(srcDir);
         if (GetFileAttributesA(srcDir) != 0xFFFFFFFFUL) {
             out("%s could not be removed.\n", srcDir);
@@ -9358,7 +9592,7 @@ static int make_local_copy(void)
         return 0;
     }
     ok = package_files(copy_one, &c);
-    if (ok && (fprintf(c.List, "END\n") < 0 || fflush(c.List) != 0)) {
+    if (ok && (fprintf(c.List, "END\n") < 0 || !list_flush(c.List))) {
         ok = 0;
     }
     if (fclose(c.List) != 0) {
@@ -9957,7 +10191,19 @@ static int make_flat_copy(void)
     }
     join(work, sizeof(work), toolDir, flatWork);
     join(old, sizeof(old), toolDir, flatOld);
-    if (haveDiskCopy && !flat_drop_work(toolDir)) return 0;
+    if (haveDiskCopy) {
+        if (GetFileAttributesA(work) != 0xFFFFFFFFUL) {
+            (void)package_files(cut_drop_one, work);
+        }
+        /* The list is put in place whole: without its END a cut lost it. */
+        join(lst, sizeof(lst), toolDir, flatList);
+        if (committed == 0 && GetFileAttributesA(lst) != 0xFFFFFFFFUL) {
+            (void)package_files(cut_drop_one, toolDir);
+        }
+        if (!flat_drop_work(toolDir)) return 0;
+    } else if (GetFileAttributesA(work) != 0xFFFFFFFFUL) {
+        cut_serial(work);   /* also when this run leaves serial out */
+    }
     if (committed > 0 && flat_tag(toolDir, &have) && have == tag &&
         GetFileAttributesA(work) == 0xFFFFFFFFUL &&
         (!haveDiskCopy || flat_missing(old)) && package_files(flat_check_one, NULL)) {
@@ -9986,7 +10232,7 @@ static int make_flat_copy(void)
     _snprintf(line, sizeof(line) - 1, "#TAG %08lX\n", (unsigned long)tag);
     line[sizeof(line) - 1] = '\0';
     ok = fputs(line, c.List) >= 0 && package_files(copy_one, &c);
-    if (ok && (fprintf(c.List, "END\n") < 0 || fflush(c.List) != 0)) {
+    if (ok && (fprintf(c.List, "END\n") < 0 || !list_flush(c.List))) {
         ok = 0;
     }
     if (fclose(c.List) != 0) {
@@ -14596,7 +14842,7 @@ static int replace_image_nt(const char *src, const char *dst, int *replaced)
     e = 0;
     if (k == 100) {
         e = ERROR_FILE_EXISTS;
-    } else if (!CopyFileA(src, tmp, TRUE)) {
+    } else if (!inst_jrnw_copy(src, tmp, TRUE, envNow.Nt)) {
         e = GetLastError();
         /* Never another's file of the name, created meanwhile. */
         made = e != ERROR_FILE_EXISTS;
@@ -17533,7 +17779,7 @@ static int sys_9x_queue(const char *src, const char *dst, const char *tmp,
         if (file_exists(stage, NULL) && !delete_file(stage)) {
             return 0;
         }
-        if (!CopyFileA(src, stage, TRUE) || !same_file(src, stage)) {
+        if (!inst_jrnw_copy(src, stage, TRUE, envNow.Nt) || !same_file(src, stage)) {
             delete_file(stage);
             return 0;
         }
@@ -17542,6 +17788,14 @@ static int sys_9x_queue(const char *src, const char *dst, const char *tmp,
             delete_file(stage);
             return 0;
         }
+    }
+    /* Its name too, before the queue names it: renamed just now, or by an
+     * earlier run that stopped there. */
+    if (!inst_jrnw_flush_name(tmp, 0)) {
+        if (copy) {
+            delete_file(tmp);
+        }
+        return 0;
     }
     sys_9x_short(dst, sd, sizeof(sd));
     sys_9x_short(tmp, st, sizeof(st));
@@ -17553,7 +17807,8 @@ static int sys_9x_queue(const char *src, const char *dst, const char *tmp,
         return 0;
     }
     WritePrivateProfileStringA(NULL, NULL, NULL, ini);
-    if (sys_9x_entry(dst, tmp) != INST_VE_EXACT) {
+    if (sys_9x_entry(dst, tmp) != INST_VE_EXACT ||
+        !inst_jrnw_flush_name(ini, 0)) {
         return 0;
     }
     logonly("placed9x: WININIT.INI [rename] %s=%s\n", sd, st);
@@ -21312,7 +21567,7 @@ static void mk_install(void)
     }
     if (put && same_file3(src, dst) != 1) {
         e = 0;
-        if (!CopyFileA(src, tmp, FALSE) || same_file3(src, tmp) != 1) {
+        if (!inst_jrnw_copy(src, tmp, FALSE, envNow.Nt) || same_file3(src, tmp) != 1) {
             e = GetLastError();
             put = 0;
         } else {
@@ -26819,7 +27074,7 @@ static int vsd_do(const VXDDESC *d, int op, const char *pend)
             return 0;
         }
         /* CREATE_NEW: CopyFile never replaces here. */
-        if (!CopyFileA(src, tmp, TRUE)) {
+        if (!inst_jrnw_copy(src, tmp, TRUE, envNow.Nt)) {
             out("%s could not be saved as %s (error %lu).\n", d->Name, tmp,
                 (unsigned long)GetLastError());
             vsd_rec_del(d, "Pending");
@@ -28508,20 +28763,10 @@ static int pfw_entries_in(void)
  * would otherwise leave a start naming an image cut short. 1 written. */
 static int pfwsys_flush(const char *path)
 {
-    HANDLE h;
-    int ok;
-
     /* CopyFileA gives the copy the package file's attributes: a read-only
      * one would refuse the write access the flush needs. */
     SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
-    h = CreateFileA(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-    ok = FlushFileBuffers(h) ? 1 : 0;
-    CloseHandle(h);
-    return ok;
+    return inst_jrnw_flush_name(path, envNow.Nt);
 }
 
 /* The service's values for a boot-start driver of System Reserved
@@ -28959,7 +29204,7 @@ static int pfwsys_run(int mode)
         return 0;
     }
     SetFileAttributesA(newPath, FILE_ATTRIBUTE_NORMAL);
-    if (!CopyFileA(src, newPath, FALSE) || same_file3(src, newPath) != 1 ||
+    if (!inst_jrnw_copy(src, newPath, FALSE, envNow.Nt) || same_file3(src, newPath) != 1 ||
         !pfwsys_flush(newPath)) {
         out("RDCUPFW.SYS could not be saved as %s (error %lu).\n", newPath,
             (unsigned long)GetLastError());
@@ -33785,6 +34030,19 @@ static int arp_cm_only(int runCmOnly, int runUsb)
     return inst_arp_cm_only(x, c, runCmOnly, runUsb);
 }
 
+/* 0 when the Add/Remove Programs entry is absent, else 1 (also when it
+ * cannot be read). */
+static int arp_listed(void)
+{
+    HKEY k;
+    LONG r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_ARP_KEY, 0, KEY_READ, &k);
+
+    if (r == ERROR_SUCCESS) {
+        RegCloseKey(k);
+    }
+    return !fn_journal_missing_key(r);
+}
+
 /* The Add/Remove Programs entry (record 26 section 9.1): one entry for
  * the package, written by every install and update once the window is in
  * the install directory; incomplete: an uninstall that stopped, whose
@@ -34551,6 +34809,8 @@ static int w95_begin(void)
     w95Ops.HelperStopped = w95_helper_stopped;
     w95Ops.RemoveSerialPorts = w95_remove_serial_ports;
     w95Ops.SerialHost = inst_wwdm_serial_95(line, sizeof(line));
+    w95Ops.FirstRelease = envNow.Build == 950UL &&
+                          osv.szCSDVersion[strspn(osv.szCSDVersion, " ")] == '\0';
     logonly("winwdm: version %s\n", line[0] ? line : "not read");
     w95Ops.Changed = w95_changed;
     w95Ops.PfwRead = w95_pfw_read;
@@ -35524,6 +35784,7 @@ static int fnHad[INST_FN_COUNT];
 static int clsBase[INST_CLS_COUNT];
 static int fnMissing[INST_FN_COUNT];
 static int fnRecoveryBlocked[INST_FN_COUNT];
+static int fnInterrupted[INST_FN_COUNT]; /* its install stopped part way: chosen then, so ticked now */
 static const char *fnMidiResult;
 static int uasImageKept;
 static INST_IDLIST fnMfrIds[INST_MFR_COUNT];
@@ -35929,6 +36190,7 @@ static void fn_initial(int *installed)
             installed[i] = fnHad[i] = fnRecoveryBlocked[i] = 0;
             continue;
         }
+        fnInterrupted[i] = 0;
         fnRecoveryBlocked[i] = !opts.List && !fn_recover_row(i, &hold);
         if (fnRecoveryBlocked[i]) {
             out("%s: an interrupted update could not be recovered.\n",
@@ -35968,6 +36230,7 @@ static int fn_read(void)
     int blocked[INST_FN_COUNT];
     char line[400];
     char earlier[INST_PATH_CHARS];
+    int begun;
     int i;
 
     fnMidiResult = NULL;
@@ -36035,10 +36298,18 @@ static int fn_read(void)
             }
         }
     }
+    /* A first install that stopped (a power cut) recorded its folder but
+     * not the Add/Remove Programs entry, which it writes at its end: this
+     * run is still the first install, with what that one had finished or
+     * begun. */
+    begun = earlier[0] != '\0' && !arp_listed();
     inst_fn_first(&fnChoice, &envNow, fnServed,
-                   earlier[0] != '\0' ? installed : NULL);
-    if (installed[INST_FN_VIDEO]) {
-        inst_fn_tick(&fnChoice, &envNow, INST_FN_VIDEO, 1);
+                   earlier[0] != '\0' && !begun ? installed : NULL);
+    for (i = 0; i < INST_FN_COUNT; i++) {
+        if ((fnInterrupted[i] && !fnRecoveryBlocked[i]) ||
+            (installed[i] && (begun || i == INST_FN_VIDEO))) {
+            inst_fn_tick(&fnChoice, &envNow, i, 1);
+        }
     }
     for (i = 0; i < INST_FN_COUNT; i++) {
         blocked[i] |= fnRecoveryBlocked[i];
@@ -36768,10 +37039,13 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "9c276866b53bd02896d4e9163742e4f4c694a5971c7843ece113763a83307099"
-#define FN_TRUST_PAD_CAT_SHA256 "578fd414d21383a61d509e430acd1aa3ffba4bea0c9e77875e418e7b275474b7"
-#define FN_TRUST_MIDI_CAT_SHA256 "95c73bcbc0cfc3a9c1a03b2a714c2f78d4fe7d587a9342bbb75f22c280f5772a"
-#define FN_TRUST_AUDIO_CAT_SHA256 "779d0fce3e320c9f343c7382a45f47af0912c9c8b16e1f205009dc447c5f5403"
+#define FN_TRUST_UAS_CAT_SHA256 "8d5ae3aa665517e2dcc7b1dca83d36439d420f648fcd2cdf690b2bdfdf8237ed"
+#define FN_TRUST_PAD_CAT_SHA256 "71fbdf2e1227ce3e1531d4c7396be64d02591e3dee863c8a63afa8671b18a8e7"
+#define FN_TRUST_MIDI_CAT_SHA256 "36feec8437af8b2ff8cc976ac9586e1c28a6ec087b268a3a44be8c7bd7864604"
+#define FN_TRUST_AUDIO_CAT_SHA256 "787fbd1e2b3bf9ef8243a852b2d9aaa4e469b2a24e849ae8725429faa72a7d3b"
+/* Zero until the pinned release carries USBDRV\serial\nt-x64; the signer
+ * check still proves an installed 64-bit serial package. */
+#define FN_TRUST_SERIAL_CAT_SHA256 "ad0bfcc8a468b34e1e1fa4160266ed28102827833d2230853f88ca22bfb9a202"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -36793,7 +37067,7 @@ static int fn_trust_needed(void)
     }
     for (row = 0; row < INST_FN_COUNT; row++) {
         if ((row == INST_FN_GAMEPAD || row == INST_FN_MIDI ||
-             inst_eq(instFn[row].Id, "rdcuaud")) &&
+             row == INST_FN_SERIAL || inst_eq(instFn[row].Id, "rdcuaud")) &&
             fnChoice.Tick[row] && fn_available(row)) {
             return 1;
         }
@@ -37342,7 +37616,14 @@ static int fn_unstage_row(int row, const char *token, const char *keepHash,
 }
 
 static int fn_unstage_versions(int row, const FNCTX *current);
+static int fn_serial_ports_there(void);
+static int fn_serial_ports_remove(void);
 static int fn_remove_image(int row, const FNCTX *previous);
+
+/* In the serial row: the delete of its kept COM numbers is owed, where no
+ * Selection is left to retry from. */
+#define INF_SERIAL_PORTS_OWED "PortsOwed"
+#define INF_SERIAL_PORTS_KEY "SYSTEM\\CurrentControlSet\\Services\\rdcuser\\RdcUsbSerialPorts"
 
 /* OldHash is needed until the removal of Intent itself is durable. */
 static int fn_clear_intent(int row)
@@ -37701,6 +37982,7 @@ static int fn_recover_row(int row, int *hold)
     if (pending < 0 || retiring < 0) {
         return 0;
     }
+    fnInterrupted[row] = pending;
     if (pending || retiring) {
         if (*hold == 0) {
             *hold = boot_ordinary_ok(1) && mk_hold_acquire() ? 1 : -1;
@@ -37729,15 +38011,7 @@ static int fn_recover_row(int row, int *hold)
 
 static int fn_flush(const char *path)
 {
-    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    int ok;
-    if (h == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-    ok = FlushFileBuffers(h) ? 1 : 0;
-    CloseHandle(h);
-    return ok;
+    return inst_jrnw_flush_name(path, envNow.Nt);
 }
 
 static int fn_begin_image(FNCTX *c, int catalog, char *image, char *backup, char *old)
@@ -38407,8 +38681,17 @@ static int fn_remove_legacy(int row)
     char path[INST_PATH_CHARS], source[INST_PATH_CHARS], dir[INST_PATH_CHARS];
     char have[65], want[65];
     const char *inf;
+    int ports = envNow.Nt && row == INST_FN_SERIAL;
 
-    if (!fn_unstage_versions(row, NULL) || !fn_prune_row(row)) {
+    /* The staging can be all the row has left: saved first, the mark
+     * brings the next run here if this one stops or a delete is refused. */
+    if (ports && !opts.List && fn_serial_ports_there() &&
+        (!fn_write(row, INF_SERIAL_PORTS_OWED, "1") ||
+         RegFlushKey(HKEY_LOCAL_MACHINE) != ERROR_SUCCESS)) {
+        return 0;
+    }
+    if (!fn_unstage_versions(row, NULL) || (ports && !fn_serial_ports_remove()) ||
+        !fn_prune_row(row)) {
         return 0;
     }
     if (row == INST_FN_STORAGE) {
@@ -38861,7 +39144,11 @@ static int fn_remove_io(void *ctx)
     }
     if (opts.List) {
         out("(/list) %s would be removed.\n", previous.Path);
-        return 1;
+        return !envNow.Nt || c->Row != INST_FN_SERIAL || fn_serial_ports_remove();
+    }
+    /* Before Selection goes, so a failure is retried. */
+    if (envNow.Nt && c->Row == INST_FN_SERIAL && !fn_serial_ports_remove()) {
+        return 0;
     }
     if (r == 1 && !delete_file(previous.Path)) {
         return 0;
@@ -39007,6 +39294,8 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcuser2.inf", "65b7fe1535bd16ce0d675d0027881b02ff7a0c4284e395e5425cc8bff72d7298" },
         { "rdcuser2.inf", "ff0f70ae7a2fe36980a84ab78930acf14364abb2347627d28e01a25f41783886" },
         { "rdcuser2.inf", "befe536712a444b767b9b8bf7bfbaeedef41d6a5172b6da2fc119a81311b4e65" },
+        /* The 0.2.0.0 release kit INF. */
+        { "rdcuser2.inf", "f1aaf723ef68040eb7deadc220aec9b0ed69b552c5b21582a15f69bd3e6b0ee2" },
         { "rdcuaud.inf", "8cb175cdfe4702c1aa5c57984dc5f4473b237e2a19fd32fa15c2b734492f055e" },
         { "rdcuaud.inf", "362b89308fbaebf31c4b653081110e2f7830d0140f13dd2de4f6f6431c4b4bce" },
         /* FD 0.1.6.0 (254e12b4) and 0.1.8.0 (ee353977): floppy and network. */
@@ -39458,6 +39747,59 @@ static int inf_only_serial_sweep(int clear)
     return r == ERROR_NO_MORE_ITEMS &&
            (!deleted || RegFlushKey(HKEY_LOCAL_MACHINE) == ERROR_SUCCESS) &&
            (!clear || fn_prune_row(INST_FN_SERIAL));
+}
+
+/* rdcuser.sys keeps each adapter's COM number in RdcUsbSerialPorts under
+ * its service key (rdc-usb-function-drivers' design record 0038, section
+ * 12). Windows leaves Services\rdcuser when the devices go, and this
+ * uninstall deletes only the package's own services, so the table goes
+ * with the serial row: after its staging, so that a withdrawal Windows
+ * holds keeps it, and before the last of its records, so that a failure
+ * leaves the row for the next run. The key holds one value per adapter
+ * and no subkey; the service key and its other values stay. */
+
+/* 0 absent; an unreadable key counts as there. */
+static int fn_serial_ports_there(void)
+{
+    HKEY h;
+    LONG r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INF_SERIAL_PORTS_KEY, 0, KEY_QUERY_VALUE, &h);
+
+    if (r == ERROR_SUCCESS) {
+        RegCloseKey(h);
+    }
+    return !fn_journal_missing_key(r);
+}
+
+/* 1 gone, never there, or left to a driver that stays installed: a device
+ * still bound to rdcuser once the row's own staging is gone has it from a
+ * copy this row does not own (Have Disk), so the numbers are its own. */
+static int fn_serial_ports_remove(void)
+{
+    LONG r;
+    int i;
+
+    for (i = 0; i < devCount && fn_serial_ports_there(); i++) {
+        if (inst_eq(devs[i].Service, "rdcuser")) {
+            out("%sHKLM\\%s: kept; %s still uses the driver.\n",
+                opts.List ? "(/list) " : "", INF_SERIAL_PORTS_KEY, devs[i].Id);
+            return opts.List || fn_write(INST_FN_SERIAL, INF_SERIAL_PORTS_OWED, NULL);
+        }
+    }
+    if (opts.List) {
+        if (fn_serial_ports_there()) {
+            out("(/list) HKLM\\%s would be removed.\n", INF_SERIAL_PORTS_KEY);
+        }
+        return 1;
+    }
+    r = RegDeleteKeyA(HKEY_LOCAL_MACHINE, INF_SERIAL_PORTS_KEY);
+    if (r == ERROR_SUCCESS) {
+        out("HKLM\\%s: removed.\n", INF_SERIAL_PORTS_KEY);
+        flagChanged = 1;
+    } else if (r != ERROR_FILE_NOT_FOUND && r != ERROR_PATH_NOT_FOUND) {
+        out("HKLM\\%s: could not be removed (error %ld).\n", INF_SERIAL_PORTS_KEY, (long)r);
+        return 0;
+    }
+    return fn_write(INST_FN_SERIAL, INF_SERIAL_PORTS_OWED, NULL);
 }
 
 static int inf_only_serial_read(const DEVREC *d, const char *inf, const char *old,
@@ -40482,7 +40824,8 @@ static int fn_uas_service_reusable(void)
            (r == ERROR_SUCCESS && type == REG_DWORD && n == sizeof(value) && value == 0);
 }
 
-static int fn_release_store(int row, const char *oem, const char *media, char *stored);
+static int fn_release_store(int row, const char *oem, const char *inf,
+                            const char *media, char *stored);
 
 /* Private copies survive an interrupted withdrawal. Reuse requires the
  * hash-scoped staging record and its OEM INF as well. */
@@ -40510,7 +40853,7 @@ static int fn_uas_stage_current(const FNCTX *previous)
             return 0;
         }
         *leaf = '\0';
-        if (fn_release_store(INST_FN_UAS, name, key, image) != 1) {
+        if (fn_release_store(INST_FN_UAS, name, NULL, key, image) != 1) {
             return 0;
         }
     }
@@ -40614,7 +40957,7 @@ static const char *fn_media_inf(const char *dir, const char *name, int row,
             if (n + sizeof("\r\nEND\r\n") > sizeof(expected) - used) {
                 break;
             }
-            if (row == INST_FN_SERIAL && k == 2 &&
+            if (row == INST_FN_SERIAL && k == 2 && env.Arch == INST_ARCH_X86 &&
                 size == used + sizeof("END\r\n") - 1) {
                 legacy = 1; /* The old two-file serial set has its own tag. */
                 break;
@@ -40750,7 +41093,7 @@ static void fn_retire_media(int row, const char *current, int plan)
         retry = file_state(list) == 0;
         inf = fn_media_inf(sub, fd.cFileName, row, retry, NULL, &members);
         if (inf == NULL || !fn_media_unused(row, sub, inf, retry) ||
-            (row == INST_FN_SERIAL && members == 3 &&
+            (row == INST_FN_SERIAL && members >= 3 &&
              !fn_media_unused(row, sub, "rdcuserc.inf", retry))) {
             continue;
         }
@@ -41007,7 +41350,8 @@ static int fn_apply_inf_nt(int row, const char *installed, const char *selected)
         }
         join(path, sizeof(path), dir, fd.cFileName);
         inf = fn_media_inf(path, fd.cFileName, row, 0, NULL, &members);
-        if (inf != NULL && (!child || members == 3)) {
+        /* The early two-file set has no child INF. */
+        if (inf != NULL && (!child || members >= 3)) {
             join(path, sizeof(path), path, child ? "rdcuserc.inf" : inf);
             matched = same_file(installed, path);
         }
@@ -41709,10 +42053,21 @@ static int fn_apply_binding_nt(const char *service, const char *id, const char *
     return 1;
 }
 
+/* The serial media's INF that a store package of the other one lacks. */
+static int fn_serial_other_inf(int row, const char *file, const char *stored)
+{
+    return row == INST_FN_SERIAL && !inst_eq(file, stored) &&
+           (inst_eq(file, "rdcuser2.inf") || inst_eq(file, "rdcuserc.inf"));
+}
+
 /* Verify the driver store's actual package, including the catalog on
- * x64. An OEM INF name may be reused for matching INF bytes. */
+ * x64. An OEM INF name may be reused for matching INF bytes. The serial
+ * media hold two INFs, each a store package of its own beside the shared
+ * image and catalog: inf names the one the package must be of, and the
+ * other is not looked for. The other rows have one INF and may pass NULL. */
 /* 1 identical, 0 different, -1 the store could not be verified. */
-static int fn_release_store(int row, const char *oem, const char *media, char *stored)
+static int fn_release_store(int row, const char *oem, const char *inf,
+                            const char *media, char *stored)
 {
     static const char *const audio[] = { INST_AUDIO_INF, INST_AUDIO_SYS, INST_AUDIO_CAT };
     static const char *const video[] = { INST_VID_INF, INST_VID_SYS };
@@ -41734,6 +42089,9 @@ static int fn_release_store(int row, const char *oem, const char *media, char *s
     if (base == NULL) {
         return -1;
     }
+    if (row == INST_FN_SERIAL && (inf == NULL || !inst_eq(base + 1, inf_only_leaf(inf)))) {
+        return -1;
+    }
     *base = '\0';
     for (i = 0; ; i++) {
         int same;
@@ -41749,6 +42107,9 @@ static int fn_release_store(int row, const char *oem, const char *media, char *s
         if (file == NULL) {
             break;
         }
+        if (fn_serial_other_inf(row, file, inf_only_leaf(stored))) {
+            continue;
+        }
         join(source, sizeof(source), media, file);
         join(path, sizeof(path), dir, file);
         same = same_file3(source, path);
@@ -41761,7 +42122,7 @@ static int fn_release_store(int row, const char *oem, const char *media, char *s
 
 static int fn_gamepad_store(const char *oem, const char *media, char *stored)
 {
-    return fn_release_store(INST_FN_GAMEPAD, oem, media, stored) == 1;
+    return fn_release_store(INST_FN_GAMEPAD, oem, NULL, media, stored) == 1;
 }
 
 /* These catalogs prove the release identity even for Have Disk.
@@ -41773,7 +42134,9 @@ static const struct {
     { "rdcupad", "rdcupadx.inf", "rdcupad.cat", FN_TRUST_PAD_CAT_SHA256, INST_FN_GAMEPAD },
     { "rdcumidi", "rdcumidi.inf", "rdcumidi.cat", FN_TRUST_MIDI_CAT_SHA256, INST_FN_MIDI },
     { "rdcuas", "rdcuas.inf", "rdcuas.cat", FN_TRUST_UAS_CAT_SHA256, -1 },
-    { "rdcuaud", "rdcuaud.inf", "rdcuaud.cat", FN_TRUST_AUDIO_CAT_SHA256, -1 }
+    { "rdcuaud", "rdcuaud.inf", "rdcuaud.cat", FN_TRUST_AUDIO_CAT_SHA256, -1 },
+    /* The adapter's INF; its Ports children bind through rdcuserc.inf. */
+    { "rdcuser", "rdcuser2.inf", "rdcuser.cat", FN_TRUST_SERIAL_CAT_SHA256, INST_FN_SERIAL }
 };
 
 static int fn_trust_unread(const char *service, const char *path)
@@ -41933,7 +42296,8 @@ static int fn_release_trust_left(int row, int plan)
             out("%s: the driver store package for %s could not be read.\n", service, oem);
             return -1;
         }
-        if (!inst_eq(leaf + 1, fnTrustRows[row].Inf)) {
+        if (!inst_eq(leaf + 1, fnTrustRows[row].Inf) &&
+            (mediaRow != INST_FN_SERIAL || !inst_eq(leaf + 1, "rdcuserc.inf"))) {
             continue;
         }
         /* SetupAPI resolves the published name even if its copy was edited. */
@@ -41995,8 +42359,14 @@ static int fn_release_trust_left(int row, int plan)
             /* An OS upgrade can leave a binding for an earlier offer. */
             x64.Major = 6;
             x64.Minor = 0;
-            for (file = 0; file <= 2; file++) {
+            for (file = 0; file <= 3; file++) {
                 const char *member = inst_fn_release_file(mediaRow, &x64, file);
+                if (member == NULL) {
+                    break;
+                }
+                if (fn_serial_other_inf(mediaRow, member, leaf + 1)) {
+                    continue;
+                }
                 join(path, sizeof(path), media, member);
                 join(pattern, sizeof(pattern), stored, member);
                 left = fn_trust_compare(service, path, pattern);
@@ -42062,6 +42432,23 @@ static int fn_apply_path_nt(const char *service, const char *sys, const char *ds
     return 0;
 }
 
+/* 1 when the device is one of the serial adapter's Ports children, which
+ * bind through an INF of their own beside the adapter's. */
+static int fn_image_child(const FN_IMAGE *image, const DEVREC *d)
+{
+    return image->Row == INST_FN_SERIAL && inst_starts(d->Id, "RDCUSER\\PORT\\");
+}
+
+/* The INF of the media that serves the device: inf, or its child INF. */
+static void fn_image_inf(const char *inf, int child, char *path)
+{
+    inst_copy(path, inf, INST_PATH_CHARS);
+    if (child) {
+        *strrchr(path, '\\') = '\0';
+        join(path, INST_PATH_CHARS, path, "rdcuserc.inf");
+    }
+}
+
 static int fn_apply_bound_nt(const FN_IMAGE *image, const char *win, const char *inf)
 {
     char path[INST_PATH_CHARS], name[64];
@@ -42069,18 +42456,12 @@ static int fn_apply_bound_nt(const FN_IMAGE *image, const char *win, const char 
 
     for (i = 0; i < devCount; i++) {
         const DEVREC *d = &devs[i];
-        char child[INST_PATH_CHARS];
-        const char *selected = inf;
+        char selected[INST_PATH_CHARS];
 
         if (!inst_eq(d->Service, image->Service)) {
             continue;
         }
-        if (image->Row == INST_FN_SERIAL && inst_starts(d->Id, "RDCUSER\\PORT\\")) {
-            inst_copy(child, inf, sizeof(child));
-            *strrchr(child, '\\') = '\0';
-            join(child, sizeof(child), child, "rdcuserc.inf");
-            selected = child;
-        }
+        fn_image_inf(inf, fn_image_child(image, d), selected);
         if (!fn_apply_binding_nt(image->Service, d->Id, win, path, name, sizeof(name)) ||
             fn_apply_inf_nt(image->Row, path, selected) != 1) {
             out("%s: %s has an unverified binding; left in place.\n", image->Service, d->Id);
@@ -42263,7 +42644,7 @@ static int fn_stage_image_nt(const FN_IMAGE *image, const char *inf, const char 
 
     *added = 0;
     if (oem != NULL && inst_cls_oem_name(oem, name, 64) &&
-        fn_release_store(image->Row, name, media, stored) == 1) {
+        fn_release_store(image->Row, name, inf, media, stored) == 1) {
         return 1;
     }
     if (api.CopyOem == NULL) {
@@ -42283,7 +42664,7 @@ static int fn_stage_image_nt(const FN_IMAGE *image, const char *inf, const char 
         return 0;
     }
     *added = copied != FALSE;
-    same = fn_release_store(image->Row, name, media, stored);
+    same = fn_release_store(image->Row, name, inf, media, stored);
     return !copied && same == 0 ? -1 : same == 1;
 }
 
@@ -42295,7 +42676,7 @@ static int fn_image_package_nt(const FN_IMAGE *image, const char *path, const ch
     char stored[INST_PATH_CHARS];
 
     if (same_file3(path, inf) == 1) {
-        return fn_release_store(image->Row, name, media, stored);
+        return fn_release_store(image->Row, name, inf, media, stored);
     }
     if (api.StoreLocation == NULL ||
         !api.StoreLocation(name, NULL, NULL, stored, sizeof(stored), NULL) ||
@@ -42308,13 +42689,14 @@ static int fn_image_package_nt(const FN_IMAGE *image, const char *path, const ch
 static int fn_image_binding_nt(const FN_IMAGE *image, const DEVREC *d, const char *win,
                                const char *inf, const char *media, char *name)
 {
-    char path[INST_PATH_CHARS];
+    char path[INST_PATH_CHARS], selected[INST_PATH_CHARS];
 
+    fn_image_inf(inf, fn_image_child(image, d), selected);
     if (!fn_apply_binding_nt(image->Service, d->Id, win, path, name, 64) ||
-        fn_apply_inf_nt(image->Row, path, inf) != 1) {
+        fn_apply_inf_nt(image->Row, path, selected) != 1) {
         return -1;
     }
-    return fn_image_package_nt(image, path, name, inf, media);
+    return fn_image_package_nt(image, path, name, selected, media);
 }
 
 static int fn_image_store_collision_nt(const FN_IMAGE *image, const char *win, const char *inf,
@@ -42340,12 +42722,14 @@ static int fn_image_store_collision_nt(const FN_IMAGE *image, const char *win, c
 }
 
 /* 2 is accepted pending restart, even if a later instance stops the
- * pass. 3 is cancellation without an accepted restart. 4 is manual steps. */
+ * pass. 3 is cancellation without an accepted restart. 4 is manual steps.
+ * Each INF of the media is staged once: 0 the row's, 1 its child's. */
 static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char *inf,
                               const char *media, const char *oem)
 {
-    char name[64], staged[64], stored[INST_PATH_CHARS];
-    int i, install, used = 0, stagedOk = 0, marked = 0, pending = 0, added = 0, result = -1;
+    char name[64], staged[2][64], stored[2][INST_PATH_CHARS], selected[INST_PATH_CHARS];
+    int stagedOk[2] = { 0, 0 }, added[2] = { 0, 0 }, installed[2] = { 0, 0 };
+    int i, k, install, used = 0, marked = 0, pending = 0, result = -1;
 
     /* Read every binding before the first install can change the shared SYS. */
     for (i = 0; i < devCount; i++) {
@@ -42381,21 +42765,26 @@ static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char
             result = 3;
             goto done;
         }
-        if (!stagedOk) {
-            int stage = fn_stage_image_nt(image, inf, media, oem, staged, stored, &added);
+        k = fn_image_child(image, d);
+        if (!stagedOk[k]) {
+            int stage;
 
-            if (stage < 0 && inst_fn_release(image->Row) && inst_eq(staged, name) &&
-                fn_image_store_collision_nt(image, win, inf, media, name, stored)) {
+            fn_image_inf(inf, k, selected);
+            stage = fn_stage_image_nt(image, selected, media, k ? NULL : oem,
+                                      staged[k], stored[k], &added[k]);
+            if (stage < 0 && inst_fn_release(image->Row) && inst_eq(staged[k], name) &&
+                fn_image_store_collision_nt(image, win, selected, media, name, stored[k])) {
                 out("%s: Use Device Manager's Update Driver with the package folder.\n",
                     image->Sys);
                 flagSteps = 1;
-                return 4;
+                result = 4;
+                goto done;
             }
             if (stage != 1) {
                 out("%s: could not verify the staged driver package.\n", image->Sys);
                 goto done;
             }
-            stagedOk = 1;
+            stagedOk[k] = 1;
             /* The binding may have changed while Windows staged the INF. */
             current = fn_image_binding_nt(image, d, win, inf, media, name);
             if (current > 0) {
@@ -42414,7 +42803,7 @@ static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char
             }
             marked = 1;
         }
-        install = fn_install_image_nt(image, d, stored, &reboot);
+        install = fn_install_image_nt(image, d, stored[k], &reboot);
         if (install == 2) {
             out("%s: %s: Setup could not identify one driver model. Use Device Manager's Update Driver with the package folder.\n",
                 image->Sys, d->Id);
@@ -42426,10 +42815,11 @@ static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char
             goto done;
         }
         flagChanged = 1;
+        installed[k] = 1;
         if (reboot) {
             pending = 1;
         } else if (fn_image_binding_nt(image, d, win, inf, media, name) != 1 ||
-                   !inst_eq(name, staged)) {
+                   !inst_eq(name, staged[k])) {
             out("%s: %s: could not verify the new binding.\n", image->Sys, d->Id);
             goto done;
         } else {
@@ -42440,6 +42830,12 @@ static int fn_rebind_image_nt(const FN_IMAGE *image, const char *win, const char
     result = used;
 done:
     if (pending) {
+        /* A package no device took yet goes; the accepted one stays. */
+        for (k = 0; k < 2; k++) {
+            if (added[k] && !installed[k]) {
+                fn_discard_image_nt(image, staged[k]);
+            }
+        }
         if (result < 0) {
             fn_apply_result(image->Sys, 0);
         }
@@ -42449,8 +42845,10 @@ done:
         flagFailed = 1;
         logonly("%s: Setup could not clear the restart marker.\n", image->Sys);
     }
-    if (result != 1 && added) {
-        fn_discard_image_nt(image, staged);
+    for (k = 0; k < 2; k++) {
+        if (result != 1 && added[k]) {
+            fn_discard_image_nt(image, staged[k]);
+        }
     }
     return result;
 }
@@ -42458,7 +42856,7 @@ done:
 static void fn_preview_image_nt(const FN_IMAGE *image, const char *win, const char *inf,
                                 const char *media, const char *source, const char *dst)
 {
-    char name[64], path[INST_PATH_CHARS];
+    char name[64], path[INST_PATH_CHARS], selected[INST_PATH_CHARS];
     INST_U32 installed[4], offered[4];
     int i, staleStore = 0, used = 0, same, unchecked = 0;
 
@@ -42472,9 +42870,10 @@ static void fn_preview_image_nt(const FN_IMAGE *image, const char *win, const ch
             unchecked = 1;
             continue;
         }
-        same = fn_apply_inf_nt(image->Row, path, inf);
+        fn_image_inf(inf, fn_image_child(image, d), selected);
+        same = fn_apply_inf_nt(image->Row, path, selected);
         if (same == 1) {
-            same = fn_image_package_nt(image, path, name, inf, media);
+            same = fn_image_package_nt(image, path, name, selected, media);
             staleStore |= same == 0;
             used |= same >= 0;
         } else if (same == 0) {
@@ -42850,9 +43249,9 @@ static int fn_apply_monitor_9x(const char *dst)
 }
 
 /* The cut fills this from the pinned function-driver release inventory. */
-#define FN_SERIAL_PORT_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
+#define FN_SERIAL_PORT_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
 
-#define FN_SERIAL_PORT_PREVIOUS_SHA256 "0000000000000000000000000000000000000000000000000000000000000000"
+#define FN_SERIAL_PORT_PREVIOUS_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
 
 static int serial_port_shipped(const char *hash)
 {
@@ -43584,6 +43983,8 @@ static int fn_uas_deferral(void)
     return service == 2 && file == 1 && pending == 1;
 }
 
+/* The final cleanup's rows. fn_remove_release alone withdraws the ones it
+ * holds for the certificate (inst_fn_release). */
 static int fn_remove_all(int skipUas)
 {
     int i;
@@ -43669,9 +44070,23 @@ static int fn_remove_release(int plan, int keepUas)
             }
         } else if (plan) {
             if (needed) {
+                char v[FN_RECORD_CHARS];
+                FNCTX record;
+                int state = fn_journal_state(i, "plan", 0);
+
+                if (state > 0 && fn_value(i, "plan", "Selection", v, sizeof(v)) != 0 &&
+                    !fn_record(i, "plan", "Selection", &record)) {
+                    state = -1; /* the withdrawal refuses it */
+                }
+                if (opts.List && i == INST_FN_SERIAL && envNow.Nt && state > 0) {
+                    /* The withdrawal's own checks decide what is named. */
+                    int steps = flagSteps;
+
+                    state = fn_remove_row(i) ? 1 : -1;
+                    flagSteps = steps;
+                }
                 out("%s: %s.\n", instFn[i].Id,
-                    fn_journal_state(i, "plan", 0) < 0 ? "kept; recovery remains" :
-                    "would be removed");
+                    state < 0 ? "kept; recovery remains" : "would be removed");
             }
             if (blocked) {
                 fn_retire_media(i, NULL, 1);
@@ -44857,11 +45272,15 @@ static int pdr_drop_op(void *ctx, const char *path)
     return file_state(path) == 0 || delete_file(path);
 }
 
-/* The transaction's marker: an empty file made new, never one opened that
- * is there already, and written through before the first copy is put. */
+/* The transaction's marker: made new, never one opened that is there
+ * already, and written through before the first copy is put. It is empty
+ * on NT; on 98 and ME it holds 'O', since a flush there commits the name
+ * only for a handle something was written through
+ * (inst_jrnw_flush_name). */
 static int pdr_mark_op(void *ctx, const char *path)
 {
     HANDLE h;
+    DWORD n = 0;
     BOOL ok;
 
     (void)ctx;
@@ -44870,28 +45289,17 @@ static int pdr_mark_op(void *ctx, const char *path)
     if (h == INVALID_HANDLE_VALUE) {
         return 0;
     }
-    ok = FlushFileBuffers(h);
+    ok = (envNow.Nt || (WriteFile(h, "O", 1, &n, NULL) && n == 1)) &&
+         FlushFileBuffers(h);
     CloseHandle(h);
     return ok ? 1 : 0;
 }
 
-/* A file's data and its directory entry written through: the file opened
- * as it is and FlushFileBuffers, which on 98 and ME commits the file (int
- * 21h function 68h through the file system). */
+/* A file's data and its directory entry written through. */
 static int pdr_flush_op(void *ctx, const char *path)
 {
-    HANDLE h;
-    BOOL ok;
-
     (void)ctx;
-    h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-    ok = FlushFileBuffers(h);
-    CloseHandle(h);
-    return ok ? 1 : 0;
+    return inst_jrnw_flush_name(path, envNow.Nt);
 }
 
 /* The marker sealed: one byte, 'C', written into it and written through.
@@ -44913,8 +45321,9 @@ static int pdr_seal_op(void *ctx, const char *path)
     return ok ? 1 : 0;
 }
 
-/* 1 the marker holds the seal's byte, 0 it is empty, -1 it cannot be read
- * or holds anything else. */
+/* 1 the marker holds the seal's byte, 0 it is not sealed (empty, 'O', or
+ * another byte: a power cut while pdr_mark_op made it), -1 it cannot be
+ * read or holds more. */
 static int pdr_sealed_op(void *ctx, const char *path)
 {
     HANDLE h;
@@ -44929,10 +45338,8 @@ static int pdr_sealed_op(void *ctx, const char *path)
         return -1;
     }
     if (ReadFile(h, b, sizeof(b), &n, NULL)) {
-        if (n == 0) {
-            r = 0;
-        } else if (n == 1 && b[0] == 'C') {
-            r = 1;
+        if (n <= 1) {
+            r = n == 1 && b[0] == 'C';
         }
     }
     CloseHandle(h);
@@ -45024,7 +45431,8 @@ static int late_inf_put(void *ctx, const char *from, const char *to)
     if (h == INVALID_HANDLE_VALUE) {
         return 0;
     }
-    ok = WriteFile(h, inf->Text, inf->Size, &wrote, NULL) && wrote == inf->Size;
+    ok = WriteFile(h, inf->Text, inf->Size, &wrote, NULL) &&
+         wrote == inf->Size && FlushFileBuffers(h);
     CloseHandle(h);
     return ok;
 }
@@ -45045,7 +45453,7 @@ static int controller_inf_put(void *ctx, const char *from, const char *to)
 {
     (void)ctx;
     /* The journal already owns the backup and expects an absent target. */
-    return CopyFileA(from, to, TRUE) ? 1 : 0;
+    return inst_jrnw_copy(from, to, TRUE, envNow.Nt);
 }
 
 static const INST_PDR_IO controllerInfIo = {

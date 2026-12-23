@@ -2759,6 +2759,51 @@ static void test_levels(void)
     tr_level_line(TR_LV_XHCI98, &l, line, sizeof(line));
     CHECK(l.Level == -1 && strcmp(line, "not read") == 0, "not read");
 
+    /* NT 3.1 to 4.0, a driver with no hosted device (record 0286): the
+     * machine-wide value shown, and a level written only when the choice
+     * differs from the one shown. */
+    tr_level_legacy_shown(NULL, &l);
+    tr_level_line(TR_LV_XHCI98, &l, line, sizeof(line));
+    CHECK(l.Level == TR_LV_DEFAULT && strcmp(line, "1 - normal (default) (no value set)") == 0,
+          "legacy: no value shows the default 1");
+    cur.State = TR_RV_ABSENT;
+    cur.Value = 0;
+    tr_level_legacy_shown(&cur, &l);
+    CHECK(l.Level == TR_LV_DEFAULT, "legacy: an absent value shows the default 1");
+    cur.State = TR_RV_DWORD;
+    cur.Value = 2;
+    tr_level_legacy_shown(&cur, &l);
+    tr_level_line(TR_LV_XHCICM, &l, line, sizeof(line));
+    CHECK(l.Level == 2 && strcmp(line, "2 - diagnostic (machine-wide)") == 0,
+          "legacy: 2 machine-wide, the line");
+    cur.Value = 7;
+    tr_level_legacy_shown(&cur, &l);
+    tr_level_line(TR_LV_EHCI, &l, line, sizeof(line));
+    CHECK(l.Level == 2 && strcmp(line, "7 - read as 2 (machine-wide)") == 0,
+          "legacy: above 2 shown as read as 2, as the drivers read it");
+    cur.State = TR_RV_OTHER;
+    tr_level_legacy_shown(&cur, &l);
+    tr_level_line(TR_LV_XHCI98, &l, line, sizeof(line));
+    CHECK(l.Level == -1 && strcmp(line, "RdcUsbLogVerbosity machine-wide is not a REG_DWORD") == 0,
+          "legacy: another type checks no level, the line");
+    tr_level_line(TR_LV_XHCICM, &l, line, sizeof(line));
+    CHECK(strcmp(line, "RdcUsbCmLogVerbosity machine-wide is not a REG_DWORD") == 0,
+          "legacy: another type, rdcucm's line");
+    cur.State = TR_RV_UNREAD;
+    tr_level_legacy_shown(&cur, &l);
+    tr_level_line(TR_LV_XHCI98, &l, line, sizeof(line));
+    CHECK(l.Level == -1 && strcmp(line, "not read") == 0, "legacy: not read checks no level, the line");
+    CHECK(tr_level_legacy_want(1, 1) == -1 && tr_level_legacy_want(2, 2) == -1 && tr_level_legacy_want(0, 0) == -1,
+          "legacy: a group left as shown is not written (no second level of the shared value)");
+    CHECK(tr_level_legacy_want(1, 2) == 2 && tr_level_legacy_want(1, 0) == 0 && tr_level_legacy_want(2, 1) == 1,
+          "legacy: a changed choice is written");
+    CHECK(tr_level_legacy_want(1, -1) == -1 && tr_level_legacy_want(-1, -1) == -1,
+          "legacy: nothing checked writes nothing");
+    CHECK(tr_level_legacy_want(-1, 0) == 0 && tr_level_legacy_want(-1, 2) == 2,
+          "legacy: a choice where none was shown (another type, not read) is written");
+    CHECK(tr_level_legacy_want(1, 3) == -1 && tr_level_legacy_want(-1, 3) == -1,
+          "legacy: out of range never written");
+
     /* Every line fits the dialog and 79 columns with its indent. */
     for (k = 0; k <= 12; k++) {
         int s;

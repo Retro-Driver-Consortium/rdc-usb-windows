@@ -141,7 +141,7 @@ for route, names in {
             'fn_apply_owned_inf_9x', 'fn_apply_refresh_owned_9x', 'fn_apply_refresh_mismatch_9x', 'fn_apply_inf_9x', 'fn_apply_visit_9x', 'fn_apply_bound_9x',
             'fn_apply_storage_owned', 'fn_apply_storage_record', 'fn_apply_storage_clear',
             'fn_apply_queue_9x',
-            'fn_release_store', 'fn_apply_binding_nt', 'fn_apply_path_nt', 'fn_apply_bound_nt', 'fn_apply_result',
+            'fn_serial_other_inf', 'fn_release_store', 'fn_apply_binding_nt', 'fn_apply_path_nt', 'fn_image_child', 'fn_image_inf', 'fn_apply_bound_nt', 'fn_apply_result',
             'fn_setup_error', 'fn_class_image_node', 'fn_install_image_nt', 'fn_image_restart', 'fn_discard_image_nt',
             'fn_stage_image_nt', 'fn_image_package_nt', 'fn_image_binding_nt',
             'fn_image_store_collision_nt', 'fn_rebind_image_nt', 'fn_preview_image_nt', 'fn_apply_image_nt',
@@ -196,7 +196,7 @@ for route, names in {
             'inf_only_name', 'inf_only_nt_name', 'inf_only_leaf', 'inf_only_driver_key', 'inf_only_live_path', 'inf_only_original',
             'inf_only_prior', 'inf_only_recorded', 'inf_only_owned', 'inf_only_nt_bound_path', 'inf_only_nt_path',
             'inf_only_stage_record', 'inf_only_stage', 'inf_only_newer', 'inf_only_nt_eligible', 'inf_only_nt_target', 'inf_only_nt_ready', 'inf_only_manual_id',
-            'inf_only_select_manual', 'inf_only_class_guid', 'inf_only_serial_value', 'inf_only_serial_receipt', 'inf_only_serial_sweep', 'inf_only_serial_read',
+            'inf_only_select_manual', 'inf_only_class_guid', 'inf_only_serial_value', 'inf_only_serial_receipt', 'inf_only_serial_sweep', 'fn_serial_ports_there', 'fn_serial_ports_remove', 'inf_only_serial_read',
             'inf_only_serial_comdb', 'inf_only_serial_release', 'inf_only_serial_finish', 'inf_only_serial_binding', 'inf_only_nt_move_ready', 'inf_only_install_nt', 'inf_only_newdev', 'inf_only_refresh_nt', 'inf_only_9x_path', 'serial_adapter_binding_9x',
             'inf_only_target_9x', 'inf_only_pending_name', 'inf_only_pending_values', 'inf_only_sweep_9x', 'inf_only_clear_9x',
             'inf_only_refresh_9x', 'fn_notify_io',
@@ -204,7 +204,7 @@ for route, names in {
             'left_devicepath_project', 'flat_inf_in_plan', 'package_files', 'devicepath_slot', 'devicepath_steps_folder', 'offer_devicepath', 'devicepath_compose', 'fn_9x_offer_fits', 'offer_devicepath_steps', 'devicepath_write',
             'offer_parent', 'have_disk_parent', 'flat_journal_file', 'flat_delete', 'offer_prune',
             'flat_missing', 'local_committed', 'have_disk_delete', 'flat_remove_list', 'flat_drop_work', 'flat_move_in',
-            'have_disk_offer', 'have_disk_rel', 'pkg_src', 'tag_one', 'package_tag', 'flat_inf_copy', 'copy_one', 'flat_tag',
+            'have_disk_offer', 'have_disk_rel', 'pkg_src', 'tag_one', 'package_tag', 'cut_bytes', 'cut_form', 'cut_drop_one', 'cut_serial', 'list_flush', 'flat_inf_copy', 'copy_one', 'flat_tag',
             'flat_check_one', 'flat_free_one', 'make_flat_copy', 'flat_select', 'copy_plan_9x',
             'flat_remove', 'have_disk_copy', 'have_disk_remove',
             'cls_remove_in', 'fn_realtek_stage', 'fn_stage_io',
@@ -229,7 +229,7 @@ for route, names in {
             'choice_page_has_rows',
             'summary_driver_choices', 'summary_fn_choices', 'rows_stack', 'st_comp_row'],
     'ntw': ['reject', 'absent_err', 'key_start', 'end_code', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
-            'un_read', 'set_recorded',
+            'un_read', 'un_serial_ports', 'set_recorded',
             'audio_file_ok', 'audio_owned', 'audio_keys_absent', 'audio_file_name',
             'audio_source_state', 'audio_plan', 'net_current', 'host_start_reject', 'host_start_action', 'net_plan', 'plan_make', 'plan_say', 'boot_replace', 'rec_drop', 'gb_file', 'gb_out',
             'set_delete_one', 'delete_retired_net_value', 'native_net_recorded', 'retire_net', 'net_stage_file', 'net_stage', 'net_commit', 'net_restore',
@@ -280,7 +280,7 @@ for route, names in {
                      'INST_VE_UAS_OTHER_DELETE', 'INST_UAS_LOGON_CHECK', 'INST_UAS_LOGON_VALUE',
                      'FN_RECORD_CHARS', 'INST_ERROR_NO_DRIVER_SELECTED', 'INF_NT_NO_COMPAT', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
-                     'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256',
+                     'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256', 'FN_TRUST_SERIAL_CAT_SHA256',
                      'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256',
                      'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256',
                      'INST_FNAME_CHARS', 'INST_NAME_REC_CHARS']:
@@ -307,7 +307,7 @@ for route, names in {
                                 r'\n\ntypedef BOOL .*?PFN_INF_ONLY_ORIGINAL.*?;$',
                                 text, re.M | re.S).group())
         for declaration in (r'^#define INF_(?:PORTS|MULTIPORT)_GUID [^\n]+',
-                            r'^#define INF_SERIAL_(?:RECEIPT|NAME_CHARS|RELEASE_ATTEMPTED|RESTART_OWED) [^\n]+',
+                            r'^#define INF_SERIAL_(?:RECEIPT|NAME_CHARS|RELEASE_ATTEMPTED|RESTART_OWED|PORTS_OWED|PORTS_KEY) [^\n]+',
                             r'^static const char \*const infSerialValues\[\].*?^\};',
                             r'^typedef struct INF_SERIAL_MOVE .*?^\} INF_SERIAL_MOVE;',
                             r'^typedef LONG \(WINAPI \*PFN_COMDB_[^\n]+'):
@@ -331,6 +331,7 @@ for route, names in {
         chunks.append(re.search(r'^struct _NTW_PREPARED \{.*?^\};',
                                 text, re.M | re.S).group())
         chunks.append('#define NTW_UN_SPARE 8')
+        chunks.append(re.search(r'^#define NTW_SERIAL_PORTS[^\n]+', text, re.M).group())
     if route == 'w95w':
         chunks.append(re.search(r'^enum \{ W95_BY_NAME_KEEP_SERIAL.*?;$',
                                 text, re.M).group())
@@ -441,6 +442,22 @@ ntwf = ntwf[ntwf.index('int inst_ntwf_use('):]
 
 eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
 wiz = (root / 'src/installer/rdcuwiz.c').read_text(encoding='ascii')
+# test_ext_cut.c: the copies' own code, against a real folder.
+cut_names = ('read_file', 'file_state', 'delete_file', 'same_file3', 'same_file', 'make_dirs', 'local_copy_name',
+             'cls_path', 'cls_folder', 'offer_parent', 'serial_inf_name', 'have_disk_entry', 'have_disk_hash',
+             'have_disk_parent', 'flat_missing', 'flat_entry', 'flat_find', 'flat_listed3', 'flat_listed',
+             'flat_join', 'flat_delete', 'flat_journal_file', 'offer_prune', 'have_disk_delete', 'flat_remove_list',
+             'local_committed', 'flat_drop_work', 'flat_tag', 'flat_check_one', 'flat_free_one', 'flat_move_in',
+             'local_remove', 'check_one', 'list_flush', 'copy_one', 'cut_bytes', 'cut_form', 'cut_match_one',
+             'local_cut', 'cut_drop_one', 'cut_serial', 'local_mend_one', 'flat_media_inf', 'flat_inf_bytes',
+             'flat_inf_copy', 'flat_file_matches', 'make_local_copy', 'make_flat_copy', 'flat_select')
+cut_types = [re.search(r'^typedef struct _' + name + r' \{.*?^\} ' + name + ';', eng, re.M | re.S).group()
+             for name in ('COPY_CTX', 'CUT_CTX')]
+cut_types.insert(0, re.search(r'^static const char \*const instInfFile\[.*?^\};', eng, re.M | re.S).group())
+cut_code = [function(eng, 'eng', name) for name in cut_names]
+cut_heads = [text[:text.index('\n{')] + ';' for text in cut_code]
+(stage / 'ext_cut_body.h').write_bytes(
+    ('\n\n'.join(cut_types + cut_heads + cut_code) + '\n').replace('\n', '\r\n').encode('ascii'))
 w95_window = [function(wiz, 'wiz', 'w95_wiz_ask')]
 w95_window += [function(eng, 'eng', name) for name in
                ('w95_pfw_mailbox_ready', 'w95_pfw_run', 'w95_remove_serial_ports', 'w95_begin', 'inst_eng_w95_window',
@@ -702,6 +719,33 @@ if class_dir.is_dir():
             lines = blob.decode("ascii").splitlines(keepends=True)
             text = "\n".join("        " + json.dumps(line) for line in lines)
             prior_rows.append("    { " + json.dumps(name) + ",\n" + text + " },")
+# The earlier releases' NT INFs, each listed by digest. A shallow class
+# checkout may lack these commits; each one absent is skipped by name.
+lineage_names = ("rdcuflpn.inf", "rdcurnds.inf", "rdcucdc.inf", "rdcucdcm.inf",
+                 "rdcupad2.inf", "rdcupadx.inf", "rdcumidi.inf", "rdcuaud.inf")
+# The INFs are kept as files beside the suite: as C literals, they pass
+# the old compiler's heap limit.
+lineage_rows = []
+if class_dir.is_dir():
+    for release in ("254e12b4", "ee353977", "dae92275"):
+        if subprocess.run(git + ["cat-file", "-e", release + "^{commit}"],
+                          capture_output=True).returncode != 0:
+            print(f"SKIP earlier INF digests of {release}: the class checkout lacks it.")
+            continue
+        paths = subprocess.check_output(
+            git + ["ls-tree", "-r", "--name-only", release, "--", "releases"],
+            text=True, encoding="ascii").splitlines()
+        for name in lineage_names:
+            found = [p for p in paths if p.endswith(f"/nt-x86/{name}")]
+            if len(found) > 1:
+                raise SystemExit(f"{release} has more than one nt-x86 {name}")
+            for path in found:
+                blob = subprocess.check_output(git + ["show", release + ":" + path])
+                kept = f"lineage-{hashlib.sha256(blob).hexdigest()}.inf"
+                (stage / kept).write_bytes(blob)
+                lineage_rows.append(f'    {{ "{name}", "{kept}" }},')
+(stage / "lineage_infs.h").write_bytes(
+    "".join(row + "\r\n" for row in lineage_rows).encode("ascii"))
 def c_inf(blob):
     return "\n".join("        " + json.dumps(line.decode("ascii"))
                      for line in blob.splitlines(keepends=True))

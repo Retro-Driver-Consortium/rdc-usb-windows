@@ -28,7 +28,7 @@ The installation (`rdcuehci.inf`) writes every driver setting below but `RdcUsbE
 
 Because the driver key comes first, a value set in the `RdcUsb` key takes effect only for a controller whose driver key holds no usable number for it (delete the value there); `RdcUsbLogVerbosity` alone takes effect from the `RdcUsb` key at once.
 
-`RdcUsbEhciSystemOwn` is written by the installer, not by the installation, into the service key `HKLM\System\CurrentControlSet\Services\rdcuehci`, and the driver reads it from there. The Tree includes this marker in both reports.
+`RdcUsbEhciSystemOwn` is written by the installer on Windows 98 SE to 10, not by the installation, into the service key `HKLM\System\CurrentControlSet\Services\rdcuehci`, and the driver reads it from there; on Windows 95 and NT 3.1 to 4.0 nothing writes it. The Tree includes this marker in both reports.
 
 ## The driver's settings
 

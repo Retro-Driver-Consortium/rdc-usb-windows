@@ -63,6 +63,7 @@ KERNEL32.DLL!GetEnvironmentStringsW   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!GetEnvironmentVariableA   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!GetExitCodeProcess   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!GetFileAttributesA   all   as in rdcuinst.exe-x86.allow
+KERNEL32.DLL!GetFileTime   all   the written-through copy keeps the source's time (inst_jrnw_copy); every kernel32 in docs/gap-analysis/user-exports*.csv has it
 KERNEL32.DLL!GetFileSize   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!GetFileType   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!GetFullPathNameA   all   as in rdcuinst.exe-x86.allow
@@ -109,6 +110,7 @@ KERNEL32.DLL!SetEndOfFile   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!SetEvent   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!SetFileAttributesA   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!SetFilePointer   all   as in rdcuinst.exe-x86.allow
+KERNEL32.DLL!SetFileTime   all   the written-through copy keeps the source's time (inst_jrnw_copy); every kernel32 in docs/gap-analysis/user-exports*.csv has it
 KERNEL32.DLL!SetHandleCount   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!SetLastError   all   as in rdcuinst.exe-x86.allow
 KERNEL32.DLL!SetStdHandle   all   as in rdcuinst.exe-x86.allow

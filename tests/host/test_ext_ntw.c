@@ -51,7 +51,8 @@ static int key_make(HKEY parent, const char *p, HKEY *k)
 static int key_delete_tree(HKEY k, const char *p)
 {
     int i; (void)k;
-    if (failKeyDelete && strstr(p, "\\Drivers\\rdcuaud") != NULL) return 0;
+    if (failKeyDelete == 1 && strstr(p, "\\Drivers\\rdcuaud") != NULL) return 0;
+    if (failKeyDelete == 2 && strstr(p, "\\RdcUsbSerialPorts") != NULL) return 0;
     for (i = 0; i < keyCount; i++) if (strstr(keys[i].path, p)) keys[i].path[0] = 0;
     return 1;
 }
@@ -1405,6 +1406,105 @@ static void console_routes(void)
     }
 }
 
+/* rdcuser.sys's kept COM numbers, Services\WDMHOST\RdcUsbSerialPorts (FD
+ * record 0038, section 12): taken out with the hosted serial driver's key,
+ * values and any subkey, and nothing else of the host's key or of another
+ * vendor's serial driver. Modes: 0 both keys there; 1 the table absent;
+ * 2 the boot exception; 3 no serial driver in the record; 4 no record (the
+ * fallback); 5 a refused delete, then the next run. */
+static void hosted_serial_ports_uninstall(void)
+{
+    static const char drv[] = NTI_HOST_KEY "\\Drivers\\rdcuser";
+    static const char table[] = NTI_HOST_KEY "\\RdcUsbSerialPorts";
+    static const char sub[] = NTI_HOST_KEY "\\RdcUsbSerialPorts\\Sub";
+    static const char other[] = NTI_HOST_KEY "\\Drivers\\rdcuxhci";
+    static const char params[] = NTI_HOST_KEY "\\Parameters";
+    static const char com[] = "COM5";
+    static char saved[4096];
+    /* Another vendor's: a hosted driver, a serial service, the port map. */
+    static const char *const foreign[] = {
+        NTI_HOST_KEY "\\Drivers\\vndserial", NTI_HOST_KEY "\\VndSerialPorts",
+        "SYSTEM\\CurrentControlSet\\Services\\VndSer\\Ports",
+        "HARDWARE\\DEVICEMAP\\SERIALCOMM"
+    };
+    int mode, i;
+
+    for (mode = 0; mode <= 5; mode++) {
+        char tail[80], *q;
+        HKEY host, k;
+        DWORD start = 0, type = 0, n = sizeof(start);
+        int entries = 0, result;
+
+        reset();
+        CHECK(rec_save(), "serial ports: record saved before the seed");
+        if (mode != 3) {
+            CHECK(rec_add(NTI_REC_KEY, drv, 0, NULL) && key_make(HKEY_LOCAL_MACHINE, drv, &k),
+                  "serial ports: seed the hosted serial driver's key");
+        }
+        CHECK(rec_add(NTI_REC_KEY, other, 0, NULL) && key_make(HKEY_LOCAL_MACHINE, other, &k) &&
+              key_make(HKEY_LOCAL_MACHINE, params, &k),
+              "serial ports: seed another hosted driver's key and the host's Parameters");
+        fx_set(k, "Other", 0, REG_SZ, (const BYTE *)"x", 2);
+        for (i = 0; i < 4; i++) {
+            CHECK(key_make(HKEY_LOCAL_MACHINE, foreign[i], &k),
+                  "serial ports: seed another vendor's serial key");
+        }
+        if (mode != 1) {
+            CHECK(key_make(HKEY_LOCAL_MACHINE, table, &k), "serial ports: seed the table");
+            fx_set(k, "USB\\VID_9710&PID_7843\\A1#00", 0, REG_SZ, (const BYTE *)com, sizeof(com));
+            CHECK(key_make(HKEY_LOCAL_MACHINE, sub, &k), "serial ports: seed a subkey");
+        }
+        bootKey = mode == 2;
+        if (mode != 4) {
+            for (q = recText; (q = strchr(q, '\n')) != NULL; q++) entries++;
+            CHECK(inst_nt_rec_footer(tail, sizeof(tail), entries - 1), "serial ports: seal the record");
+            strcat(recText, tail);
+            /* A copy: the uninstall empties recText before it reads the file. */
+            inst_copy(saved, recText, sizeof(saved));
+            fx_add("C:\\INSTALL\\" NTI_REC_NAME, "record")->bytes = saved;
+            fx_file("C:\\INSTALL\\" NTI_REC_NAME)->size = strlen(saved);
+        }
+        failKeyDelete = mode == 5 ? 2 : 0;
+        run.Uninstall = run.Yes = 1;
+        result = run_uninstall(&run);
+        if (mode == 5) {
+            CHECK(result != INST_EXIT_DONE && key_there(table) == NTI_PRESENT &&
+                  strstr(output, "RdcUsbSerialPorts: could not be removed.") != NULL,
+                  "serial ports: a refused delete is reported and not taken as done");
+            CHECK(key_there(drv) == NTI_ABSENT, "serial ports: the driver's own key went first");
+            failKeyDelete = 0;
+            result = run_uninstall(&run);
+        }
+        CHECK(result == INST_EXIT_DONE || result == INST_EXIT_RESTART,
+              "serial ports: the uninstall finishes");
+        if (mode == 0 || mode == 5) {
+            CHECK(key_there(table) == NTI_ABSENT && key_there(sub) == NTI_ABSENT &&
+                  key_there(drv) == NTI_ABSENT &&
+                  strstr(output, "WDMHOST\\RdcUsbSerialPorts: removed") != NULL,
+                  "serial ports: the table goes with the serial driver's key, values and subkey");
+        } else if (mode == 1) {
+            CHECK(key_there(table) == NTI_ABSENT && key_there(drv) == NTI_ABSENT &&
+                  strstr(output, "RdcUsbSerialPorts") == NULL,
+                  "serial ports: an absent table is no error and is not named");
+        } else {
+            CHECK(key_there(table) == NTI_PRESENT && key_there(sub) == NTI_PRESENT,
+                  mode == 2 ? "serial ports: the boot exception keeps the table with the keys" :
+                  mode == 4 ? "serial ports: without a record nothing shows the table is Setup's" :
+                              "serial ports: no serial driver in the record leaves the table");
+            CHECK(mode == 3 || strstr(output, "WDMHOST\\RdcUsbSerialPorts: kept") != NULL,
+                  "serial ports: the kept table is said");
+        }
+        CHECK(fx_open(HKEY_LOCAL_MACHINE, NTI_HOST_KEY, 0, KEY_READ, &host) == ERROR_SUCCESS &&
+              fx_query(host, "Start", NULL, &type, (BYTE *)&start, &n) == ERROR_SUCCESS &&
+              start == 3 && key_there(params) == NTI_PRESENT,
+              "serial ports: the host's key, its values and its other subkeys stay");
+        for (i = 0; i < 4; i++) {
+            CHECK(key_there(foreign[i]) == NTI_PRESENT,
+                  "serial ports: another vendor's serial keys stay");
+        }
+    }
+}
+
 #include "test_inst_net_nt.h"
 
 int main(void)
@@ -1424,6 +1524,7 @@ int main(void)
     boot_upgrade();
     base_receipt_uninstall(0);
     base_receipt_uninstall(1);
+    hosted_serial_ports_uninstall();
     audio_plans();
     dir_alias();
     audio_engine();

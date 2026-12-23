@@ -203,8 +203,8 @@ Every run that installs, updates or uninstalls writes a log; the Welcome page sh
 
 On Windows 8, 8.1 and 10 Setup reads whether Secure Boot is on. Where it is on, Setup stops before any change when the USB 3 drivers are in the run: Windows would load none of them, and every USB 3 controller, the keyboard's and mouse's included, would stop working. On 32-bit Windows it also stops when the Thunderbolt / USB4 support is in the run: Windows makes the connection manager a boot driver while it installs its filter, and a start that cannot load it does not finish. Setup says so and stays on the page, so the box can be unticked. Turn Secure Boot off in the computer's firmware setup to install them.
 
-On Windows Vista through 10 x64, the signed UAS, gamepad, MIDI and audio
-drivers require Test Mode. When Setup installs UAS or you select one of the
+On Windows Vista through 10 x64, the signed UAS, gamepad, MIDI, audio and
+serial drivers require Test Mode. When Setup installs UAS or you select one of the
 other signed offers, Setup verifies and adds
 `USBDRV\rdc-usb-function-drivers.cer` to the machine Root and
 TrustedPublisher stores. Uninstall removes only entries Setup added and
@@ -311,6 +311,13 @@ open for each COM port then too, and Setup does not wait for it. Its ports appea
 under **Ports (COM & LPT)**. At the upgrade, each port takes the lowest free
 COM number starting at `RdcUsbSerialMinPort`, usually the one it had, and saves it for the adapter. Check the COM number in Device Manager.
 CDC-ACM devices use Windows' own `usbser.sys` through `rdcucdc.inf`.
+See [USB serial ports](serial-ports.md).
+
+### Windows XP x64 and 64-bit Windows Vista and 7
+
+Keep `rdcuser2.inf`, `rdcuserc.inf`, `rdcuser.sys` and `rdcuser.cat`
+together in `USBDRV\serial\nt-x64`. Setup offers and stages them as on
+32-bit Windows XP, and the adapter is installed the same way.
 See [USB serial ports](serial-ports.md).
 
 Windows can also ask for its installation files on these systems. The EHCI INF queues `usbd.sys`, and the xHCI INF queues both `usbd.sys` and `usbui.dll`, through `layout.inf`. If Windows asks for the source and offers a location field, point it to the folder containing the requested file, such as the matching CD's `I386` folder (`E:\I386`) or the folder where you keep the Windows source files.

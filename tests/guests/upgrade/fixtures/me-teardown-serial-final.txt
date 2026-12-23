@@ -1,0 +1,25 @@
+UPG probe 2
+UPG begin c736bfe629593c0b-final
+UPG serial opened COM3
+UPG exit SEROPEN.TXT 0
+UPG exit SERPORT.TXT 0
+UPG exit SERCLASS.TXT 0
+UPG keyboard-pending
+UPG keyboard-window RDC upgrade keyboard
+UPG key-ready 0 44 63
+UPG key-ready 1 44 63
+UPG key-ready 2 44 63
+UPG key-ready 3 44 63
+UPG key-ready 4 44 63
+UPG key-ready 5 44 63
+UPG key-ready 6 44 63
+UPG key-ready 7 44 63
+UPG key-ready 8 44 63
+UPG key-ready 9 44 63
+UPG key-ready 10 44 63
+UPG key-ready 11 44 63
+UPG keyboard-probe-read
+UPG keyboard vidhyaoyveea
+UPG done c736bfe629593c0b-final
+UPG shutdown request SHExitWindowsEx 5
+UPG shutdown shell launched

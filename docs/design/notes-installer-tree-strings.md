@@ -1207,3 +1207,7 @@ rdcuehci.sys, rejected OHCI or EHCI register window (approved as drafted by the 
 Approved wording for native 9x and hosted Windows 95 (record 0280):
 
 "rdcusrpd.vxd from another installation is present; the serial driver was not updated"
+
+## Legacy NT routes wording
+
+Draft wording from [design record 0286](0286-tree-legacy-nt-routes.md): the Logging level window's line for a driver with no hosted device on NT 3.1 to 4.0, "Now: " before the existing level line ("<n> - <level> (machine-wide)", "<n> - read as 2 (machine-wide)", "<n> - <level> (no value set)", "<value> machine-wide is not a REG_DWORD", <value> RdcUsbLogVerbosity or RdcUsbCmLogVerbosity, "not read"), the USB Tree page's section "Which key each route writes on NT 3.1 to 4.0" with its table, and the matching sentences of the settings, USB 2.0 settings, Thunderbolt and USB4 and command-line pages.

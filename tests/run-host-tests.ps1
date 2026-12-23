@@ -276,6 +276,7 @@ if (-not $CheckStage -and $Suite -eq "") {
         "tests\guests\screens_nt6_test.py",
         "tests\guests\rigcore\test_catalogue.py",
         "tests\guests\rigcore\test_stuck.py",
+        "tests\guests\rigcore\test_stalldump.py",
         "tests\guests\rigcore\test_rawlog.py",
         "tests\guests\rigcore\test_sfr.py",
         "tests\test-stamp-pe.py"
@@ -401,6 +402,7 @@ $suites = @(
     @{ Name = "test_fnplan"; Src = "test_fnplan.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_cls"; Src = "test_cls.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
+    @{ Name = "test_ext_cut"; Src = "test_ext_cut.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c"; WindowsHeaders = $true },
     @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_vid"; Src = "test_vid.c ..\installer\rdcu_inst_vid.c" },
@@ -545,6 +547,8 @@ $testDir = Join-Path $stage "test"
 # Compile the route bodies as they stand, with synthetic Windows inputs.
 & $python (Join-Path $Root "tests\host\stage_ext_routes.py") $Root $testDir $ClassDir
 if ($LASTEXITCODE -ne 0) { throw "installer route staging failed" }
+& $python (Join-Path $Root "tests\host\stage_tree_settings.py") $Root $testDir $ClassDir
+if ($LASTEXITCODE -ne 0) { throw "a setting the USB Tree's table is held to could not be read" }
 & python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
 if ($LASTEXITCODE -ne 0) { throw "EHCI and wizard upgrade route staging failed" }
 if ($suites.Name -contains "test_xhci_start" -or $suites.Name -contains "test_xhci_start_qemu") {

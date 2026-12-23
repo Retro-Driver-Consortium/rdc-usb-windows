@@ -72,7 +72,7 @@ The release ZIP is `rdc-usb-windows-<version>.zip`, with a `.sha256` file.
 The release page also offers two F6 floppy images for text-mode Setup of Windows 2000, XP and Server 2003, each with its own `.sha256` file:
 
 - `rdc-usb-f6-2kxp-x86-<version>.img` (32-bit)
-- `rdc-usb-f6-2kxp-x64-<version>.img` (64-bit)
+- `rdc-usb-f6-xp-x64-<version>.img` (64-bit; `rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0)
 
 See [the F6 floppy](docs/using/integration.md#the-f6-floppy).
 
@@ -201,7 +201,7 @@ Folder contents, driver paths and manual installation: [integration guide](docs/
 - NT 3.1 to 3.51, USB disk at startup: when rdc-winwdm's host starts with Windows, a USB disk attached while Windows starts does not get a drive letter. Plug the disk in after Windows has started.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 
-The full list is in the [0.2.0.0 release notes](docs/using/release-notes-0.2.0.0.md#known-limits).
+The full list is in the [0.2.1.0 release notes](docs/using/release-notes-0.2.1.0.md#known-limits).
 
 ## Architecture
 

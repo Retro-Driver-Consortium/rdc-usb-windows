@@ -19,6 +19,9 @@ OTHERPKGS_UNTIL = (0, 1, 9, 0)
 VERIFY = runpy.run_path(str(HERE / "verify-downloads.py"))
 SETTINGS_SOURCE = VERIFY["SETTINGS_SOURCE"]
 F6 = runpy.run_path(str(HERE / "check-f6-oem.py"))
+# Windows 2000 has no 64-bit version, so from this release on the 64-bit F6
+# image is named for XP alone; earlier releases keep the 2kxp-x64 name.
+F6_XP_X64_FROM = F6["F6_XP_X64_FROM"]
 manifest = F6["manifest"]
 
 
@@ -70,13 +73,15 @@ def write_zip(path, files, day):
     path.with_suffix(".zip.sha256").write_bytes(manifest({path.name: zip_digest(path)}))
 
 
-def check_package(names, read_member, member_size, source_root, release_scope, *, f6, allow_unsigned):
+def check_package(names, read_member, member_size, source_root, release_scope, *, f6, allow_unsigned,
+                  version=None):
     full = release_scope == "full"
     if not full:
         VERIFY["check_scoped_members"](names, read_member, VERIFY["scope_deny"](release_scope), release_scope)
     if f6:
         faults, notes = F6["check_package_files"](
-            names, read_member, member_size, source_root, full=full, allow_unsigned=allow_unsigned)
+            names, read_member, member_size, source_root, full=full, allow_unsigned=allow_unsigned,
+            version=version)
     elif not full:
         faults, notes = F6["archive_media_faults"](
             ((name, member_size(name)) for name in names), read_member), []
@@ -86,7 +91,7 @@ def check_package(names, read_member, member_size, source_root, release_scope, *
     return notes
 
 
-def verify_zip(path, files, day, *, source_root, release_scope, f6, allow_unsigned):
+def verify_zip(path, files, day, *, source_root, release_scope, f6, allow_unsigned, version=None):
     with ZipFile(path) as archive:
         require(archive.namelist() == sorted(files.keys() | {SUMS}) and not archive.comment,
                 f"{path.name}: unexpected inventory, entry order or archive comment")
@@ -103,7 +108,7 @@ def verify_zip(path, files, day, *, source_root, release_scope, f6, allow_unsign
         require(archive.read(SUMS) == manifest(digests), f"{path.name}: manifest differs")
         sizes = {entry.filename: entry.file_size for entry in archive.infolist()}
         notes = check_package(sizes, archive.read, sizes.__getitem__, source_root, release_scope,
-                              f6=f6, allow_unsigned=allow_unsigned)
+                              f6=f6, allow_unsigned=allow_unsigned, version=version)
         for note in notes:
             print(f"NOTE: {note}")
     digest = zip_digest(path)
@@ -157,7 +162,8 @@ def input_files(base, readme, root, version=None):
 
 def f6_image_names(version):
     require(re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version), "Invalid release version")
-    return {f"nt-{arch}": f"rdc-usb-f6-2kxp-{arch}-{version}.img" for arch in ("x86", "x64")}
+    x64 = "xp" if tuple(map(int, version.split("."))) >= F6_XP_X64_FROM else "2kxp"
+    return {"nt-x86": f"rdc-usb-f6-2kxp-x86-{version}.img", "nt-x64": f"rdc-usb-f6-{x64}-x64-{version}.img"}
 
 
 def downloads(version):
@@ -181,16 +187,16 @@ def repack(dest, version, day, files, *, base=None, source_root=None, release_sc
     require(README in files, "Missing root readme")
     if images:
         check_package(files, lambda name: files[name].read_bytes(), lambda name: files[name].stat().st_size,
-                      source_root, release_scope, f6=True, allow_unsigned=allow_unsigned)
+                      source_root, release_scope, f6=True, allow_unsigned=allow_unsigned, version=version)
     with TemporaryDirectory(dir=dest.parent, prefix=".repack-") as temp:
         stage = Path(temp) / "downloads"
         stage.mkdir()
         write_zip(stage / name, files, day)
         verify_zip(stage / name, files, day, source_root=source_root, release_scope=release_scope,
-                   f6=bool(images), allow_unsigned=allow_unsigned)
+                   f6=bool(images), allow_unsigned=allow_unsigned, version=version)
         if images:
             F6["make_download_images"](stage, base, source_root, f6_image_names(version),
-                                       allow_unsigned=allow_unsigned)
+                                       allow_unsigned=allow_unsigned, version=version)
         stage.rename(dest)
 
 
@@ -212,10 +218,11 @@ def main():
         else:
             name, *images = downloads(args.version)
             verify_zip(args.out / name, files, args.date, source_root=args.root,
-                       release_scope=args.release_scope, f6=bool(images), allow_unsigned=args.allow_unsigned)
+                       release_scope=args.release_scope, f6=bool(images), allow_unsigned=args.allow_unsigned,
+                       version=args.version)
             if images:
                 F6["check_download_images"](args.out, args.base, args.root, f6_image_names(args.version),
-                                           allow_unsigned=args.allow_unsigned)
+                                           allow_unsigned=args.allow_unsigned, version=args.version)
     except (OSError, ValueError, BadZipFile) as error:
         parser.exit(1, f"FAIL: {error}\n")
 

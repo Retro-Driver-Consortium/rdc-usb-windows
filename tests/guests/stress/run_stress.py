@@ -262,7 +262,8 @@ class Reading(SetupGuest, e0.Reading):
             args += ['-serial', serial]
             if measured:
                 for event in ('usb_msd_cmd_*', 'usb_msd_send_status', 'usb_msd_reset',
-                              'usb_msd_maxlun', 'usb_msd_fatal_error', 'usb_xhci_port_*', 'usb_hub_*'):
+                              'usb_msd_maxlun', 'usb_msd_fatal_error', 'usb_xhci_port_*', 'usb_hub_*',
+                              'usb_xhci_run_noop'):
                     args += ['-trace', event]
                 args += ['-D', str(self.root / f'xp-load-trace-{tag}.log')]
         stall = guest_stage.stall_device(getattr(self.a, 'leg_row', {}))
@@ -388,6 +389,8 @@ class Reading(SetupGuest, e0.Reading):
                 self.last_look(None, scratch, proc, 'install')
             finally:
                 q.stop_qemu(proc, self.qmp)
+                if proc.poll() is not None:
+                    e0.stalldump.clear_pending(self.dir, self.tag)
 
     def cd_drive(self, lines, watcher):
         if self.a.old:
@@ -395,13 +398,13 @@ class Reading(SetupGuest, e0.Reading):
                 if re.fullmatch(r'E0 CD [A-Z]', line):
                     watcher.set_cd_drive(line[-1])
 
-    def poweroff_regs(self, after):
+    def poweroff_regs(self, after, **kwargs):
         if self.tag.startswith('stress'):
             try:
-                self.shot(f'poweroff-regs-{self.tag}-{after}')
+                self.shot(f'poweroff-regs-{self.tag}-{after}', **kwargs)
             except (OSError, q.QmpError, ValueError) as exc:
                 self.note(f'Poweroff screen could not be read: {exc}')
-        super().poweroff_regs(after)
+        super().poweroff_regs(after, **kwargs)
 
     def shutdown(self, proc, step=None, monitor=None):
         """Wait for the guest to switch off. True when an XP stop page came instead."""
@@ -414,10 +417,10 @@ class Reading(SetupGuest, e0.Reading):
             next_look = time.monotonic()
             while proc.poll() is None and time.monotonic() < deadline:
                 if time.monotonic() >= next_look:
-                    if self.xp_stop(step, scratch, proc, phase=phase):
+                    if self.xp_stop(step, scratch, proc, phase=phase, deadline=deadline):
                         return True
                     next_look = time.monotonic() + STOP_LOOK
-                time.sleep(0.5)
+                time.sleep(max(0, min(0.5, deadline - time.monotonic())))
             off = proc.poll() is not None
         else:
             off = super().wait_off(proc, seconds=limit)
@@ -434,10 +437,11 @@ class Reading(SetupGuest, e0.Reading):
                 raise RuntimeError('QEMU exit lacks a guest-shutdown QMP event')
             return False
         name = 'poweroff-' + self.tag
-        screen = self.shot(name)
-        if self.xp_stop(step, scratch, proc, first=screen, phase=phase):
+        deadline = time.monotonic() + e0.stalldump.CAPTURE_SECONDS
+        screen = self.shot(name, deadline=min(deadline, time.monotonic() + 5))
+        if self.xp_stop(step, scratch, proc, first=screen, phase=phase, deadline=deadline):
             return True
-        regs = self.samples(name, 8)
+        regs = self.samples(name, 8, deadline=deadline)
         if (not self.a.old or screen is None or not ring0_spin(regs, '98se')
                 or any(int(ip, 16) >= 0xC0040000 for ip in re.findall(r'\bEIP=([0-9a-fA-F]+)', regs))):
             raise RuntimeError('Guest shutdown timed out without the known 98 SE VMM signature')
@@ -446,14 +450,17 @@ class Reading(SetupGuest, e0.Reading):
         self.result['flakes'].append(f'FLAKE-0031 {self.tag}: VMM spin after guest poweroff request')
         return False
 
-    def samples(self, name, count):
+    def samples(self, name, count, *, deadline=None):
         path = self.root / (name + '.txt')
         chunks = []
         for index in range(count):
             if index:
-                time.sleep(0.5)
+                delay = 0.5 if deadline is None else max(0, min(0.5, deadline - time.monotonic()))
+                time.sleep(delay)
             try:
-                sample = q.hmp(self.qmp, 'info registers', timeout=8)
+                options = {} if deadline is None else {
+                    'transaction_timeout': e0.stalldump.remaining(deadline)}
+                sample = q.hmp(self.qmp, 'info registers', timeout=8, **options)
             except (OSError, RuntimeError) as exc:
                 chunks.append(f'--- sample {index}\nregister sample unavailable: {exc}')
                 break
@@ -550,6 +557,7 @@ class Reading(SetupGuest, e0.Reading):
                         require_9x_boot=self.a.old)
         stream = Dispatch(reader)
         lines = []
+        powered_off = threading.Event()
         state = dict(step=None, cycle=None, began=origin, keys=None, sent={}, ready=None,
                      xp_go=False, cdm=None, go=False, next_key=origin)
         if self.a.variant == 'clean-load':
@@ -561,10 +569,14 @@ class Reading(SetupGuest, e0.Reading):
             if line.startswith('E0 '):
                 index = len(lines)
                 lines.append(line)
+                if line == 'E0 POWEROFF':
+                    powered_off.set()
                 self.handle(line, state, watcher, serial_index=index, received_at=at)
 
         def active():
-            return 'E0 POWEROFF' not in lines
+            # Asked for every record: a search of the whole log here falls
+            # behind the guest once a load leg has written enough of it.
+            return not powered_off.is_set()
 
         monitor = proc = None
         reader.start()
@@ -587,7 +599,7 @@ class Reading(SetupGuest, e0.Reading):
                     state['began'] += time.monotonic() - now
                     stream.last_at = None  # The queued record closes the episode already recorded.
                     continue
-                if 'E0 POWEROFF' in lines:
+                if powered_off.is_set():
                     if self.shutdown(proc, state['step'], monitor):
                         return False
                     if 'E0 SD ALLDONE' not in lines:
@@ -676,6 +688,8 @@ class Reading(SetupGuest, e0.Reading):
                         try:
                             if proc is not None:
                                 q.stop_qemu(proc, self.qmp)
+                                if proc.poll() is not None:
+                                    e0.stalldump.clear_pending(self.dir, self.tag)
                         finally:
                             reader.close()
                     if load_capture:
@@ -803,7 +817,8 @@ class Reading(SetupGuest, e0.Reading):
         except (ValueError, IndexError):
             return None
 
-    def xp_stop(self, step, scratch, proc, first=None, phase=None, halt_on_blue=False, require_screen=False):
+    def xp_stop(self, step, scratch, proc, first=None, phase=None, halt_on_blue=False,
+                require_screen=False, *, deadline=None):
         """Keep an XP stop page, without a key, until its dump completes.
 
         The retention latch (self.bugcheck) is set from the first stop frame,
@@ -811,9 +826,10 @@ class Reading(SetupGuest, e0.Reading):
         """
         if self.a.guest != 'xp':
             return False
+        options = {} if deadline is None else {'deadline': deadline}
         if first is None:
             try:
-                first = q.grab(self.qmp, scratch)
+                first = q.grab(self.qmp, scratch, **options)
             except (OSError, q.QmpError, ValueError):
                 if require_screen:
                     raise
@@ -851,9 +867,14 @@ class Reading(SetupGuest, e0.Reading):
         read, pair = first, None
         # The first grab can land while the STOP line is still being drawn.
         while len(captures) < STOP_TRIES and proc.poll() is None:
-            time.sleep(1 if len(captures) == 1 else STOP_GAP)
+            delay = 1 if len(captures) == 1 else STOP_GAP
+            if deadline is not None and time.monotonic() + delay >= deadline:
+                break
+            time.sleep(delay)
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
-                screen = q.grab(self.qmp, scratch)
+                screen = q.grab(self.qmp, scratch, **options)
             except (OSError, q.QmpError, ValueError) as exc:
                 # A failed read uses up its capture slot, so a pair stays consecutive.
                 record['errors'].append(f'grab: {type(exc).__name__}: {exc}')

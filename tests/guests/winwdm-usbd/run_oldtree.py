@@ -130,20 +130,23 @@ def disk_run1():
             ":end\n")
 
 
-def disk_run2(cmd, system, readonly=False):
+def disk_run2(cmd, system, readonly=False, settings=False):
     """RUN2.CMD: RUN.CMD's installation, the hosted disk driver's install
     after the controller's, the host's start, tree and log, then the runner
     from C: with the 'disk' argument ('disk ro' for a write-protected
-    stick). RUNOK.TXT as on the other legs."""
+    stick). SETTINGS: the settings leg (task 12.12), which installs no disk
+    driver and gives the runner the 'ntset' argument. RUNOK.TXT as on the
+    other legs."""
     lines = cmd.replace("@echo off\n", "", 1).split("\n")
     out = ["@echo off"]
     for ln in lines:
         if not ln:
             continue
         out.append(ln)
-        if ln.startswith("a:\\hostctl install ") and "rdcumsc" not in ln:
+        if ln.startswith("a:\\hostctl install ") and "rdcumsc" not in ln and not settings:
             out.append("a:\\hostctl install rdcumsc a:\\rdcumsc.sys /inf a:\\rdcumscw.inf > a:\\inst2.txt")
-    out += ["c:\\rdcutrun.exe %s disk%s" % (guest_system(system), " ro" if readonly else ""),
+    args = "ntset" if settings else "disk%s" % (" ro" if readonly else "")
+    out += ["c:\\rdcutrun.exe %s %s" % (guest_system(system), args),
             "if errorlevel 1 goto runbad",
             "echo RUNOK > a:\\RUNOK.TXT",
             "goto end",
@@ -154,6 +157,15 @@ def disk_run2(cmd, system, readonly=False):
 
 
 FIRST = "floppy1.img"
+
+
+def two_media(a):
+    """The legs on two media with the harness's swap: disk mode, and the
+    settings leg (task 12.12), whose Tree (about 860 KB) and rdc-winwdm
+    1.5's host and rdcuehci (about 1 MB) do not fit one 1.44 MB medium."""
+    return getattr(a, "mode", "") == "disk" or bool(getattr(a, "settings", False))
+
+
 BS = chr(92)
 STICK_TAG = "rdc nteject stick"
 REPLUG_TAG = T.REPLUG_TAG  # the judge's own text
@@ -215,7 +227,7 @@ class Media:
         # start, tree and log answers were cut short on NT 3.51 and 4.0
         # (0-byte TREE.TXT and LOG.TXT). Move the Tree off the medium before
         # the first answer is written, and only after the copy is verified.
-        if getattr(self.a, "mode", "") == "disk":
+        if two_media(self.a):
             self.nt_disk(pkg, system, cmd, out, work)
             return
         cmd = run_cmd(cmd, system)
@@ -224,11 +236,15 @@ class Media:
         update(out, data)
 
     def nt_disk(self, pkg, system, cmd, out, work):
-        """OUT is the data floppy; the first medium is made beside it."""
+        """OUT is the data floppy; the first medium is made beside it. The
+        hosted disk driver's files only in disk mode."""
+        settings = bool(getattr(self.a, "settings", False))
         # the data floppy has no RUN.CMD: the first medium's stub is the only one
-        files = {"RUN2.CMD": W.crlf(disk_run2(cmd, system, getattr(self.a, "readonly", False))), "RUN.CMD": None}
-        for n in MSC_FILES:
-            files[n.upper()] = Path(pkg, n).read_bytes()
+        files = {"RUN2.CMD": W.crlf(disk_run2(cmd, system, getattr(self.a, "readonly", False), settings)),
+                 "RUN.CMD": None}
+        if not settings:
+            for n in MSC_FILES:
+                files[n.upper()] = Path(pkg, n).read_bytes()
         update(out, files)
         first = os.path.join(work, FIRST)
         I.floppy.make(first, [], label="TREEDISK")
@@ -446,7 +462,7 @@ class Monitor:
         self.capture(g, os.path.join(self.a.run, "tree-replug.png"))
 
     def poll(self, g, image):
-        if getattr(self.a, "mode", "") == "disk" and not self.swapped and self.a.op == "nt":
+        if two_media(self.a) and not self.swapped and self.a.op == "nt":
             self.swap(g, image)
             return True
         if self.a.op == "w95":
@@ -463,7 +479,11 @@ class Monitor:
             return False
         if phase != self.phase:
             self.phase, self.since = phase, time.monotonic()
-            self.capture(g, os.path.join(self.a.run, "tree-%s-start.png" % phase))
+            shot = self.capture(g, os.path.join(self.a.run, "tree-%s-start.png" % phase))
+            # the settings leg's window stages: the runner holds each one
+            # settled for 15 s, so the screen at its change is the stage's
+            if shot and getattr(self.a, "settings", False) and phase.startswith("ntwin-"):
+                self.screens.append(phase)
         if phase == "unplug" and getattr(self.a, "mode", "") == "disk" and self.replugged is None:
             self.replug(g)
         if phase.startswith("gui") and phase not in self.closed and time.monotonic() - self.since >= 40:
@@ -540,7 +560,8 @@ def finish(a, rc, hashes):
             replug = f.read()
     checks = T.checks(a.system, a.leg, files, a.monitor.screens, texts["tree"] if texts else None,
                       disk=disk, debug=texts.get("log", "") if texts else "", sticks=getattr(a, "sticks", 1),
-                      replug=replug, readonly=getattr(a, "readonly", False))
+                      replug=replug, readonly=getattr(a, "readonly", False),
+                      settings=bool(getattr(a, "settings", False)))
     if a.op == "w95":
         I.w95_collect_files(a.run)
         checks += O.w95_checks(a.leg, a.inf_text, I.w95_texts(a.run), a.system)
@@ -576,6 +597,8 @@ def finish(a, rc, hashes):
               "verdict": O.verdict(checks), "screens": a.monitor.screens,
               "screens_lost": a.monitor.lost,
               "checks": [dict(what=w, verdict=v, detail=d) for w, v, d in checks]}
+    if getattr(a, "settings", False):
+        result["settings"] = True
     with open(os.path.join(a.run, "result.json"), "w") as f:
         json.dump(result, f, indent=1)
     for w, v, d in checks:
@@ -601,7 +624,11 @@ def main():
                        help="disk mode: the stick attached write-protected (QEMU readonly=on)")
         p.add_argument("--qemu", default="qemu-system-i386")
         p.add_argument("--port", type=int, default=0)
-        p.add_argument("--timeout", type=int, default=1200)
+        p.add_argument("--timeout", type=int, default=None,
+                       help="seconds for the runner (1200; 3000 with --settings)")
+        if kind == "nt":
+            p.add_argument("--settings", action="store_true",
+                           help="NT 4.0: what /set and the Settings window write (task 12.12), on two media")
         if kind == "w95":
             p.add_argument("--boot", required=True)
             p.add_argument("--keys", required=True)
@@ -615,6 +642,14 @@ def main():
         suite = unittest.defaultTestLoader.discover(I.HERE, pattern="test_oldtree.py")
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
     a.system = a.system.replace("-report", "")
+    a.settings = bool(getattr(a, "settings", False))
+    if a.settings and (a.system != "nt40" or a.mode or a.sticks != 1 or a.readonly):
+        ap.error("--settings is for --system nt40 with one stick, not with --mode disk or --readonly")
+    if a.timeout is None:
+        # the settings steps (eleven Tree runs, the window route with the
+        # Logging level window, and six registry readings) lengthen the
+        # runner's part under TCG
+        a.timeout = 3000 if a.settings else 1200
     a.run = os.path.abspath(a.run)
     if os.path.exists(a.run) and os.listdir(a.run):
         ap.error("--run must be empty")
@@ -624,7 +659,7 @@ def main():
     except SystemExit as e:
         ap.error(str(e))
     a.tree = a.tree or default_tree(a.pkg, a.system)
-    a.first_floppy = FIRST if a.mode == "disk" else ""
+    a.first_floppy = FIRST if two_media(a) else ""
     if a.mode == "disk":
         if a.op != "nt":
             ap.error("--mode disk is for the NT legs")

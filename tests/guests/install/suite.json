@@ -792,6 +792,7 @@
     "installer",
     "rdcu-nt",
     "rigcore/__init__.py",
+    "rigcore/stalldump.py",
     "rigcore/sfr.py",
     "rigcore/tree_report.py",
     "ehci",

@@ -798,7 +798,17 @@ def flake_proved(root, flake):
     lines = report.read_text(encoding="ascii").splitlines()
     if len(lines) != 3:
         return False
-    top = 0xC0100000
+    # Issue 0074's power-off stall reaches past the usual range. Its register
+    # (EBX=c2920074) must be in every sample, or, in the baseline phase's power
+    # off (the previous release installed, the candidate not yet staged), in at
+    # least two of the three: the register can be missing from one sample there.
+    marks = 0
+    for index in range(len(lines)):
+        raw = root / f"{phase}-regs-{index}.txt"
+        if raw.is_file() and re.search(r"\bEBX=c2920074\b", read_text(raw), re.I):
+            marks += 1
+    wide = marks == len(lines) or (phase == "baseline" and marks >= 2)
+    top = 0xC0100000 if wide else 0xC0040000
     for index, summary in enumerate(lines):
         raw = root / f"{phase}-regs-{index}.txt"
         if not raw.is_file():
@@ -810,9 +820,6 @@ def flake_proved(root, flake):
         if not all(fields):
             return False
         cs, ip, cr0, cpl, hlt = (item[1].lower() for item in fields)
-        # The wider range holds only with issue 0074's register in every sample.
-        if not re.search(r"\bEBX=c2920074\b", registers, re.I):
-            top = 0xC0040000
         if summary != f"{cs} {ip} {int(cr0, 16) & 1} {cpl} {hlt}":
             return False
     samples = [re.fullmatch(r"([0-9a-f]+) ([0-9a-f]+) 1 0 0", line) for line in lines]

@@ -104,7 +104,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/21/2026"
+$script:ClassReleaseDate = "12/23/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -136,6 +136,13 @@ function Test-InstallerClassTrustPins {
     if ($Files.ContainsKey($audio)) {
         $pins["FN_TRUST_AUDIO_CAT_SHA256"] = $audio
     }
+    # The 64-bit serial set comes with a later release: until the pinned
+    # release has its catalog, the digest is the zero placeholder.
+    $serialCat = "USBDRV/serial/nt-x64/rdcuser.cat"
+    $serialCatName = "FN_TRUST_SERIAL_CAT_SHA256"
+    if ($Files.ContainsKey($serialCat)) {
+        $pins[$serialCatName] = $serialCat
+    }
     $serialPort = "USBDRV/serial/98-me/rdcusrpd.vxd"
     if ($Files.ContainsKey($serialPort)) {
         $pins["FN_SERIAL_PORT_SHA256"] = $serialPort
@@ -157,6 +164,13 @@ function Test-InstallerClassTrustPins {
             $definitions[0].Value -cnotmatch '^[ \t]*#[ \t]*define[ \t]+[A-Z0-9_]+[ \t]+"([a-f0-9]{64})"[ \t]*$' -or
             $Matches[1] -cne $Files[$rel].Hash) {
             "$name must match $rel in class-release-files.sha256"
+        }
+    }
+    if (-not $Files.ContainsKey($serialCat)) {
+        $definitions = [regex]::Matches($code, "(?m)^[ \t]*#[ \t]*define[ \t]+${serialCatName}\b[^\r\n]*")
+        if ($definitions.Count -ne 1 -or
+            $definitions[0].Value -cnotmatch ('^[ \t]*#[ \t]*define[ \t]+[A-Z0-9_]+[ \t]+"' + ('0' * 64) + '"[ \t]*$')) {
+            "$serialCatName must be the zero placeholder while class-release-files.sha256 has no $serialCat"
         }
     }
     $uses = [ordered]@{
@@ -187,6 +201,7 @@ function Test-InstallerClassTrustPins {
         "rdcumidi" = "FN_TRUST_MIDI_CAT_SHA256"
         "rdcuas" = "FN_TRUST_UAS_CAT_SHA256"
         "rdcuaud" = "FN_TRUST_AUDIO_CAT_SHA256"
+        "rdcuser" = $serialCatName
     }
     foreach ($service in $catalogs.Keys) {
         $digest = $catalogs[$service]

@@ -37,7 +37,7 @@ $catalogs = @{
     'nt-x64/cm/tbnet/rdcunet.cat' = @('rdcunet.inf', 'rdcunet.sys', 'rdcunet6.sys')
 }
 $baseZips = @('rdcu-release.zip', 'rdcu-qemu.zip')
-$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|(?:.*/)?rdc-usb-function-drivers\.cer$)'
+$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi|serial)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|(?:.*/)?rdc-usb-function-drivers\.cer$)'
 # The guards name protected paths; they sign nothing.
 if (@($protectedFdHashes.Keys | Where-Object { $_ -clike 'USBDRV/rdc-usb-function-drivers.cer' }).Count -ne 1) { throw 'One shared certificate' }
 # CRLF checkout of the inventory from Windows build commit bcf186819e0f.
@@ -208,7 +208,7 @@ class CutRunTests(unittest.TestCase):
         self.assertEqual(copy.read_bytes(), SIGN_TEMPLATE.encode("ascii"))
         sidecar.write_bytes(original)
         # The copy protects the UAS set at its package path and signs none of it.
-        earlier = SIGN_TEMPLATE.replace("(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\\.(?:inf|sys|cat)$|",
+        earlier = SIGN_TEMPLATE.replace("(?:audio|gamepad|midi|serial)/nt-x64/|nt-x64/rdcuas\\.(?:inf|sys|cat)$|",
                                         "(?:audio|gamepad|midi|uas)/nt-x64/|")
         def listing(line):
             return SIGN_TEMPLATE.replace("$baseZips = @(", line + "\n$baseZips = @(")
@@ -317,24 +317,46 @@ class CutRunTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(error, result.stderr)
 
+    def test_protected_files_take_the_64_bit_serial_set_whole_or_not_at_all(self):
+        script = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))
+        check, serial = script["protected_files"], script["PROTECTED_SERIAL"]
+        pins = {f"usbdrv/{group}/nt-x64/driver.{ext}": "0" for group in ("audio", "gamepad", "midi")
+                for ext in ("inf", "sys", "cat")}
+        pins.update({f"nt-x64/rdcuas.{ext}": "0" for ext in ("inf", "sys", "cat")})
+        pins["usbdrv/rdc-usb-function-drivers.cer"] = "0"
+        pins["usbdrv/serial/nt-x86/rdcuser.sys"] = "0"
+        self.assertEqual(len(serial), 4)
+        self.assertEqual(len(check(pins)), 13)
+        self.assertEqual(serial & check({**pins, **dict.fromkeys(serial, "1")}).keys(), serial)
+        for missing in serial:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "Incomplete protected serial"):
+                check({**pins, **dict.fromkeys(serial - {missing}, "1")})
+
     def test_signed_f6_downloads_use_signed_zip_bytes(self):
+        for serial in (False, True):
+            with self.subTest(serial=serial), tempfile.TemporaryDirectory(dir=self.work) as work:
+                self.signed_f6_downloads(Path(work), serial)
+
+    def signed_f6_downloads(self, work, serial):
         script = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))
         check = script["check_signed"]
         pack = script["CUT"]["PACK"]
         verify, f6 = pack["VERIFY"], pack["F6"]
         root = SCRIPTS.parent
-        cut = self.work / "cut"
+        cut = work / "cut"
         cut.mkdir()
         version = "0.1.9.0"
         meta = dict(version=version, scope="noboot", sign="None", date=DAY.isoformat(),
                     root=str(root), tooling=str(root), core=str(root), ehci=str(root),
                     function=str(root), pins={"function": "fixture"})
         images = pack["f6_image_names"](version)
-        archive = self.work / pack["downloads"](version)[0]
+        archive = work / pack["downloads"](version)[0]
         pinned = {f"usbdrv/{group}/nt-x64/driver.{ext}": b"pinned"
                   for group in ("audio", "gamepad", "midi") for ext in ("inf", "sys", "cat")}
         pinned.update({f"nt-x64/rdcuas.{ext}": b"pinned" for ext in ("inf", "sys", "cat")})
         pinned["usbdrv/rdc-usb-function-drivers.cer"] = b"pinned"
+        if serial:
+            pinned.update(dict.fromkeys(script["PROTECTED_SERIAL"], b"pinned"))
         pins = {name: sha256(data).hexdigest() for name, data in pinned.items()}
         required = verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"] | verify["OLDER_REQUIRED"]
         required |= {"98-me/fe/rdcuxhci.inf", "98-me/rdcuxhci.sys", "98-me/rdcuxhci.inf", "98-me/rdcumsio.pdr"}
@@ -447,7 +469,7 @@ class CutRunTests(unittest.TestCase):
         signer = children(children(message)[-1])[0]
         signature = next(field for field in children(signer) if field[0] == 4)
         catalog[signature[1]] ^= 1
-        invalid = self.put(self.work, "invalid.cat", catalog)
+        invalid = self.put(work, "invalid.cat", catalog)
         self.assertEqual(audit["BOOT"]["signer_count"](invalid), 1)
         write(archive, {**files, catalog_name: catalog})
         for make_images in (False, True):
@@ -496,16 +518,28 @@ class CutRunTests(unittest.TestCase):
             run()
         run(True)
         run(signer=None)
+        # A release before 0.2.1.0 carries nt-x64\txtsetup.oem with its comment
+        # naming rdc-usb-f6-2kxp-x64: its signed images are made and checked at
+        # that version, as the ZIP check takes them.
+        preserved_oem = (root / f"releases/{version}/nt-x64/txtsetup.oem").read_bytes()
+        self.assertNotEqual(preserved_oem, files["nt-x64/txtsetup.oem"])
+        record_baseline({**baseline, "nt-x64/txtsetup.oem": preserved_oem})
+        write(archive, {**files, "nt-x64/txtsetup.oem": preserved_oem})
+        run(True)
+        run()
+        record_baseline(baseline)
+        write(archive, files)
+        run(True)
 
         # Reuse the signed audio set to exercise a complete return signed
         # with another key without using a signing key in the test.
         # Use a pre-F6 layout so its original INF and catalog can stay together.
         version = "0.1.8.0"
         meta["version"] = version
-        archive = self.work / pack["downloads"](version)[0]
+        archive = work / pack["downloads"](version)[0]
         unsigned = cut / "downloads" / archive.name
         alternate = {name: data for name, data in files.items() if not name.endswith("/txtsetup.oem")}
-        older_root = self.work / "older-source"
+        older_root = work / "older-source"
         guide = older_root / "docs/using/integrate.txt"
         guide.parent.mkdir(parents=True)
         alternate["integrate.txt"] = (root / "releases/0.1.8.0/INTEGRATE.TXT").read_bytes()
@@ -882,6 +916,56 @@ exit 1
                     for name in set(names) - set(supplied):
                         self.assertNotIn(name, updated)
                     self.assertIn(f"# Pin {next_pin}, releases/MANIFEST.md.", updated)
+
+    def test_inventory_adds_the_64_bit_serial_set_when_the_pin_first_supplies_it(self):
+        path = self.work / RUN["INVENTORY"]
+        path.parent.mkdir()
+        pin, next_pin = "a" * 40, "b" * 40
+        base = "serial/nt-x86/rdcuser2.inf"
+        names = tuple(f"serial/nt-x64/{name}"
+                      for name in ("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat"))
+        data = {name: name.encode("ascii") for name in (base, *names)}
+        hashes = {name: sha256(blob).hexdigest() for name, blob in data.items()}
+        header = (f"# Pin {pin}, releases/MANIFEST.md.\n"
+                  f"# Function-driver release 0.2.0.0, DriverVer={DAY:%m/%d/%Y},0.2.0.0.\n")
+        path.write_text(header + f"{hashes[base]}  USBDRV/{base}  {base}\n", encoding="ascii")
+        manifest = f"## Release fixture (0.2.1.0), {DAY}\n" + "".join(
+            f"| `{name}` | {len(data[name])} | `{hashes[name]}` |\n" for name in (base, *names))
+        reader = RUN["inventory_at"]
+
+        def blob(_repo, _pin, source):
+            name = source.removeprefix("releases/")
+            return manifest.encode("ascii") if name == "MANIFEST.md" else data[name]
+
+        with patch.dict(reader.__globals__, blob=blob):
+            updated, _, checked = reader(self.work, self.work, next_pin, refresh=True)
+        self.assertEqual(checked, {f"usbdrv/{name}": hashes[name] for name in (base, *names)})
+        for name in names:
+            self.assertIn(f"{hashes[name]}  USBDRV/{name}  {name}\n", updated)
+        whole = manifest
+        for missing in names:
+            manifest = whole.replace(f"| `{missing}` | {len(data[missing])} | `{hashes[missing]}` |\n", "")
+            with self.subTest(missing=missing), patch.dict(reader.__globals__, blob=blob), \
+                    self.assertRaisesRegex(ValueError, "serial/nt-x64: incomplete"):
+                reader(self.work, self.work, next_pin, refresh=True)
+
+    def test_installer_trust_sets_the_serial_catalog_only_once_the_release_has_it(self):
+        root = self.work / "trust"
+        source = root / RUN["INSTALLER_SOURCE"]
+        source.parent.mkdir(parents=True)
+        zero, serial = "0" * 64, "FN_TRUST_SERIAL_CAT_SHA256"
+        text = "".join(f'#define {macro} "{"1" * 64}"\n' for macro in RUN["INSTALLER_CLASS_TRUST"])
+        text += f'#define {serial} "{zero}"\n'
+        source.write_bytes(RUN["ascii_crlf"](text))
+        arrival = root / RUN["INSTALLER_ARRIVAL"]
+        arrival.write_text(f"path\tsha256_here\n{RUN['INSTALLER_SOURCE']}\t"
+                           f"{sha256(RUN['ascii_crlf'](text)).hexdigest()}\n", encoding="ascii")
+        hashes = {destination: "2" * 64 for destination in RUN["INSTALLER_CLASS_TRUST"].values()}
+        edited = RUN["installer_trust_edits"](root, hashes)[source]
+        self.assertIn(f'#define {serial} "{zero}"', edited)
+        hashes["usbdrv/serial/nt-x64/rdcuser.cat"] = "3" * 64
+        edited = RUN["installer_trust_edits"](root, hashes)[source]
+        self.assertIn(f'#define {serial} "{"3" * 64}"', edited)
 
     def test_steps_preserve_exit_and_continue_after_an_exception(self):
         run = RUN["Run"](self.work / "out")

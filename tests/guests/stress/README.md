@@ -371,7 +371,9 @@ The xp-load measurement boot records QEMU's USB mass-storage command,
 status and reset events in xp-load-trace-<boot>.log. This includes
 usb_msd_cmd_*, usb_msd_send_status, usb_msd_maxlun, usb_msd_fatal_error,
 and usb_msd_reset. The trace omits per-packet and data-transfer events
-to reduce guest overhead. It also keeps usb_xhci_port_* and usb_hub_*.
+to reduce guest overhead. It also keeps usb_xhci_port_*, usb_hub_* and
+usb_xhci_run_noop, the No Op TRBs the xHCI model runs. A QEMU without
+that event warns about its name and goes on.
 The qhub2 build needs the log trace backend. The BOT helper re-reads the
 marker, records the drive's volume GUID and DOS target, collects mountvol
 and fsutil fsinfo drives, and records the mapping again before the workload.

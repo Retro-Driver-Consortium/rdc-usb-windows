@@ -9,7 +9,7 @@ Settings of the USB 3 controller driver
 
 Every registry setting the USB 3 controller driver, rdcuxhci.sys, reads:
 where it is, its range and default, and what it does. The USB 2.0 controller
-driver, rdcuehci.sys, reads seven of its own, listed in "The USB 2.0
+driver, rdcuehci.sys, reads nine of its own, listed in "The USB 2.0
 controller driver's settings" below; the connection manager's, the PCI port
 filter's, the safe-removal mark service's, the UAS driver's and USB4
 networking's follow it.
@@ -72,9 +72,11 @@ controller's own key.
 The INF writes every value in the tables below at the number in the last
 column, so each one is already in the key, ready to change; a value marked
 with systems is written there alone. The INF writes a value only where it is
-missing, so a value you changed stays as you set it. To go back to the
-table's value, set it again, or delete the value and install the driver
-again.
+missing, so a value you changed stays as you set it; on NT 3.1 to 4.0
+rdc-winwdm's host puts the installation values back in each controller's key
+at every start, so there change a value in the machine-wide key (below). To
+go back to the table's value, set it again, or delete the value and install
+the driver again.
 
 Each value is read when the controller starts: restart Windows, or disable
 and enable the controller in Device Manager, after changing one. A few are
@@ -116,9 +118,8 @@ rdcuehci.sys reads RdcUsbLogVerbosity and its other eight values.
 RdcUsbMaxPciBus and RdcUsbAmdSmbusRev are answered for the embedded core,
 not read from the registry.
 
-rdcucm.sys is installed on NT 3.1 to 4.0 and not on Windows 95, so no
-connection-manager value is read there. A value the drivers read only on
-2000 and later does nothing on these systems.
+rdcucm.sys is installed on NT 3.1 to 4.0 and on Windows 95. A value the
+drivers read only on 2000 and later does nothing on these systems.
 
 The INFs write each driver's per-device values as on 98 SE. The installer's
 /set writes machine-wide into Services\RdcUsb, as on 98 SE to 10, and /set
@@ -132,10 +133,9 @@ them, so a later update does not bring them back.
 Change a value with /set, then restart the driver (on NT, start rdc-winwdm's
 host again, or restart Windows; on Windows 95, restart Windows).
 
-On NT 3.1 to 4.0 the USB Tree Settings window and /set create the
-machine-wide Services\RdcUsb key for applicable xHCI and CM rows, even if
-the host has no discoverable driver key. See the USB 2.0 controller settings
-for EHCI precedence.
+The keys each route writes on NT 3.1 to 4.0 are listed in Which key each
+route writes on NT 3.1 to 4.0. See the USB 2.0 controller settings for EHCI
+precedence.
 
 The driver's own settings
 -------------------------
@@ -566,6 +566,35 @@ RdcUsbXhciExtendedTbc
   Default when absent: 0
   Written by the INF: 0
 
+RdcUsbXhciPacketAlign
+  What it sets: A bulk or interrupt transfer that reaches the end of an xHCI
+                ring segment ends on a whole packet burst before it. 0 off:
+                the ring is filled as in earlier versions; 1 (default) on
+                the listed Renesas uPD720201 and uPD720202 controllers
+                (1912:0014, 1912:0015) only; 2 on every xHCI controller.
+                Read at controller start. The Windows 9x boot driver
+                RDCUMSBV cannot change it and uses the default 1. Do not use
+                2 in a QEMU virtual machine that has a UAS disk (usb-uas):
+                QEMU mishandles the empty entries this setting adds, so the
+                disk stalls or QEMU itself stops. The default 1 does not use
+                them on QEMU's own controller.
+  Minimum: 0
+  Maximum: 2
+  Default when absent: 1
+  Written by the INF: 1
+
+RdcUsbXhciDoorbellReadback
+  What it sets: After each endpoint doorbell write the register is read back
+                once. 0 off: no read-back, as in earlier versions; 1
+                (default) on the listed Renesas uPD720201 and uPD720202
+                controllers (1912:0014, 1912:0015) only; 2 on every xHCI
+                controller. Read at controller start. The Windows 9x boot
+                driver RDCUMSBV cannot change it and uses the default 1.
+  Minimum: 0
+  Maximum: 2
+  Default when absent: 1
+  Written by the INF: 1
+
 RdcUsbCancelStatus
   What it sets: The status a cancelled USB transfer reports to its device's
                 driver: 1 as each Windows' own USB stack reports it
@@ -681,7 +710,7 @@ RdcUsbIntelPortSwitchReady
   Minimum: 0
   Maximum: 1
   Default when absent: 0
-  Written by the INF: 0 (2000 and later)
+  Written by the INF: 0 (2000 and later, and NT 3.1 to 4.0)
 
 RdcUsbIntelIrqRoute
   What it sets: The Intel 7/8/9-series interrupt routing repair (see below):
@@ -1353,10 +1382,11 @@ The USB 2.0 controller driver's settings
 ----------------------------------------
 
 rdcuehci.sys (Windows 98 SE, ME, 2000 and 32-bit XP; rdcuehci.inf) reads
-these nine, each a DWORD (the eight in the driver key, on Windows 95, four
-bytes of binary, as the USB 2.0 section explains), and no other;
-RdcUsbEhciSystemOwn is written by the installer into the service key, not by
-the installation.
+these nine and the installer's record RdcUsbEhciSystemOwn, each a DWORD (the
+eight in the driver key, on Windows 95, four bytes of binary, as the USB 2.0
+section explains), and no other; RdcUsbEhciSystemOwn is written by the
+installer into the service key, not by the installation, on Windows 98 SE to
+10.
 
 The USB 2.0 section gives the full details; this is its table, so that every
 setting of every driver here is on this page.
@@ -2032,9 +2062,10 @@ key for rdcumsc.sys), never machine-wide; the USB Tree sets them, for one
 drive or every drive at once, and shows them only while a UAS drive is
 attached (USB Tree).
 
-On Windows 95 and NT 3.1 to 4.0, rdcumscw.inf also writes both defaults
-without replacing existing values. It writes four-byte REG_BINARY on Windows
-95 and REG_DWORD on NT 3.1 to 4.0. The driver accepts either form, uses the
+On Windows 95, rdcumscw.inf also writes both defaults without replacing
+existing values; on NT 3.1 to 4.0 it writes them and rdc-winwdm's host puts
+them back at every start. It writes four-byte REG_BINARY on Windows 95 and
+REG_DWORD on NT 3.1 to 4.0. The driver accepts either form, uses the
 defaults for missing values or other forms, and reads the values at each
 start of the UAS drive.
 
@@ -2204,7 +2235,7 @@ RDC UAS (rdcuas) on Windows 98, ME and Windows 2000 and later
 RDC printer port monitor
   Names: RdcUsbPrinterResetOnCancel
   Key: HKLM\System\CurrentControlSet\Control\Print\Monitors\USB Printer Port
-       (RDC)
+       (RDC); not installed there on NT 3.1 to 4.0
 
 On Windows 95, 98 and ME the driver key is under
 HKLM\System\CurrentControlSet\Services\Class and the device key under
@@ -2233,10 +2264,10 @@ storage driver. Default removes the override. Replug affected drives after a
 change.
 
 The optional 98 SE UAC1 test binding reports its audio settings and saved
-levels. The volatile RdcUsbDiskClassAlias subkey is an internal storage
-class record. The reports include RdcUsbAudioLevel for the first pair and
-stored RdcUsbAudioLevelPnn for later pairs, where nn is two hexadecimal
-digits. These records belong to the test driver.
+levels. The volatile RdcUsbDiskClassAlias and RdcUsbCdClassAlias subkeys are
+internal storage class records. The reports include RdcUsbAudioLevel for the
+first pair and stored RdcUsbAudioLevelPnn for later pairs, where nn is two
+hexadecimal digits. These records belong to the test driver.
 
 The class rows use these ranges and reader defaults.
 
@@ -2359,10 +2390,11 @@ effect only for a controller whose driver key holds no usable number for it
 (delete the value there); RdcUsbLogVerbosity alone takes effect from the
 RdcUsb key at once.
 
-RdcUsbEhciSystemOwn is written by the installer, not by the installation,
-into the service key HKLM\System\CurrentControlSet\Services\rdcuehci, and
-the driver reads it from there. The Tree includes this marker in both
-reports.
+RdcUsbEhciSystemOwn is written by the installer on Windows 98 SE to 10, not
+by the installation, into the service key
+HKLM\System\CurrentControlSet\Services\rdcuehci, and the driver reads it
+from there; on Windows 95 and NT 3.1 to 4.0 nothing writes it. The Tree
+includes this marker in both reports.
 
 The driver's settings
 ---------------------

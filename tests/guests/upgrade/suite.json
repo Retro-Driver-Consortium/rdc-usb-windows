@@ -309,6 +309,7 @@
     "qemuguest.py",
     "placement.json",
     "rigcore/__init__.py",
+    "rigcore/stalldump.py",
     "rigcore/resume.py",
     "rigcore/sfr.py",
     "rigcore/tree_report.py",

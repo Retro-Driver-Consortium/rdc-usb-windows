@@ -441,7 +441,7 @@ static const char *const fnDescriptions[INST_FN_COUNT] = {
     "USB printing and a printer port for compatible USB printers."
     " For Windows 98 SE.",
     "USB serial ports for supported USB-to-serial adapters."
-    " For Windows 98 SE, ME, 2000 and XP x86.",
+    " For Windows 98 SE, ME, 2000 and XP, and 64-bit Vista and 7.",
     "USB audio playback and recording, and USB MIDI, for headsets, "
     "sound adapters, keyboards and controllers.",
 };
@@ -483,7 +483,8 @@ const char *inst_fn_release_file(int row, const INST_ENV *env, int file)
     int xp = env->Nt && (v == V(5, 1) || (x64 && v == V(5, 2)));
     int vista = env->Nt && v == V(6, 0);
 
-    if (file < 0 || file > 2 || (!x86 && !x64)) {
+    /* Only the 64-bit serial set has a fourth member, its catalog. */
+    if (file < 0 || file > (row == INST_FN_SERIAL ? 3 : 2) || (!x86 && !x64)) {
         return NULL;
     }
     switch (row) {
@@ -513,8 +514,14 @@ const char *inst_fn_release_file(int row, const INST_ENV *env, int file)
         }
         break;
     case INST_FN_SERIAL:
+        /* XP x64 and 64-bit Vista and 7 read the NTamd64 models of the
+         * same two INFs, signed by the set's catalog (design record 0280). */
         if ((win9x && (v == V(4, 90) || env->Build == 1998 ||
-                       env->Build >= 2222)) || win2k || (xp && x86)) {
+                       env->Build >= 2222)) || win2k || (xp && x86) ||
+            (x64 && env->Nt && v >= V(5, 2) && v <= V(6, 1))) {
+            if (file == 3) {
+                return x64 ? "rdcuser.cat" : NULL;
+            }
             return file == 0 ? (win9x ? "rdcuser9.inf" : "rdcuser2.inf") :
                    file == 1 ? "rdcuser.sys" : win9x ? "rdcusrpd.vxd" : "rdcuserc.inf";
         }

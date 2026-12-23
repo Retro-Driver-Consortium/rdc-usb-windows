@@ -20,7 +20,7 @@ GUESTS = HERE.parents[1]
 sys.path[:0] = [str(GUESTS), str(GUESTS / "installer"), str(GUESTS / "rdcu-nt"),
                 str(GUESTS / "bases"), str(HERE.parent)]
 import qemuguest as q
-from rigcore import resume
+from rigcore import resume, stalldump
 from helper_stream import Dispatch, HEARTBEAT, Reader, Records, STALL_S
 from keyguard import Keyguard, ocr
 from screens import blue_message
@@ -282,9 +282,11 @@ def lifecycle_evidence(exit_code, receipt, resets):
 def stall_kind(status, registers, modal_screens):
     if modal_screens == 2:
         return "MODAL-ERROR"
-    samples = [re.search(r"\bEIP=([0-9A-Fa-f]+).*?\bCPL=0\b.*?\bHLT=0\b", row)
+    samples = [re.search(r"\bEIP=([0-9A-Fa-f]+).*?\bCPL=([0-3])\b.*?\bHLT=([01])\b", row)
                for row in registers]
-    if len(samples) == 8 and all(samples) and status.strip() == "VM status: running":
+    if len(samples) != 8 or not all(samples) or not status.strip().startswith("VM status: "):
+        return "UNKNOWN"
+    if all(sample[2] == sample[3] == "0" for sample in samples) and status.strip() == "VM status: running":
         addresses = [int(sample[1], 16) for sample in samples]
         if min(addresses) >= 0xc0000000 and max(addresses) - min(addresses) < 0x40000:
             return "FREEZE"
@@ -370,6 +372,7 @@ class Reading:
         self.media = self.work / "medium"
         self.qmp, self.vnc = args.port, args.port + 1 - 5900
         self.lifecycle_port = args.port + 2
+        self.writer_port = args.port + 3
         self.p = dict((run_e0 if self.nine else run_rdcu).PROFILES[self.guest])
         if self.guest == "98se":
             self.p["hw"] = self.p["hw"] + ["-smp", "1"]
@@ -616,10 +619,25 @@ class Reading:
                 for dev in self.devices if storage else self.devices[:2]:
                     args += ["-device", device_arg(dev)]
             args += ["-trace", "usb_uas_command", "-D", str(self.logs / f"{tag}-uas.log")]
+            mode = self.writer_trace_mode(tag, xhci)
+            if mode:
+                events = ("usb_xhci_oper_write", "usb_xhci_runtime_write", "usb_xhci_reset",
+                          "usb_xhci_run", "usb_xhci_stop", "pci_cfg_write")
+                if mode == "trb":
+                    events += ("usb_xhci_fetch_trb", "usb_xhci_queue_event")
+                for event in events:
+                    args += ["-trace", event]
+                args += ["-qmp", f"tcp:127.0.0.1:{self.writer_port},server=on,wait=off"]
         return args
 
-    def shot(self, label):
-        return q.shot(self.qmp, str(self.screens / (label + ".png")), str(self.work / "g.ppm"))
+    @staticmethod
+    def writer_trace_mode(tag, xhci):
+        mode = os.environ.get("RDCU_X98_WRITER_TRACE", "0")
+        return mode if tag == "F1" and xhci and mode in ("1", "trb") else None
+
+    def shot(self, label, **kwargs):
+        return q.shot(self.qmp, str(self.screens / (label + ".png")),
+                      str(self.work / "g.ppm"), **kwargs)
 
     def watch_lifecycle(self, stage, resets):
         with ExitStack() as connection:
@@ -721,17 +739,20 @@ class Reading:
     def wait_off(self, proc):
         if self.nine:
             tag = self.boots[-1]
-            for at, interval in ((60, 60), (300, 240),
-                                 (NINE_SHUTDOWN_ALLOWANCE, NINE_SHUTDOWN_ALLOWANCE - 300)):
+            start = time.monotonic()
+            cutoff = start + NINE_SHUTDOWN_ALLOWANCE
+            for at in (60, 300, NINE_SHUTDOWN_ALLOWANCE):
                 try:
-                    return proc.wait(timeout=interval) == 0
+                    return proc.wait(timeout=max(0, start + at - time.monotonic())) == 0
                 except subprocess.TimeoutExpired:
                     if at == NINE_SHUTDOWN_ALLOWANCE:
                         break
                     try:
-                        self.shot(f"{tag}-shutdown-{at}")
+                        deadline = min(cutoff, start + at + 10)
+                        self.shot(f"{tag}-shutdown-{at}", deadline=min(deadline, time.monotonic() + 3))
                         for query in ("registers", "irq"):
-                            value = q.hmp(self.qmp, "info " + query, timeout=5)
+                            value = q.hmp(self.qmp, "info " + query, timeout=5,
+                                          transaction_timeout=stalldump.remaining(deadline))
                             (self.logs / f"{tag}-shutdown-{at}-{query}.txt").write_text(
                                 value, encoding="ascii", errors="backslashreplace")
                     except (OSError, q.QmpError, ValueError, RuntimeError):
@@ -739,7 +760,7 @@ class Reading:
             return False
         if self.guest == "2000":
             # Match the already used Standard PC HAL power-off path.
-            return run_rdcu.Reading.wait_off(self, proc, seconds=SHUTDOWN_ALLOWANCE)
+            return run_e0.Reading.wait_off(self, proc, seconds=SHUTDOWN_ALLOWANCE)
         try:
             return proc.wait(timeout=SHUTDOWN_ALLOWANCE) == 0
         except subprocess.TimeoutExpired:
@@ -749,7 +770,8 @@ class Reading:
         evidence = {"tails": {}}
         if proc.poll() is None:
             try:
-                if self.shot(tag + "-shutdown-failed") is not None:
+                if self.shot(tag + "-shutdown-failed",
+                             deadline=time.monotonic() + stalldump.CAPTURE_SECONDS) is not None:
                     evidence["screen"] = f"{tag}-shutdown-failed.png"
             except (OSError, q.QmpError, ValueError, RuntimeError) as exc:
                 self.note(f"{tag}: shutdown screenshot unavailable: {exc}")
@@ -772,34 +794,68 @@ class Reading:
         evidence.update(lifecycle_evidence(proc.poll(), receipt, resets))
         return evidence
 
-    def diagnose_stall(self, tag):
-        def hmp_evidence(query, suffix):
+    def low_memory_watch(self, tag, proc):
+        return stalldump.LowMemoryWatch(self.writer_port, proc, self.logs, tag)
+
+    def dump_code(self, tag, registers, *, deadline):
+        stalldump.dump_code(self.qmp, self.logs, tag, registers, deadline=deadline)
+
+    def diagnose_stall(self, tag, *, deadline=None):
+        start = time.monotonic()
+        limit = start + stalldump.CAPTURE_SECONDS
+        deadline = limit if deadline is None else min(deadline, limit)
+        scale = max(0, deadline - start) / stalldump.CAPTURE_SECONDS
+
+        def hmp_evidence(query, suffix, until):
             try:
-                value = q.hmp(self.qmp, "info " + query, timeout=5)
-            except (OSError, q.QmpError, ValueError, RuntimeError):
+                value = q.hmp(self.qmp, "info " + query, timeout=5,
+                              transaction_timeout=stalldump.remaining(until))
+            except stalldump.MONITOR_ERRORS:
                 return ""
             (self.logs / f"{tag}-{suffix}.txt").write_text(
                 value, encoding="ascii", errors="backslashreplace")
             return value
 
+        def pause(until):
+            delay = until - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+
         modal = []
+        visual_end = start + 6 * scale
         for i in (1, 2):
-            frame = self.shot(f"{tag}-stall-{i}")
+            if time.monotonic() >= visual_end:
+                break
+            frame = self.shot(f"{tag}-stall-{i}",
+                              deadline=min(visual_end, time.monotonic() + 2 * scale))
             if self.nine and blue_message(frame):
-                text = ocr(frame, self.work / f"{tag}-stall-{i}.ppm")
+                left = min(scale, visual_end - time.monotonic())
+                text = ""
+                if left > 0:
+                    text = ocr(frame, self.work / f"{tag}-stall-{i}.ppm", timeout=left)
                 modal.append(text or "ocr unavailable or empty")
-            time.sleep(2)
-        status = hmp_evidence("status", "stall-status")
-        hmp_evidence("irq", "stall-irq")
+            if i == 1:
+                pause(min(start + 3 * scale, time.monotonic() + 2 * scale))
+        status = hmp_evidence("status", "stall-status", min(start + 7 * scale, time.monotonic() + scale))
+        hmp_evidence("irq", "stall-irq", min(start + 8 * scale, time.monotonic() + scale))
         registers = []
+        register_start = time.monotonic()
+        register_end = start + 23 * scale
         for i in range(1, 9):
-            registers.append(hmp_evidence("registers", f"regs-{i}"))
             if i != 8:
-                time.sleep(2)
+                slot_end = min(register_end, register_start + (2 * i - 1) * scale)
+            else:
+                slot_end = register_end
+            registers.append(hmp_evidence("registers", f"regs-{i}", min(slot_end, time.monotonic() + scale)))
+            if i != 8:
+                pause(min(register_end, register_start + 2 * i * scale))
         kind = stall_kind(status, registers, len(modal))
+        if kind == "UNKNOWN":
+            self.note(f"{tag}: insufficient stall classification evidence")
+        self.dump_code(tag, next((sample for sample in reversed(registers) if sample), ""), deadline=deadline)
         return dict(kind=kind, modal=modal)
 
-    def capture_stall(self, tag, stream, proc, gap, started, timed):
+    def capture_stall(self, tag, stream, proc, gap, started, timed, *, deadline=None, capture_deadline=None):
         last_at, resumed_at = gap
         prefix = f"{tag}-episode-{len(self.result['stall_forensics']['episodes']) + 1}"
         episode = dict(boot=tag, step=tag, classification="UNKNOWN", recovered=False,
@@ -811,22 +867,25 @@ class Reading:
             if resumed_at is None:
                 resumed_at = stream.resume_at()
             if resumed_at is None and proc.poll() is None:
-                details = self.diagnose_stall(prefix)
+                details = self.diagnose_stall(prefix, deadline=capture_deadline)
                 episode.update(classification=details["kind"], modal=details["modal"])
                 cutoff = last_at + (300 if self.nine else STALL_S)
+                if deadline is not None:
+                    cutoff = min(cutoff, deadline)
                 while True:
                     resumed_at = stream.resume_at()
                     if (resumed_at is not None or proc.poll() is not None
                             or time.monotonic() >= cutoff):
                         break
-                    time.sleep(1)
+                    time.sleep(max(0, min(1, cutoff - time.monotonic())))
         finally:
             episode["duration_s"] = round((resumed_at if resumed_at is not None
                                           else time.monotonic()) - last_at, 3)
             episode["recovered"] = resumed_at is not None
             episode["forensics"].extend(
                 path.relative_to(self.work).as_posix()
-                for folder in (self.logs, self.screens) for path in sorted(folder.glob(prefix + "-*")))
+                for folder in (self.logs, self.screens) for path in sorted(folder.glob(prefix + "-*"))
+                if path.is_file() and path.suffix != ".part")
         if resumed_at is not None:
             self.note(f"{tag}: helper resumed after {episode['duration_s']} s (STALL-RECOVERED)")
             # Recheck later gaps while dispatching the resumed marker exactly once.
@@ -895,7 +954,11 @@ class Reading:
         recipe = [f"say begin {session}", *body, f"off done {session}"]
         for name, steps in (("X98LEG.INI", startup_recipe(self.guest)), ("X98RUN.INI", recipe)):
             (self.media / name).write_bytes(("\r\n".join(steps) + "\r\n").encode("cp1252"))
-        for port in (self.qmp, self.vnc + 5900, self.lifecycle_port):
+        writer_trace = self.writer_trace_mode(tag, xhci)
+        ports = (self.qmp, self.vnc + 5900, self.lifecycle_port)
+        if writer_trace:
+            ports += (self.writer_port,)
+        for port in ports:
             if not q.port_free(port):
                 raise RuntimeError(f"port {port} is in use")
         proc = q.start_qemu(self.a.qemu, self.qemu_args(tag, xhci, storage), self.work, tag,
@@ -1039,10 +1102,17 @@ class Reading:
 
         first_episode = len(self.result["stall_forensics"]["episodes"])
         error = None
-        reader.start()
         stage = ExitStack()
         resets = deque(maxlen=1)
+        sampler = None
+        boot_ready = False
+        exit_capture_deadline = None
         try:
+            if writer_trace:
+                sampler = self.low_memory_watch(tag, proc)
+                sampler.start()
+            reader.start()
+            boot_ready = True
             receipt = self.watch_lifecycle(stage, resets)
             if (not self.nine and xhci and storage
                     and not (self.guest == "2000" and tag in ("pnp2000", "source"))):
@@ -1065,8 +1135,11 @@ class Reading:
                 deliver = (lambda at, line: handle(at, line, live=False)) if exited else handle
                 gap = stream.advance(deliver, active=measuring)
                 if gap is not None:
-                    episode = self.capture_stall(tag, stream, proc, gap, started, timed)
+                    capture_deadline = min(deadline, time.monotonic() + stalldump.CAPTURE_SECONDS)
+                    episode = self.capture_stall(tag, stream, proc, gap, started, timed,
+                                                 deadline=deadline, capture_deadline=capture_deadline)
                     if not episode["recovered"] and not exited:
+                        exit_capture_deadline = capture_deadline
                         raise RuntimeError(f"{tag}: Win32 helper silent for {STALL_S} s")
                     if episode["recovered"]:
                         deadline = max(deadline, now) + episode["duration_s"]
@@ -1150,28 +1223,42 @@ class Reading:
                 time.sleep(1)
         except Exception as exc:
             error = str(exc)
-            if proc.poll() is None:
+            if boot_ready and proc.poll() is None:
+                capture_deadline = exit_capture_deadline
+                if capture_deadline is None:
+                    capture_deadline = time.monotonic() + stalldump.CAPTURE_SECONDS
                 try:
-                    self.shot(tag + "-stopped")
+                    self.shot(tag + "-stopped", deadline=capture_deadline)
                 except (OSError, q.QmpError, ValueError, RuntimeError):
                     pass
                 if (not lines or done in lines) and len(self.result["stall_forensics"]["episodes"]) == first_episode:
                     try:
                         for sample in (1, 2):
-                            status = q.hmp(self.qmp, "info registers", timeout=5)
+                            status = q.hmp(self.qmp, "info registers", timeout=5,
+                                           transaction_timeout=stalldump.remaining(capture_deadline))
                             (self.logs / f"{tag}-regs-{sample}.txt").write_text(
                                 status, encoding="ascii", errors="backslashreplace")
                             if sample == 1:
-                                time.sleep(2)
+                                time.sleep(min(2, stalldump.remaining(capture_deadline)))
+                        self.dump_code(tag, status, deadline=capture_deadline)
                     except (OSError, q.QmpError, ValueError, RuntimeError):
                         pass
             raise
         finally:
+            if sampler is not None:
+                sampler.stop.set()
             try:
                 with stage:
                     q.stop_qemu(proc, self.qmp)
             finally:
-                reader.close()
+                try:
+                    if sampler is not None:
+                        sampler.join()
+                    if proc.poll() is not None:
+                        stalldump.clear_pending(self.logs, tag)
+                finally:
+                    if boot_ready:
+                        reader.close()
             try:
                 # After exit, save receipts without sending commands to the guest.
                 # A terminal stall was already charged on the live path.

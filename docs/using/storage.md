@@ -8,7 +8,7 @@ It is installed from this package's `95` and `nt3-4` folders, where it sits besi
 
 On Windows 95 each disk unit is a drive of the I/O Supervisor, with the drive letter the I/O Supervisor gives it. A CD or DVD unit is installed without a driver, so no drive appears.
 
-On NT 3.1 to 4.0 each unit is a disk or CD-ROM drive of Windows NT's own disk and CD drivers, through a virtual SCSI port; four units at most, and their letters are given at boot.
+On NT 3.1 to 4.0 each unit is a disk or CD-ROM drive of Windows NT's own disk and CD drivers, through a virtual SCSI port. Four disks and four CD or DVD drives at most.
 
 ## UAS drives
 
@@ -37,4 +37,4 @@ On Windows 95 and NT 3.1 to 4.0, the UAS path also reads these values from each 
 
 `rdcumscw.inf` writes both at `0`, never over a value already there: on Windows 95 as four-byte `REG_BINARY` (`00 00 00 00`), and on NT 3.1 to 4.0 as `REG_DWORD`. The driver accepts either form; a missing value or one of another form reads as the default. They apply to the UAS path and are read at each start of the drive. Unplug the drive and plug it in again after changing either value.
 
-`RdcUsbStorageMaxDisks`, the number of units NT 3.1 to 4.0 can show (4 by default), is not written by any installation file of this repository, and that side of the driver reads no stored value and takes the default.
+`RdcUsbStorageMaxDisks`, the number of disks NT 3.1 to 4.0 can show (4 by default; CD and DVD drives take the places left of 8), is not written by any installation file of this repository, and that side of the driver reads no stored value and takes the default.

@@ -1,10 +1,14 @@
-# 0076 - Windows ME, pulling a USB stick out during a large copy can hang the system after the "Unsafe Removal" message
+# 0076 - Windows ME, pulling a USB stick out during a large copy can hang the system after the "Unsafe Removal" message, or end in a blue screen
 
 **State:** Known issue (maintainers). The cause is Windows ME's own removal path, so no fix in this project is planned. Workaround: use Safely Remove Hardware, or wait for copies to finish, before unplugging a stick on Windows ME. Emulator readings only; not read on a physical machine.
 
 ## What was seen
 
 Emulator readings on Windows ME with the 0.1.2.0 build, a stick mounted and a large copy running: the stick is unplugged during the copy, Windows shows "Unsafe Removal of Device", and then the system stops responding. It was seen on separate guests, so it repeats. The same pull-during-copy rig on Windows 98 SE with `rdcumsc.sys` passed in the cuts read, and the removal calls there ran in their normal order, so Windows 98 SE did not show the same hang. Only a few cuts were read.
+
+It can also end in a blue screen. A fatal exception 0D was read once on 0.2.1.0, after the stick was unplugged during a copy in a run of the same leg that had passed before; the same screen was stored during earlier work (`tests/guests/screen-templates/nonfatal-exception-me.png`). That the blue screen has the cause below is likely and not proven.
+
+A fatal exception 0E was read on 0.2.1.0's signed download (the release's `me-uas` install leg, one run), right after the stick was unplugged during a large copy: at `0028:C003C17E` in `IOS(01) + 186E`, called from `VFAT(01) + B166`. A removal variant recorded below ended in the same place. The stick was on this project's drivers, and the leg's steps before the pull had passed, disable, enable, remove and rescan among them. That it has the cause below is read from the symptom and not proven.
 
 ## Cause
 

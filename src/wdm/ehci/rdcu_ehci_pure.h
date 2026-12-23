@@ -1524,7 +1524,7 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
  */
 
 /* The contract's table of settings (rdcuhost.h, RDCU_SET_*, table version
-   5) by index, and an entry's state. */
+   6) by index, and an entry's state. */
 #define RDCU_EHCI_SET_XHCI_TIMEOUT  0
 #define RDCU_EHCI_SET_OHCI_OUT      1
 #define RDCU_EHCI_SET_DEBUG         2
@@ -1536,8 +1536,12 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
 #define RDCU_EHCI_SET_EXTENDED_TBC  8
 #define RDCU_EHCI_SET_ISO_QUEUE_MS  9
 #define RDCU_EHCI_ISO_QUEUE_MS_DEFAULT 0UL
-#define RDCU_EHCI_SET_COUNT         10
-#define RDCU_EHCI_SET_VERSION       5
+#define RDCU_EHCI_SET_PACKET_ALIGN  10
+#define RDCU_EHCI_SET_DOORBELL_READBACK 11
+#define RDCU_EHCI_PACKET_ALIGN_DEFAULT 1UL
+#define RDCU_EHCI_DOORBELL_READBACK_DEFAULT 1UL
+#define RDCU_EHCI_SET_COUNT         12
+#define RDCU_EHCI_SET_VERSION       6
 #define RDCU_EHCI_SET_ABSENT        0
 #define RDCU_EHCI_SET_FOUND         1
 
@@ -1552,7 +1556,8 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
  * xHCI command timeout of 5,000 ms, which this host reads from no row);
  * RdcUsbAmdSmbusRev is Smbus, FOUND when it is an answer (0 to FFh), else
  * RDCU_EHCI_SMBUS_UNKNOWN and ABSENT. The isochronous queue entry is
- * always ABSENT with its default. Out[i] and State[i] for i below
+ * always ABSENT with its default, as are the xHCI packet alignment and
+ * doorbell read-back entries. Out[i] and State[i] for i below
  * RDCU_EHCI_SET_COUNT.
  */
 void RdcuEhciStartSettings(const RDCU_EHCI_U32 *Values, const RDCU_EHCI_U8 *Present,

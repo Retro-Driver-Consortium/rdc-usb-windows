@@ -44,6 +44,7 @@ class Pad:
         self.attach = threading.Event()
         self.attached = threading.Event()
         self.error = None
+        self.error_at = None
         self.orderly_end = None
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -60,6 +61,7 @@ class Pad:
                 self.session(conn, log)
         except ConnectionResetError as exc:
             self.error = exc
+            self.error_at = time.time()
         except OSError as exc:
             if not self.stop.is_set():
                 self.error = exc

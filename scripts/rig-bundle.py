@@ -77,7 +77,8 @@ def run_checks(root):
     """The corpus replay and the rigcore self-tests (host only, a few seconds). -> (state, detail)."""
     guests = root / "tests" / "guests"
     detail = []
-    for test in ("rigcore/test_catalogue.py", "rigcore/test_stuck.py", "rigcore/test_screen_pin.py"):
+    for test in ("rigcore/test_catalogue.py", "rigcore/test_stuck.py",
+                 "rigcore/test_stalldump.py", "rigcore/test_screen_pin.py"):
         p = subprocess.run([sys.executable, "-B", "-I", str(guests / test)], capture_output=True, text=True,
                            cwd=str(guests))
         detail.append("%s: %s" % (test, "ok" if p.returncode == 0 else "FAIL"))

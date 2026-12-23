@@ -166,6 +166,10 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
     { "RdcUsbXhciExtendedTbc", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_LIST, 0x3UL, 0UL, 0UL, NULL },
+    { "RdcUsbXhciPacketAlign", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
+      TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },
+    { "RdcUsbXhciDoorbellReadback", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
+      TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },
     { "RdcUsbCancelStatus", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },
     { "RdcUsbUnplugComplete", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
@@ -914,6 +918,14 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
     if (trs_legacy_machine(r, e, 0)) {
         return TRS_SHOW;
     }
+    if (e->Inst.Nt && inst_env_older(&e->Inst) &&
+        trs_loc(r) == TRS_LOC_DRIVER && r->Tab != TRS_TAB_EHCI) {
+        /* An xHCI or CM row the installer's /set refuses on NT 3.1 to 4.0
+         * (inst_value_older_apply): the Tree follows the same policy, and a
+         * per-device value would be overwritten at every host start
+         * (design record 0286). */
+        return TRS_HIDE;
+    }
     if (r->Tab == TRS_TAB_EHCI) {
         /* Design record 0255: where a controller runs rdcuehci, on every
          * system that driver serves; Setup's rules for the USB tab's rows
@@ -942,6 +954,13 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
                         (e->Inst.Nt && e->Inst.Major >= 3 && e->Inst.Major < 5))
                    ? TRS_SHOW : TRS_HIDE;
     }
+    if (trs_loc(r) == TRS_LOC_CM_MACHINE && e->Inst.Nt &&
+        inst_env_older(&e->Inst)) {
+        /* Design record 0278: on NT 3.1 to 4.0 the machine-wide CM input
+         * is offered with or without a hosted host interface, as the
+         * machine-wide xHCI rows are (design record 0286). */
+        return TRS_SHOW;
+    }
     if (trs_loc(r) == TRS_LOC_CM_MACHINE || inst_eq(r->Name, "RdcUsbCmNet")) {
         return e->Inst.CmNhi ? TRS_SHOW : TRS_HIDE;
     }
@@ -958,9 +977,11 @@ int trs_state(const TRS_ROW *r, const TRS_ENV *e)
         return TRS_HIDE;
     }
     if (v->Loc == INST_LOC_CTRL) {
-        /* Task 50.34: the first-session check runs on 2000 and later
-         * alone, and only on a controller the switchover applies to. */
-        return (e->Inst.Nt && e->PswXhci > 0) ? TRS_SHOW : TRS_HIDE;
+        /* Task 50.34: only on a controller the switchover applies to.
+         * Not on NT 3.1 to 4.0, where the host puts the INF's 0 back in
+         * the controller's key at every start (design record 0286). */
+        return (e->Inst.Nt && !inst_env_older(&e->Inst) && e->PswXhci > 0)
+                   ? TRS_SHOW : TRS_HIDE;
     }
     if (r->Tab == TRS_TAB_CM && !e->Inst.CmNhi) {
         return TRS_HIDE;
@@ -1691,6 +1712,8 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbDeviceIsolation",
     "RdcUsbXhciCommandCheck",
     "RdcUsbXhciExtendedTbc",
+    "RdcUsbXhciPacketAlign",
+    "RdcUsbXhciDoorbellReadback",
     "RdcUsbCancelStatus",
     "RdcUsbUnplugComplete",
     "RdcUsbFailedRetrySec",

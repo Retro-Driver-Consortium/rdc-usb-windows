@@ -444,7 +444,7 @@ class RigTests(unittest.TestCase):
                     rig.p = r.rm.run_e0.PROFILES[system]
                     rig.dir, rig.qemu = 'WORK', 'MODEL/qemu-system-x86_64.exe'
                     rig.disk, rig.medium = 'disk.qcow2', 'medium'
-                    rig.qmp, rig.vnc = 1234, 100
+                    rig.qmp, rig.vnc, rig.capture_port = 1234, 100, 1238
                     rig.cur_leg, rig.cold_hub = None, False
                     for tag in ('setup', 'setup-r1', 'o0'):
                         args = rig.qemu_args(tag)

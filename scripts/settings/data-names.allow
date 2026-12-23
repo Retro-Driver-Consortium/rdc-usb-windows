@@ -1,4 +1,4 @@
-# RdcUsbDiskClassAlias is an internal volatile subkey created by the
+# RdcUsbDiskClassAlias and RdcUsbCdClassAlias are volatile subkeys made by the
 # pinned storage class driver (src/basic/storage/rdcumsnp.c).
 # data-names.allow - the sites of the user-mode programs whose registry value
 # names are data, not settings (maintainers: "A stated rule for data names").

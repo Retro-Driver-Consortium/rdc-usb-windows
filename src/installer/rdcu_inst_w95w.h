@@ -56,6 +56,10 @@ typedef struct INST_W95_OPS {
     /* rdc-winwdm is one that can serve USB serial ports here
      * (inst_wwdm_serial_95). */
     int SerialHost;
+    /* Windows 95's first release, 4.00.950 with no letter. After the
+     * restart it asks for the driver of a new root hub and of each new
+     * device (docs/using/install-winwdm.md); OSR2 finds them itself. */
+    int FirstRelease;
     /* The run changed something: the end asks for the restart. */
     void (*Changed)(void);
     /* Validate the package VxD, or run its owned-file transaction. */

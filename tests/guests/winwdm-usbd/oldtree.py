@@ -45,16 +45,30 @@ TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)", "USB 2.0 and 1.
 EHCI_TAB = "USB 2.0 and 1.1 (rdcuehci)"
 EHCI_ROWS = ("RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig", "RdcUsbUsb3Hubs",
              "RdcUsbHubMultiTt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets", "RdcUsbInterruptMode")
-ROW_START = re.compile(r"^    RdcUsb\w+( \(advanced\))?: ")
+# a row's key as the Tree prints it (trs_row_key): a row whose name the USB
+# tab has too goes by "ehci:" or "cm:" on its own tab
+# a row's start; the Tree wraps a long row after its colon, the space gone
+ROW_START = re.compile(r"^    (?:ehci:|cm:|uas:)?RdcUsb\w+( \(advanced\))?:(?: |$)")
+# the rdcuehci tab's rows that are twins of the USB tab's (rdcu_tr_set.c
+# trsRows), so named "ehci:<name>"
+EHCI_TWINS = ("RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbInterruptMode", "RdcUsbLogVerbosity")
 # the runner's Windows 95 settings steps (design record 0255)
 EHCI_STEPS = ["setehci", "settings2", "setback", "settings3", "settings4", "setfb", "seton"]
-SETTINGS_ROW = re.compile(r"^    RdcUsb\w+( \(advanced\))?: [^;\r\n]*; default \S[^\r\n]*$")
+# a value may hold a semicolon of its own (the stored-text row): the row
+# ends at its last "; default ", whose text (the driver's own, set_default_text)
+# holds no tab and ends in a printing character
+SETTINGS_ROW = re.compile(r"^    (?:ehci:|cm:|uas:)?RdcUsb\w+( \(advanced\))?: [^\r\n]*; default [^\t\r\n]*[^\s]$")
 OUTPUTS = ("REPORT.TXT", "DEVICES.TXT", "SETTINGS.TXT", "EXITS.TXT",
            "GUI1.TXT", "GUI2.TXT", "EJECT.ID", "EJECT.TXT", "AFTER.TXT", "DONE.TXT", "PHASE.TXT", "REPLOG.TXT",
            "RUNOK.TXT", "HANDLES.TXT", "VETO.ID", "VETO.TXT", "VETOCAP.TXT", "VETODEV.TXT", "EJCAP.TXT",
            "REPORT2.TXT", "REPLOG2.TXT", "INST2.TXT", "SWAP.TXT", "REPLUG.TXT", "REPLUGF.TXT",
            "HOLD.TXT", "GONE.TXT", "SETEHCI.TXT", "TSET2.TXT", "SETBACK.TXT", "TSET3.TXT", "REG0.TXT", "REG1.TXT", "REG2.TXT", "REG3.TXT",
-           "REGF.TXT", "REG4.TXT", "TSET4.TXT", "SETFB.TXT", "REG5.TXT", "ON.TXT", "SETON.TXT", "REG6.TXT")
+           "REGF.TXT", "REG4.TXT", "TSET4.TXT", "SETFB.TXT", "REG5.TXT", "ON.TXT", "SETON.TXT", "REG6.TXT",
+           # the settings leg (task 12.12, oldtree.c nt_settings)
+           "NTREG1.TXT", "NTREG2.TXT", "NTREG3.TXT", "NTREG4.TXT", "NSDMA.TXT", "NSCMIRQ.TXT", "NSCMAP.TXT",
+           "NSVEND.TXT", "NSLOG.TXT", "NSSHOW.TXT", "NSBACK.TXT", "NSWLOG.TXT",
+           "NSW1.TXT", "NSW2.TXT", "NSW3.TXT", "NSW4.TXT", "NSW5.TXT", "NSW6.TXT", "NSW7.TXT",
+           "NSLEVEL.TXT", "NSLVBACK.TXT", "NSCMRST.TXT", "NSCMLV.TXT", "NSCMLVB.TXT", "NTREG5.TXT", "NTREG6.TXT")
 REPLUG_TAG = "rdc nteject replug"
 
 
@@ -243,36 +257,136 @@ def key_limit_stated(block):
     return bool(values) and all(v in LIMIT_VALUES for v in values)
 
 
-def joined_lines(text):
+TR_FIT_LABEL = 24   # src/tree/rdcu_tr_core.c: the longest label a value is put under
+# the one setting whose value is stored text (rdcu_inst_core.c INST_VK_TEXT),
+# shown as stored (rdcu_tr_set.c), so the only row whose value may begin
+# with spaces of its own
+TEXT_ROW = re.compile(r"^    (?:cm:)?RdcUsbCmTunnelBridge( \(advanced\))?:$")
+TEXT_CHARS = 63     # rdcu_inst_core.h INST_TEXT_CHARS, its NUL not counted
+
+
+def colon_wrap(prev, line, after=()):
+    """1 when the row start prev, ending at its colon, and the line after
+    it are one row tr_fit_line broke there: fitting the row again gives
+    prev as its first line and line's indent as its hang. The format puts
+    one space after the colon; the stored-text row's value may begin with
+    spaces of its own, as many as its stored text can hold besides the
+    value shown (read up to its "; default" across line and the lines
+    after it)."""
+    # only ASCII spaces, as tr_fit_put and tr_fit_line trim and break
+    lead = len(line) - len(line.lstrip(" "))
+    rest = line.strip(" ")
+    spaces = [1]
+    if TEXT_ROW.match(prev):
+        whole = " ".join([rest] + [a.strip(" ") for a in after])
+        shown = whole.rsplit("; default ", 1)[0]
+        if shown.endswith(" (machine-wide)"):
+            shown = shown[:-len(" (machine-wide)")]
+        spaces = range(1, TEXT_CHARS - len(shown) + 2)
+    return any(fit_first_line(prev + " " * m + rest) == prev and lead == fit_hang(prev + " " * m + rest)
+               for m in spaces)
+
+
+def fit_hang(s, width=79):
+    """tr_fit_hang (src/tree/rdcu_tr_core.c): the column a wider line's
+    further lines start at."""
+    n, half = len(s), width // 2
+    lead = len(s) - len(s.lstrip(" "))
+    hang = lead if lead < half else half
+    for k in range(lead, min(n, lead + TR_FIT_LABEL + 1)):
+        if s[k] in ',;."':
+            break
+        if s[k] == ":" and k > lead and k + 1 < n and s[k + 1] == " ":
+            v = k + 1
+            while v < n and s[v] == " ":
+                v += 1
+            if v < n and v <= half:
+                hang = v
+            break
+    return hang
+
+
+def fit_first_line(s, width=79):
+    """The first line tr_fit_line (src/tree/rdcu_tr_core.c) makes of the
+    one line s wider than width: tr_fit_hang's value column, then the last
+    clause-end break at or past half the width, else the last space that
+    fits, else the first space past a word wider than the line; trailing
+    spaces trimmed as tr_fit_put trims them."""
+    n, w, half = len(s), width, width // 2
+    lead = len(s) - len(s.lstrip(" "))
+
+    def quoted(k):
+        return s[:k].count('"') % 2 == 1
+
+    if n <= w:
+        return s
+    hang = fit_hang(s, width)
+    low = hang if hang > lead else lead
+    best = 0
+    for k in range(1, min(w, n - 1) + 1):
+        if s[k] == " " and k > low and k >= half and s[k - 1] in ",;.:" and not quoted(k):
+            best = k
+    k = w
+    while best == 0 and k > low:
+        if k < n and s[k] == " " and not quoted(k):
+            best = k
+        k -= 1
+    for k in range(w + 1, n):
+        if best:
+            break
+        if s[k] == " " and k > low and not quoted(k):
+            best = k
+    return s[:best].rstrip(" ") if best else s.rstrip(" ")
+
+
+def joined_lines(text, row=None):
     """/set /show's lines with the Tree's wraps undone (tr_fit_text, 79
     columns): a line goes on at its value's column, or at its own indent
     where that column is past half the width. A line after a row or a
     controller's line that is neither a row (4 spaces and a name), a
     controller's line (6 spaces), a heading (2) nor blank continues it, and
-    only where it would not have fitted on the line before (79 columns)."""
+    only where it would not have fitted on the line before (79 columns).
+    ROW: the form of a row's start (ROW_START when None)."""
     out = []
     cont = False
     prev = ""
-    for line in text.replace("\r\n", "\n").split("\n"):
+    row = row or ROW_START
+    lines = text.replace("\r\n", "\n").split("\n")
+    for at, line in enumerate(lines):
         lead = len(line) - len(line.lstrip(" "))
-        new = not line.strip() or lead in (0, 2, 6) or (lead == 4 and ROW_START.match(line))
-        if cont and not new and len(prev) + 1 + len(line.strip()) > 79:
-            out[-1] = out[-1] + " " + line.strip()
+        new = not line.strip(" ") or lead in (0, 2, 6) or (lead == 4 and row.match(line))
+        # a row ending at its colon goes on only where tr_fit_line broke it
+        # there (colon_wrap; that refit is the width test, the stored text's
+        # own spaces counted); any other line where it would not have fitted
+        if prev.endswith(":") and row.match(prev) and line.strip(" "):
+            after = []
+            for nxt in lines[at + 1:at + 4]:
+                if not nxt.startswith("    ") or nxt.startswith("     ") or row.match(nxt):
+                    break
+                after.append(nxt)
+            goes_on = colon_wrap(prev, line, after)
+        else:
+            goes_on = len(prev) + 1 + len(line.strip(" ")) > 79
+        if cont and not new and goes_on:
+            # only ASCII spaces trimmed: a tab is the value's own
+            out[-1] = out[-1] + " " + line.strip(" ")
             prev = line
             continue
         out.append(line)
         prev = line
         # a line that is no row and no controller's line (a refused
         # continuation among them) is never one to go on
-        cont = bool(ROW_START.match(line)) or (lead == 6 and bool(line.strip()) and new)
+        cont = bool(row.match(line)) or (lead == 6 and bool(line.strip(" ")) and new)
     return out
 
 
-def tab_rows(text, tab=EHCI_TAB, dups=None, details=None):
+def tab_rows(text, tab=EHCI_TAB, dups=None, details=None, misnamed=None):
     """Rows under one tab's heading: name -> the value shown; a name met
     twice under the tab is added to dups, and a row followed by a
     controller's line (6 spaces; the Tree adds them only where the
-    controllers differ) to details."""
+    controllers differ) to details. Under the rdcuehci tab a twin of a USB
+    tab row is keyed "ehci:<name>" and no other row is: a row keyed
+    otherwise is added to misnamed by its key."""
     rows = {}
     inside = False
     last = None
@@ -281,12 +395,16 @@ def tab_rows(text, tab=EHCI_TAB, dups=None, details=None):
             inside = line.strip() == tab
             last = None
             continue
-        m = re.match(r"^    (RdcUsb\w+)(?: \(advanced\))?: (.*?); default ", line)
+        m = re.match(r"^    ((?:ehci:|cm:|uas:)?)(RdcUsb\w+)(?: \(advanced\))?: (.*?); default ", line)
         if inside and m:
-            if m.group(1) in rows and dups is not None:
-                dups.append(m.group(1))
-            rows[m.group(1)] = m.group(2)
-            last = m.group(1)
+            prefix, name = m.group(1), m.group(2)
+            want = "ehci:" if tab == EHCI_TAB and name in EHCI_TWINS else ""
+            if prefix != want and misnamed is not None:
+                misnamed.append(prefix + name)
+            if name in rows and dups is not None:
+                dups.append(name)
+            rows[name] = m.group(3)
+            last = name
         elif inside and last and line.startswith("      ") and line.strip() and details is not None:
             details.append(last)
     return rows
@@ -521,7 +639,11 @@ def ehci_tab_faults(listings, codes):
             return "%s: %s" % (name, fault)
         dups = []
         details = []
-        rows = tab_rows(text, EHCI_TAB, dups, details)
+        misnamed = []
+        rows = tab_rows(text, EHCI_TAB, dups, details, misnamed)
+        if misnamed:
+            return "%s: %s is not the key the Tree gives that row (trs_row_key)" % (name, misnamed[0])
+
         split = [n for n in want if n in details]
         if split:
             return "%s: %s listed with a line for each controller (the rig sets every one alike)" % (name, split[0])
@@ -559,7 +681,8 @@ def settings_faults(text, nt):
     tab = False
     last = None
     for line in lines[1:]:
-        if not line.strip():
+        # only a line of spaces is blank: a tab is text (joined_lines)
+        if not line.strip(" "):
             continue
         if SETTINGS_ROW.match(line):
             if nt:
@@ -909,8 +1032,477 @@ def replug_rows(add, files, codes, replug, claims, missing, readonly=False):
         "the list after the stick was put back offers it (exit %s), after the host's and the runner's readings" % codes.get("replug", "missing"))
 
 
+# ---- the settings leg (task 12.12; oldtree.c nt_settings) -------------------
+#
+# NT 4.0 under rdc-winwdm with rdcuehci on the leg's controllers and no
+# rdcuxhci or rdcucm device. Every expectation is the Tree's own code's
+# (src/tree/rdcutree.c and rdcu_tr_set.c); each is cited where it is held.
+
+NTSET_STEPS = ["ntdma", "ntcmirq", "ntcmap", "ntvend", "ntlevel", "ntshow", "ntwin", "ntback", "ntlvback",
+               "ntcmreset", "ntcmlevel", "ntcmlvback"]
+NTSET_FILES = ("NTREG1.TXT", "NTREG2.TXT", "NTREG3.TXT", "NTREG4.TXT", "NTREG5.TXT", "NTREG6.TXT",
+               "NSDMA.TXT", "NSCMIRQ.TXT", "NSCMAP.TXT", "NSVEND.TXT", "NSLEVEL.TXT", "NSSHOW.TXT",
+               "NSBACK.TXT", "NSLVBACK.TXT", "NSCMRST.TXT", "NSCMLV.TXT", "NSCMLVB.TXT",
+               "NSWLOG.TXT", "NSW1.TXT", "NSW2.TXT", "NSW3.TXT", "NSW4.TXT", "NSW5.TXT", "NSW6.TXT", "NSW7.TXT")
+NT_VALUES = ("RdcUsbDmaStaging", "RdcUsbCmApprove", "RdcUsbInterruptMode", "RdcUsbLogVerbosity",
+             "RdcUsbCmLogVerbosity", "RdcUsbVendorConfig", "RdcUsbForceBulkOnly")
+NT_MACHINE = "System\\CurrentControlSet\\Services\\RdcUsb"
+NT_DEVICES = "SYSTEM\\CurrentControlSet\\Services\\WDMHOST\\Devices"
+NT_TOKEN = re.compile(r"^(?:absent|\d+:\d+|\d+:len\d+|\d+:big|err-?\d+)$")
+NT_WINDOW_PHASES = ("ntwin-open", "ntwin-found", "ntwin-picked", "ntwin-box", "ntwin-after",
+                    "ntwin-level", "ntwin-levelbox")
+
+# The exit each step must end with and the whole text it must print, a
+# pattern held to the text with its white space folded (the Tree wraps its
+# console text).
+# - ntdma, ntcmap: rows the legacy machine-wide route takes on NT 3.1 to 4.0
+#   (rdcu_tr_set.c trs_legacy_machine: loc TRS_LOC_DRIVER, the xHCI and CM
+#   values inst_value_older_apply admits); set_check gives them
+#   Services\RdcUsb, set_write_plan creates the key, and set_apply sets
+#   sum->Restart for a legacy machine row: trs_sum_exit -> inst_exit_code
+#   -> INST_EXIT_RESTART, 3, with set_apply's "set to" line and
+#   trs_sum_text's restart line.
+# - ntcmirq: cm:RdcUsbInterruptMode, CM's machine-wide input
+#   (TRS_LOC_CM_MACHINE, fixed key Services\RdcUsb), offered on legacy NT
+#   without a hosted NHI as record 0278 has it; set_apply's machineIrq takes
+#   a restart: 3. Its value's text is the row's choice (trs_value_text).
+# - ntvend: an ordinary rdcuehci row on legacy NT (set_legacy_ehci_ordinary)
+#   is refused by set_route_limit with hosted controllers present: 1, one of
+#   its two texts (NT_VEND_WHY), the row named by trs_row_key: plain
+#   RdcUsbVendorConfig, as the USB tab has no row of that name.
+# - ntlevel, ntlvback, ntcmreset, ntcmlevel, ntcmlvback: /setlevel
+#   (run_setlevel, lv_set) writes each requested driver's level
+#   machine-wide on legacy NT, with or without a hosted device: rdcuxhci's
+#   and rdcuehci's the one TR_LV_NAME_XHCI98, rdcucm's TR_LV_NAME_XHCICM,
+#   one line for each driver asked ("<name> set to <n> - <text>,
+#   machine-wide (Services\RdcUsb)."); every level written and none
+#   failed: INST_EXIT_DONE, 0.
+# - ntshow: run_set's /set /show returns INST_EXIT_DONE, 0.
+# - ntback: "default" is the row's installation value (trs_parse,
+#   trs_install_def):
+#   RdcUsbDmaStaging 0, already there after the window (set_write_plan
+#   skips it, set_apply's "stays" line), RdcUsbCmApprove 1 and
+#   cm:RdcUsbInterruptMode 0, written: Restart, 3. A machine row's default
+#   is written, never deleted.
+NT_RESTART = r"Restart Windows for this to take effect: %s\."
+
+
+def nt_level(name, n, times=1):
+    """lv_set's legacy NT line for a level, once for each driver asked."""
+    text = {1: "normal (default)", 2: "diagnostic"}[n]
+    return re.escape(" ".join(["%s set to %d - %s, machine-wide (Services\\RdcUsb)." % (name, n, text)] * times))
+
+
+NT_STEP_WANT = {
+    "ntdma": ("3", re.escape("RdcUsbDmaStaging set to 1 - yes. ") + NT_RESTART % "RdcUsbDmaStaging"),
+    "ntcmirq": ("3", r"cm:RdcUsbInterruptMode set to 1\b[^.]*\. " + NT_RESTART % "cm:RdcUsbInterruptMode"),
+    "ntcmap": ("3", re.escape("RdcUsbCmApprove set to 0 - no. ") + NT_RESTART % "RdcUsbCmApprove"),
+    "ntlevel": ("0", nt_level("RdcUsbLogVerbosity", 2, 2)),
+    "ntback": ("3", re.escape("RdcUsbDmaStaging stays 0 - no: the programs' own memory, no copy: it already is. "
+                              "RdcUsbCmApprove set to 1 - yes. ") +
+                    r"cm:RdcUsbInterruptMode set to 0\b[^.]*\. " +
+                    NT_RESTART % "RdcUsbCmApprove, cm:RdcUsbInterruptMode"),
+    "ntlvback": ("0", nt_level("RdcUsbLogVerbosity", 1, 2)),
+    "ntcmreset": ("0", nt_level("RdcUsbCmLogVerbosity", 1)),
+    "ntcmlevel": ("0", nt_level("RdcUsbCmLogVerbosity", 2)),
+    "ntcmlvback": ("0", nt_level("RdcUsbCmLogVerbosity", 1)),
+}
+NT_STEP_FILE = {"ntdma": "NSDMA.TXT", "ntcmirq": "NSCMIRQ.TXT", "ntcmap": "NSCMAP.TXT",
+                "ntvend": "NSVEND.TXT", "ntlevel": "NSLEVEL.TXT", "ntback": "NSBACK.TXT",
+                "ntlvback": "NSLVBACK.TXT", "ntcmreset": "NSCMRST.TXT", "ntcmlevel": "NSCMLV.TXT",
+                "ntcmlvback": "NSCMLVB.TXT"}
+# set_route_limit's two refusals of an ordinary rdcuehci row on legacy NT:
+# a hosted controller whose key the Tree could not confirm, or every one
+# confirmed (the host can replay the INF's values over it).
+NT_VEND_WHY = {"unresolved": "Tree could not confirm every hosted EHCI controller's driver key.",
+               "replay": "The host can restore EHCI installation defaults at restart. "
+                         "Per-controller changes are unavailable."}
+# What the machine-wide key holds after each reading's steps; a name not
+# here holds what it held before the first step.
+NT_REG1 = {"RdcUsbDmaStaging": "absent", "RdcUsbCmApprove": "absent", "RdcUsbInterruptMode": "absent",
+           "RdcUsbLogVerbosity": "absent", "RdcUsbCmLogVerbosity": "absent"}
+NT_REG2 = dict(NT_REG1, RdcUsbDmaStaging="4:1", RdcUsbCmApprove="4:0", RdcUsbInterruptMode="4:1",
+               RdcUsbLogVerbosity="4:2")
+# the window: RdcUsbDmaStaging 0, rdcucm's level 2 (the Logging level window)
+NT_REG3 = dict(NT_REG2, RdcUsbDmaStaging="4:0", RdcUsbCmLogVerbosity="4:2")
+NT_REG4 = dict(NT_REG3, RdcUsbCmApprove="4:1", RdcUsbInterruptMode="4:0", RdcUsbLogVerbosity="4:1",
+               RdcUsbCmLogVerbosity="4:1")
+NT_REG_WANT = (("NTREG1.TXT", NT_REG1), ("NTREG2.TXT", NT_REG2), ("NTREG3.TXT", NT_REG3),
+               ("NTREG4.TXT", NT_REG4), ("NTREG5.TXT", dict(NT_REG4, RdcUsbCmLogVerbosity="4:2")),
+               ("NTREG6.TXT", NT_REG4))
+NT_REG_WHAT = ("machine key before the writes", "machine rows written by /set",
+               "the window wrote RdcUsbDmaStaging and rdcucm's level", "put-back written",
+               "rdcucm's level written by /setlevel", "rdcucm's level put back")
+# The values no step writes: the refused rdcuehci row's and one it shares
+# the controller keys with.
+NT_REFUSED = ("RdcUsbVendorConfig", "RdcUsbForceBulkOnly")
+NT_TABS = ("USB (rdcuxhci)", "USB 2.0 and 1.1 (rdcuehci)", "Class drivers", "Network adapters",
+           "Thunderbolt / USB4 (rdcucm)")
+# a row's start with a twin's key as the Tree names it (trs_row_key)
+NT_ROW_START = re.compile(r"^    (?:ehci:|cm:|uas:)?\w+( \(advanced\))?:(?: |$)")
+NT_ROW = re.compile(r"^    ((?:ehci:|cm:|uas:)?\w+)(?: \(advanced\))?: ([^\r\n]*); default [^\t\r\n]*[^\s]$")
+# the settings window's texts (rdcutree.rc IDD_SETTINGS; set_fill_choice's
+# note "<Name>: <Meaning>."; trs_value_text's "0 - <choice>")
+NT_DIALOG_TITLE = "RDC USB Settings"
+NT_NOTE = "RdcUsbDmaStaging: pass every transfer's data through the driver's own memory"
+NT_CHOICE0 = "0 - no: the programs' own memory, no copy"
+# set_apply_window's restart question after a write that takes a restart
+# (code INST_EXIT_RESTART with sum.Restart): set_apply's text, then
+# "Save your work first: ... Restart Windows now?", MB_YESNO
+NT_BOX_PARTS = ("RdcUsbDmaStaging set to 0 - no: the programs' own memory, no copy.",
+                "Restart Windows for this to take effect: RdcUsbDmaStaging.",
+                "Save your work first: every USB device stops while Windows restarts. Restart Windows now?")
+IDNO = 7
+# the Logging level window (rdcutree.rc IDD_LEVEL) and lv_apply's restart
+# question after lv_set wrote rdcucm's level: lv_set's line, then
+# tr_level_restart_question
+NT_LEVEL_TITLE = "Logging level"
+# lv_fill's lines for the two drivers with no hosted device on the leg, as
+# tr_level_line gives them after "Now: ", each read by the runner from its
+# own control (oldtree.c level_now): rdcuxhci's (not installed there) the
+# shared value /setlevel wrote, 2, and rdcucm's (no NHI) no value yet
+NT_LEVEL_NOW = (("rdcuxhci", "Now: 2 - diagnostic (machine-wide)"),
+                ("rdcucm", "Now: 1 - normal (default) (no value set)"))
+NT_LEVEL_BOX_PARTS = ("RdcUsbCmLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).",
+                      "The drivers read the logging level only when they start, so the new level takes "
+                      "effect after a restart.",
+                      "Restart Windows now?")
+
+
+def flat(data):
+    """A text with every run of white space one space, ends trimmed."""
+    if isinstance(data, bytes):
+        data = data.decode("latin-1")
+    return " ".join((data or "").split())
+
+
+def nt_dump(text):
+    """The runner's nt_dump file: {"machine": None (no key), "errN" or
+    {name: token}, "devices": None (no Devices key) or {subkey: {name:
+    token}}, "errors": [lines]}, or None when it is not one whole reading:
+    the machine line first and once, each value line with every name of
+    NT_VALUES once in that order, each subkey once with its own path, "end"
+    last."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    if not lines or lines[-1] != "end" or lines.count("end") != 1:
+        return None
+    head = "machine [%s];" % NT_MACHINE
+
+    errors = []
+
+    def values(rest, where):
+        got = re.findall(r" (\w+)=(\S+)", rest)
+        if " ".join("%s=%s" % g for g in got) != rest.strip() or [g[0] for g in got] != list(NT_VALUES):
+            return None
+        if not all(NT_TOKEN.match(v) for _, v in got):
+            return None
+        # a value that could not be read is no reading of it: an error,
+        # never a value two readings could agree on
+        errors.extend("error read %s %s %s" % (where, n, v) for n, v in got if v.startswith("err"))
+        return dict(got)
+
+    if not lines[0].startswith(head):
+        return None
+    rest = lines[0][len(head):]
+    if rest == " nokey":
+        machine = None
+    elif re.fullmatch(r" err-?\d+", rest):
+        machine = rest.strip()
+    else:
+        machine = values(rest, "machine")
+        if machine is None:
+            return None
+    devices = {}
+    body = lines[1:-1]
+    if body == ["devices nokey"]:
+        devices = None
+    else:
+        for ln in body:
+            m = re.fullmatch(r"device (\S+) \[([^\]]+)\];(.*)", ln)
+            if m:
+                vals = values(m.group(3), m.group(1))
+                if vals is None or m.group(1) in devices or m.group(2) != NT_DEVICES + "\\" + m.group(1):
+                    return None
+                devices[m.group(1)] = vals
+            elif ln.startswith("error "):
+                errors.append(ln)
+            else:
+                return None
+    return {"machine": machine, "devices": devices, "errors": errors}
+
+
+def nt_controller_keys(dump):
+    """The rdcuehci controller keys of a reading: the host's Devices
+    subkeys that hold the INF's RdcUsbVendorConfig ([Ehci.Settings.AddReg];
+    the root hubs' sections write none)."""
+    return {k: v for k, v in (dump["devices"] or {}).items() if v["RdcUsbVendorConfig"] != "absent"}
+
+
+def nt_reg_rows(add, files, leg, claims, missing):
+    """The four registry readings the runner took apart from the Tree."""
+    texts = [files.get(n) for n, _ in NT_REG_WANT]
+    dumps = [nt_dump(t.decode("latin-1")) if t is not None else None for t in texts]
+    names = [n for n, _ in NT_REG_WANT]
+    have = all(t is not None for t in texts)
+    bad = [n for n, t, d in zip(names, texts, dumps) if t is not None and d is None]
+    errs = ["%s: %s" % (n, d["errors"][0]) for n, d in zip(names, dumps) if d and d["errors"]]
+    machine_err = [n for n, d in zip(names, dumps) if d and isinstance(d["machine"], str)]
+    nctl = len(O.LEGS[leg]["ctl"])
+    whole = have and not bad and not errs and not machine_err
+    ctl = nt_controller_keys(dumps[0]) if whole else {}
+    why = ("not whole: " + ", ".join(bad) if bad else errs[0] if errs else
+           "the machine-wide key not read: " + ", ".join(machine_err) if machine_err else
+           "no Devices key under the host" if whole and dumps[0]["devices"] is None else
+           "%d rdcuehci controller keys (RdcUsbVendorConfig in the host's Devices key), the leg has %d" % (len(ctl), nctl)
+           if whole and len(ctl) != nctl else
+           "a controller key's RdcUsbVendorConfig is not a DWORD: %s" % sorted(ctl.items())[0][0]
+           if whole and any(not re.fullmatch(r"4:\d+", v["RdcUsbVendorConfig"]) for v in ctl.values()) else "")
+    ok = have and not why
+    add("settings leg registry readings", missing(0) if not have and not bad else ok,
+        "NTREG1 to NTREG6.TXT: the machine-wide key and the host's Devices keys, read apart from the Tree; "
+        "%s" % (why or "%d rdcuehci controller keys: %s" % (len(ctl), ", ".join(sorted(ctl)))))
+    if not ok:
+        for what in NT_REG_WHAT + ("values no step writes left alone", "rdcuehci controller keys unchanged"):
+            add(what, missing(0) if not bad else False, "the registry readings are not whole")
+        return
+
+    def mvals(d):
+        # no key: every value absent
+        return dict((n, "absent") for n in NT_VALUES) if d["machine"] is None else d["machine"]
+
+    base = mvals(dumps[0])
+    for (name, want), d, what in zip(NT_REG_WANT, dumps, NT_REG_WHAT):
+        got = mvals(d)
+        if name != "NTREG1.TXT" and d["machine"] is None:
+            add(what, False, "%s: the machine-wide key is not there (set_write_plan creates it)" % name)
+            continue
+        wrong = ["%s %s, not %s" % (n, got[n], v) for n, v in want.items() if got[n] != v]
+        add(what, not wrong, "%s [%s]: %s" % (name, NT_MACHINE, "; ".join(wrong) or
+                                             ", ".join("%s=%s" % (n, got[n]) for n in want)))
+    moved = ["%s %s %s, was %s" % (n_, v, mvals(d)[v], base[v]) for (n_, _), d in zip(NT_REG_WANT[1:], dumps[1:])
+             for v in NT_REFUSED if mvals(d)[v] != base[v]]
+    add("values no step writes left alone", not moved,
+        "the machine-wide %s as before the first step%s" % (", ".join(NT_REFUSED), "; " + moved[0] if moved else ""))
+    changed = []
+    for (n_, _), d in zip(NT_REG_WANT[1:], dumps[1:]):
+        if d["devices"] != dumps[0]["devices"]:
+            subs = sorted(set(d["devices"] or {}) ^ set(dumps[0]["devices"] or {})) or sorted(
+                k for k in d["devices"] if d["devices"][k] != dumps[0]["devices"][k])
+            changed.append("%s: %s" % (n_, ", ".join(subs)))
+    add("rdcuehci controller keys unchanged", not changed,
+        "every subkey of %s as before the first step%s" % (NT_DEVICES, "; changed: " + changed[0] if changed else ""))
+
+
+def nt_list_faults(text):
+    """/set /show's form on NT 3.1 to 4.0, where it lists rows (design
+    record 0278): the heading, then only tab headings (set_tab_name), rows
+    by their keys (a twin's with its "ehci:" or "cm:"), a row's controller
+    or fallback lines (6 spaces), and the Tree's two notes; at least one
+    row; a complete last line. "" when so."""
+    if not text.endswith("\n"):
+        return "truncated (no final line end)"
+    lines = joined_lines(text, NT_ROW_START)[:-1]
+    if not lines or lines[0] != "Settings":
+        return "heading is not 'Settings'"
+    rows, tab, last = 0, False, None
+    for line in lines[1:]:
+        # only a line of spaces is blank: a tab is text (joined_lines)
+        if not line.strip(" "):
+            continue
+        if NT_ROW.match(line):
+            if not tab:
+                return "setting row under no tab heading: " + line.strip()[:40]
+            rows += 1
+            last = "row"
+        elif re.match(r"^      \S.*: \S", line):
+            if last != "row":
+                return "controller row under no setting: " + line.strip()[:40]
+        elif line.strip() in NT_TABS and line.startswith("  ") and not line.startswith("   "):
+            tab, last = True, None
+        elif re.match(r'^  No setting matches "[^"\r\n]*"\.$', line) or \
+                re.match(r"^  Changed by this RDC USB Tree and waiting for a restart: \S", line):
+            last = None
+        else:
+            return "unrecognised line: " + line.strip()[:40]
+    return "" if rows else "no setting rows"
+
+
+def nt_rows(text):
+    """{(tab, key): the value shown} of a /set /show list."""
+    out, tab = {}, None
+    for line in joined_lines(text or "", NT_ROW_START):
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            tab = line.strip()
+            continue
+        m = NT_ROW.match(line)
+        if m and tab:
+            out[(tab, m.group(1))] = m.group(2).strip(" ")
+    return out
+
+
+def nt_step_rows(add, files, codes, claims, missing):
+    """Each /set and /setlevel step's exit and text, as the code gives them
+    (NT_STEP_WANT, NT_VEND_WHY)."""
+    for step in ("ntdma", "ntcmirq", "ntcmap", "ntvend", "ntlevel", "ntback", "ntlvback", "ntcmreset",
+                 "ntcmlevel", "ntcmlvback"):
+        name = NT_STEP_FILE[step]
+        got = flat(files.get(name))
+        if step == "ntvend":
+            which = [k for k, why in NT_VEND_WHY.items()
+                     if got == "RdcUsbVendorConfig: %s Nothing was changed." % why]
+            add("ntvend refused (rdcuehci on legacy NT)", missing(0) if step not in codes or name not in files else
+                codes[step] == "1" and len(which) == 1,
+                "exit %s (set_check: set_route_limit refuses, 1); %s; %r" % (
+                    codes.get(step, "missing"), "the route limit read: " + which[0] if which else "neither route limit",
+                    got[:160]))
+            continue
+        exit_, text = NT_STEP_WANT[step]
+        fits = re.fullmatch(text, got) is not None
+        add(step + " exit and text", missing(0) if step not in codes or name not in files else
+            codes[step] == exit_ and fits,
+            "exit %s, want %s; %r%s" % (codes.get(step, "missing"), exit_, got[:200],
+                                        "" if fits else ", want /%s/" % text))
+    add("ntshow exit", missing(0) if "ntshow" not in codes else codes["ntshow"] == "0",
+        "%s (run_set /set /show: INST_EXIT_DONE)" % codes.get("ntshow", "missing"))
+
+
+def nt_show_rows(add, files, claims, missing):
+    """The lists before the steps (SETTINGS.TXT) and after them
+    (NSSHOW.TXT): their form, the two written driver-like machine rows as
+    the machine reading shows them (trs_now_text_held: "<value>
+    (machine-wide)"), CM's machine input listed with no NHI and, after the
+    write, its number (a fixed-key row: set_now's trs_raw_text, no
+    suffix), and the rdcuehci logging row not listed (TRS_VIEW_OUT: the
+    Logging level window and /setlevel set it)."""
+    usb, cm, ehci = NT_TABS[0], NT_TABS[4], NT_TABS[1]
+    for name, dma, cmap in (("SETTINGS.TXT", None, None),
+                            ("NSSHOW.TXT", r"1 - yes \(machine-wide\)", r"0 - no \(machine-wide\)")):
+        text = files.get(name)
+        if text is None:
+            add(name + " settings rows", missing(0), "missing")
+            continue
+        text = text.decode("latin-1")
+        fault = nt_list_faults(text)
+        rows = nt_rows(text)
+        why = fault
+        now = rows.get((usb, "RdcUsbDmaStaging"))
+        if not why and now is None:
+            why = "no RdcUsbDmaStaging row under '%s' (trs_legacy_machine shows it)" % usb
+        if not why and (cm, "RdcUsbCmApprove") not in rows:
+            why = "no RdcUsbCmApprove row under '%s'" % cm
+        if not why and dma is None and now.endswith("(machine-wide)"):
+            why = "RdcUsbDmaStaging %s before any write" % now
+        if not why and dma is not None and not re.fullmatch(dma, now):
+            why = "RdcUsbDmaStaging %r, not %s" % (now, dma.replace("\\", ""))
+        if not why and cmap is not None and not re.fullmatch(cmap, rows[(cm, "RdcUsbCmApprove")]):
+            why = "RdcUsbCmApprove %r, not %s" % (rows[(cm, "RdcUsbCmApprove")], cmap.replace("\\", ""))
+        irq = rows.get((cm, "cm:RdcUsbInterruptMode"))
+        if not why and irq is None:
+            why = "no cm:RdcUsbInterruptMode row under '%s' (offered without an NHI)" % cm
+        if not why and cmap is not None and not re.match(r"^1\b", irq):
+            why = "cm:RdcUsbInterruptMode %r, not 1" % irq
+        if not why and cmap is None and irq.endswith("(machine-wide)"):
+            why = "cm:RdcUsbInterruptMode %s before any write" % irq
+        # under any tab: a hidden row is not to be listed at all
+        hidden = [k for t, k in rows if k == "ehci:RdcUsbLogVerbosity" or (t == ehci and k == "RdcUsbLogVerbosity")]
+        if not why and hidden:
+            why = "%s listed, which trs_state hides here" % hidden[0]
+        add(name + " settings rows", not why,
+            "%d rows%s" % (len(rows), "; " + why if why else
+                           "; RdcUsbDmaStaging %s, RdcUsbCmApprove %s, cm:RdcUsbInterruptMode %s" % (
+                               now, rows[(cm, "RdcUsbCmApprove")], irq)))
+
+
+
+def nt_window_rows(add, files, codes, screens, claims, missing):
+    """The window route (oldtree.c nt_window): the Settings window opened
+    from the main window's command, the row found by Find and selected,
+    value 0 picked, the restart question answered No; then the Logging
+    level window from the Settings window's button, rdcucm's level 2 set
+    and its restart question answered No; the windows closed; a screen at
+    each stage. The runner's log is read in two parts: the Settings
+    window's lines, and the Logging level window's from "level found"."""
+    whole = (files.get("NSWLOG.TXT") or b"").decode("latin-1").replace("\r\n", "\n").split("\n")
+    cut = whole.index("level found") if "level found" in whole else len(whole)
+    log, lvlog = whole[:cut], whole[cut:]
+
+    def recs(name):
+        raw = files.get(name)
+        if not raw:
+            return None
+        r, formed = caption_records(raw)
+        return r if formed else None
+
+    def stage(what, name, phase, test, detail):
+        r = recs(name)
+        if files.get(name) is None or "NSWLOG.TXT" not in files:
+            add(what, missing(0), "%s missing" % name)
+            return
+        ok = r is not None and test(r)
+        shown = phase in screens
+        add(what, ok and shown, "%s; %s; screen %s %s" % (
+            detail, "captions: " + " | ".join(t for _, t in (r or [])[:8])[:200] if r is not None else "captions malformed",
+            phase, "retained" if shown else "not retained"))
+
+    title = lambda r: any(k == "T" and t == NT_DIALOG_TITLE for k, t in r)
+    stage("ntwin settings window opened", "NSW1.TXT", "ntwin-open",
+          lambda r: title(r) and "main found" in log and "settings found" in log,
+          "IDM_SETTINGS posted to the main window; the dialog titled %r (rdcutree.rc IDD_SETTINGS)" % NT_DIALOG_TITLE)
+    stage("ntwin row selected by Find", "NSW2.TXT", "ntwin-found",
+          lambda r: title(r) and any(k == "C" and t == "RdcUsbDmaStaging" for k, t in r) and
+          any(k == "C" and t.startswith(NT_NOTE) for k, t in r) and
+          any(ln.startswith("selected yes") for ln in log),
+          "Find RdcUsbDmaStaging; the note names the selected row (set_fill_choice)")
+    zero = [re.fullmatch(r"choices (\d+) current (-?\d+) zero (-?\d+)", ln) for ln in log]
+    zero = [m for m in zero if m]
+    stage("ntwin value 0 picked", "NSW3.TXT", "ntwin-picked",
+          lambda r: title(r) and len(zero) == 1 and int(zero[0].group(3)) >= 0 and "picked 0" in log and
+          not any(ln.startswith("pick ") for ln in log) and
+          zero[0].group(2) != zero[0].group(3) and any(k == "C" and t.startswith(NT_CHOICE0) for k, t in r),
+          "the choice whose item data is 0 (trs_choices), shown as %r; %s" % (
+              NT_CHOICE0, zero[0].group(0) if zero else "no choice line"))
+    boxes = recs("NSW4.TXT")
+    marks = [i for i, (k, _) in enumerate(boxes or []) if k == "M"]
+    first = (boxes or [])[marks[0] + 1:marks[1] if len(marks) > 1 else None] if marks else []
+    text = " ".join(t for k, t in first if k == "C")
+    stage("ntwin restart question answered No", "NSW4.TXT", "ntwin-box",
+          lambda r: len(marks) == 1 and any(k == "T" and t == NT_DIALOG_TITLE for k, t in first) and
+          all(p in text for p in NT_BOX_PARTS) and "box 1 answered %d" % IDNO in log and "boxes 1" in log,
+          "Apply: set_apply_window's one box, the restart question (set_apply ends INST_EXIT_RESTART), "
+          "answered No; %d box(es)" % len(marks))
+    stage("ntwin settings window after Apply", "NSW5.TXT", "ntwin-after",
+          lambda r: title(r), "the window stays open after the box")
+    # the Logging level window: rdcucm's radio buttons enabled with no
+    # hosted NHI on legacy NT (lv_fill), level 2 checked and read back
+    lvtitle = lambda r: any(k == "T" and t == NT_LEVEL_TITLE for k, t in r)
+    stage("ntwin Logging level window set rdcucm 2", "NSW6.TXT", "ntwin-level",
+          lambda r: lvtitle(r) and "level rdcucm 2 checked yes enabled yes" in lvlog and
+          all(lvlog.count("level now %s %s" % (d, now)) == 1 and
+              len([ln for ln in lvlog if ln.startswith("level now %s " % d)]) == 1 and
+              any(k == "C" and t == now for k, t in r) for d, now in NT_LEVEL_NOW),
+          "the Settings window's Logging level button; rdcucm's level 2 checked (rdcutree.rc IDD_LEVEL); "
+          "each driver's own line: %s" % "; ".join("%s %r" % dn for dn in NT_LEVEL_NOW))
+    lboxes = recs("NSW7.TXT")
+    lmarks = [i for i, (k, _) in enumerate(lboxes or []) if k == "M"]
+    lfirst = (lboxes or [])[lmarks[0] + 1:] if len(lmarks) == 1 else []
+    ltext = " ".join(t for k, t in lfirst if k == "C")
+    stage("ntwin Logging level restart question answered No", "NSW7.TXT", "ntwin-levelbox",
+          lambda r: len(lmarks) == 1 and any(k == "T" and t == NT_LEVEL_TITLE for k, t in lfirst) and
+          all(p in ltext for p in NT_LEVEL_BOX_PARTS) and "RdcUsbLogVerbosity set to" not in ltext and
+          "box 1 answered %d" % IDNO in lvlog and "level boxes 1" in lvlog,
+          "Set: lv_apply asks for rdcucm alone (the other two already hold the machine-wide value), lv_set "
+          "writes RdcUsbCmLogVerbosity machine-wide and ends INST_EXIT_DONE, the restart question answered No; "
+          "%d box(es)" % len(lmarks))
+    add("ntwin window closed", missing(0) if "ntwin" not in codes or "NSWLOG.TXT" not in files else
+        codes["ntwin"] == "0" and "settings closed" in log + lvlog and "level closed" in lvlog and
+        "terminated" not in whole and not any(ln.endswith("not closed") or "post failed" in ln for ln in whole),
+        "exit %s; %s" % (codes.get("ntwin", "missing"), "; ".join(ln for ln in whole if ln)[:300]))
+
+
 def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="", sticks=1, replug=None,
-           readonly=False):
+           readonly=False, settings=False):
     """Files are bytes from this run's medium; screens are host observations
     (confirmed captures); host_tree is HOSTCTL's tree text before the Tree.
     Missing evidence is NOT READ until the runner claims completion (a DONE.TXT
@@ -921,6 +1513,9 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     the controller driver (task 19.3-R step d); DEBUG is the debug console's
     text (the drivers' own lines). In that run the runner also keeps the
     list before and after a removal, a second report and the handle readings.
+
+    SETTINGS is the settings leg (task 12.12, NT 4.0): the runner's
+    nt_settings steps after the list, read by the nt_*_rows checks.
     """
     out = []
     nt = system.startswith("nt")
@@ -937,7 +1532,7 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     codes = dict(re.findall(r"^([\w-]+) (-?\d+)\r?$", txt("EXITS.TXT"), re.M))
     lines = txt("EXITS.TXT").splitlines()
     known = ("report", "devices", "settings", "gui1", "gui2", "eject", "after", "eject-veto", "devices2", "report2",
-             "replug") + tuple(EHCI_STEPS)
+             "replug") + tuple(EHCI_STEPS) + (tuple(NTSET_STEPS) if settings else ())
     # (a step name may hold a hyphen: the exit lines are read as "<name> <code>")
     # The runner's own step order (oldtree.c main): report, devices,
     # settings, then on the 95 leg the eject and its list, then the window
@@ -948,6 +1543,8 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     # Windows 95 without the hosted disk driver: the runner's settings steps
     # after the list (design record 0255)
     seq += EHCI_STEPS if not nt and not disk else []
+    # the settings leg: oldtree.c nt_settings, after the list, before the window
+    seq += NTSET_STEPS if settings and nt and not disk and not report_only else []
     tail = ["gui1", "gui2"] if system == "nt351" else ["gui1"]
     allowed = [seq + tail]
     if disk:
@@ -995,14 +1592,17 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
     m = re.fullmatch(rb"DONE (\d{1,6})\r\n", done) if done is not None else None
     runok = files.get("RUNOK.TXT")
     exit_ok = (runok is not None and re.fullmatch(rb"RUNOK ?\r\n", runok) is not None)
-    complete = bool(m) and int(m.group(1)) == len(lines) and all(s in codes for s in mandatory) and exit_ok
+    required = mandatory + (tuple(NTSET_STEPS) if settings else ())
+    complete = bool(m) and int(m.group(1)) == len(lines) and all(s in codes for s in required) and exit_ok
     add("runner complete", None if done is None else complete,
         "DONE marker %r; %d exit records; all of %s needed; runner exit status %s" % (
-            done[:30] if done else b"", len(lines), "/".join(mandatory),
+            done[:30] if done else b"", len(lines), "/".join(required),
             "ok" if exit_ok else "not 0 or not written"))
     needed = ["REPORT.TXT"] + ([] if report_only else ["DEVICES.TXT", "SETTINGS.TXT"]) + [g.upper() + ".TXT" for g in gui]
     if disk:
         needed += ["REPORT2.TXT", "HANDLES.TXT", "INST2.TXT"]
+    if settings:
+        needed += list(NTSET_FILES)
     if claims:
         gone = [n for n in needed if n not in files]
         add("output files written", not gone, ("missing after DONE: " + ", ".join(gone)) if gone else "all present")
@@ -1048,11 +1648,24 @@ def checks(system, leg, files, screens=(), host_tree=None, disk=False, debug="",
         add("NT driver settings rows", None, "the host gives no driver keys; /setlevel is not run")
     if not report_only:
         s = txt("SETTINGS.TXT")
-        faults = settings_faults(s, nt) if "SETTINGS.TXT" in files else None
-        rows = [ln for ln in joined_lines(s) if SETTINGS_ROW.match(ln)]
-        add("settings list", None if faults is None else not faults, "%d settings%s%s" % (
-            len(rows), "; none offered on NT (0065 section 4)" if nt and not rows else "",
-            "; " + faults if faults else ""))
+        if nt:
+            # NT 3.1 to 4.0 list the machine-wide rows and rdcuehci's
+            # (design record 0278; record 0065 section 4's empty list is
+            # gone): every NT leg holds the list to that form
+            faults = nt_list_faults(s) if "SETTINGS.TXT" in files else None
+            rows = list(nt_rows(s))
+        else:
+            faults = settings_faults(s, nt) if "SETTINGS.TXT" in files else None
+            rows = [ln for ln in joined_lines(s) if SETTINGS_ROW.match(ln)]
+        add("settings list", None if faults is None else not faults, "%d settings%s" % (
+            len(rows), "; " + faults if faults else ""))
+
+        if settings:
+            nt_step_rows(add, files, codes, claims, missing)
+            nt_show_rows(add, files, claims, missing)
+            nt_reg_rows(add, files, leg, claims, missing)
+            nt_window_rows(add, files, codes, screens, claims, missing)
+
         if not nt and not disk:
             ready = all(n in files for n in EHCI_LISTS) and all(c in codes for c in ("setehci", "setback", "setfb"))
             ef = ehci_tab_faults([txt(n) for n in EHCI_LISTS], codes) if ready else None

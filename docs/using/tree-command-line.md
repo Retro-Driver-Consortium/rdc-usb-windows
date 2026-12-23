@@ -23,20 +23,15 @@ The switches:
   - A change that can stop Windows from starting is refused unless `/yes` is given.
   - `RdcUsbDisableControllers` with a value that leaves alone a type of the `rdcuehci` controllers it is set for (`1` UHCI, `2` OHCI, `4` EHCI) is refused without `/yes` too.
     - Their devices stop working from the controllers' next start, a disk Windows starts from included.
-- `RDCUTR32 /setlevel rdcuxhci=<0-4> rdcucm=<0-4>` sets either driver's logging level, one or both.
+- `RDCUTR32 /setlevel rdcuxhci=<0-2> rdcuehci=<0-2> rdcucm=<0-2>` sets the logging level of one or more of the three drivers.
 - `RDCUTR32 /acpi <folder>` writes the computer's firmware (ACPI) tables in `<folder>`; `RDCUTR32 /restart id=<id>` restarts the RDC USB controller with that id, after asking.
 
 Exit codes: 0 done, 1 refused (nothing changed), 2 failed, 3 done and Windows must restart (`/set`), 4 Windows refused or a step remains for you (`/set`: a drive to plug in again). The snapshot commands use 0 and 2 to 9 as `/snapshot /?` says.
 
 The script installer also provides `/set`, `/set /show` and `/list` (`RDCUSCR.EXE`); `/list` shows what an install would do. The Tree provides the device list and the eject commands. The console installer (`INSTALL /console`) accepts its own `/devices`, `/eject` and `/set` switches.
 
-On NT 3.1 to 4.0, `/set` creates the machine-wide
-`HKLM\System\CurrentControlSet\Services\RdcUsb` key for applicable
-xHCI and CM settings. An ordinary `ehci:` setting can use the machine
-fallback after a complete host walk finds no controller bound to
-`rdcuehci`. Tree refuses an ordinary edit when a live key is unresolved
-or the host can replay defaults over the controller value. On legacy NT,
-`/setlevel` writes the machine-wide EHCI logging value.
+On NT 3.1 to 4.0, `/set` and `/setlevel` write the keys listed in
+[Which key each route writes on NT 3.1 to 4.0](usb-tree.md#which-key-each-route-writes-on-nt-31-to-40).
 
 For class settings, `/on` names a device instance. On Windows 98, ME and
 Windows 2000 and later, `MaximumTransferLength=<bytes>` with a recognized RDC UAS instance

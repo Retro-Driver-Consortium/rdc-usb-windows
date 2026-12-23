@@ -1940,6 +1940,45 @@ static int un_read(const char *dir, NTW_UN **out)
     return count;
 }
 
+#define NTW_SERIAL_PORTS NTI_HOST_KEY "\\RdcUsbSerialPorts"
+
+/* The hosted serial driver keeps its COM numbers under the host's own key,
+ * not under Drivers\rdcuser, so deleting that key leaves them
+ * (rdc-usb-function-drivers' design record 0038, section 12). Where the
+ * entries name the serial driver's key, the table is added as one more key
+ * entry, so the boot rule and the messages treat it as they treat that
+ * key; nothing else under the host's key is named. The entries are the
+ * install record's: without one nothing shows that Setup installed the
+ * serial driver, and the table stays. The caller's array has room for one
+ * more entry (NTW_UN_SPARE). Returns the new count. */
+static int un_serial_ports(NTW_UN *un, int count)
+{
+    static const char table[] = NTW_SERIAL_PORTS;
+    char key[NTI_PATH];
+    int named = 0;
+    int i;
+
+    if (!inst_nt_drv_key("rdcuser", key, sizeof(key))) {
+        return count;
+    }
+    for (i = 0; i < count; i++) {
+        if (un[i].Kind != NTI_REC_KEY) {
+            continue;
+        }
+        if (inst_eq(un[i].Path, table)) {
+            return count;
+        }
+        named |= inst_eq(un[i].Path, key);
+    }
+    if (named) {
+        memset(&un[count], 0, sizeof(un[count]));
+        un[count].Kind = NTI_REC_KEY;
+        inst_copy(un[count].Path, table, sizeof(un[count].Path));
+        count++;
+    }
+    return count;
+}
+
 /* One file of the package to dir\name: its entry recorded and the record
  * saved before the file is replaced, so that a stop midway leaves it in
  * the uninstall's inventory (where its bytes then differ, the uninstall
@@ -3249,6 +3288,9 @@ static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
         join(un[count].Path, sizeof(un[count].Path), drv, "hidclass.sys");
         count++;
     }
+    if (!fallback) {
+        count = un_serial_ports(un, count);
+    }
     /* A system installed from the NT driver disk (question 1696): it may
      * start through the hosted drivers, so their keys stay. */
     boot = key_there(NTI_BOOT_KEY);
@@ -3262,6 +3304,9 @@ static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
     }
     boot = boot == NTI_PRESENT;
     say("The uninstall:\n");
+    if (fallback && key_there(NTW_SERIAL_PORTS) != NTI_ABSENT) {
+        say("  HKLM\\%s: kept (no install record)\n", NTW_SERIAL_PORTS);
+    }
     for (i = 0; i < count; i++) {
         NTW_UN *e = &un[i];
         if (!reading()) {

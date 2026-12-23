@@ -67,6 +67,7 @@ KERNEL32.DLL!GetEnvironmentStringsW   all   the console's row
 KERNEL32.DLL!GetEnvironmentVariableA   all   the console's row
 KERNEL32.DLL!GetExitCodeProcess   all   the console's row
 KERNEL32.DLL!GetFileAttributesA   all   the console's row
+KERNEL32.DLL!GetFileTime   all   the written-through copy keeps the source's time (inst_jrnw_copy); every kernel32 in docs/gap-analysis/user-exports*.csv has it
 KERNEL32.DLL!GetFileSize   all   the console's row
 KERNEL32.DLL!GetFileType   all   the console's row
 KERNEL32.DLL!GetFullPathNameA   all   the console's row
@@ -123,6 +124,7 @@ KERNEL32.DLL!SetEnvironmentVariableA   all   the console's row
 KERNEL32.DLL!SetEvent   all   the console's row
 KERNEL32.DLL!SetFileAttributesA   all   the console's row
 KERNEL32.DLL!SetFilePointer   all   the console's row
+KERNEL32.DLL!SetFileTime   all   the written-through copy keeps the source's time (inst_jrnw_copy); every kernel32 in docs/gap-analysis/user-exports*.csv has it
 KERNEL32.DLL!SetHandleCount   all   the console's row
 KERNEL32.DLL!SetLastError   all   the console's row
 KERNEL32.DLL!SetStdHandle   all   the console's row

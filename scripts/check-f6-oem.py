@@ -16,6 +16,9 @@ is the default.
 --package checks the ordinary F6 folders. Use --kit-images DIR and
 --version VERSION to check the two floppy images beside the package.
 Use --release-scope full for a download with its separate BOOT tree.
+--version VERSION with --package or --image names the release the files
+belong to: before 0.2.1.0 the 64-bit txtsetup.oem may name the image by its
+earlier name. Without it a versioned image file name gives the version.
 
 Source-tree checks:
   - src/wdm/txtsetup.oem: [Defaults] names RDCUXW2K, the option that
@@ -58,7 +61,16 @@ OEM64 = os.path.join("src", "wdm", "txtsetup-amd64.oem")
 F6_TEMPLATES = {"nt-x86/txtsetup.oem": (OEM32, "RDCUXW2K"),
                 "nt-x64/txtsetup.oem": (OEM64, "RDCUXHCI")}
 F6_FAMILIES = ("nt-x86", "nt-x64")
-F6_IMAGE_NAME = re.compile(r"rdc-usb-f6-2kxp-(x86|x64)-[0-9]+(?:\.[0-9]+){3}\.img")
+# Windows 2000 has no 64-bit version: from this release on the 64-bit image
+# is rdc-usb-f6-xp-x64-<version>.img (repack-release.py, f6_image_names).
+# Releases before it shipped rdc-usb-f6-2kxp-x64-<version>.img, and their
+# nt-x64\txtsetup.oem names that image in one comment line, so a package of
+# such a version may carry either form of that line.
+F6_XP_X64_FROM = (0, 2, 1, 0)
+X64_NAME_LINE = b"# rdc-usb-f6-xp-x64-<version>.img published beside it (design records\r\n"
+X64_NAME_LINE_BEFORE = b"# rdc-usb-f6-2kxp-x64-<version>.img published beside it (design records\r\n"
+# Either prefix with either family: f6_image_names decides which one a release uses.
+F6_IMAGE_NAME = re.compile(r"rdc-usb-f6-(?:2kxp|xp)-(x86|x64)-([0-9]+(?:\.[0-9]+){3})\.img")
 SHORT_NAME = re.compile(r"[A-Z0-9_-]{1,8}(?:\.[A-Z0-9_-]{1,3})?")
 F6_CATALOG = "rdcuxhci.cat"
 F6_CERTIFICATE = "nt-x64/rdcutest.cer"
@@ -355,8 +367,21 @@ def archive_media_faults(members, read_member, *, full=False):
             if is_image_file(name, size, read_member) and not (full and BOOT_IMAGE.fullmatch(name.lower()))]
 
 
-def check_package_files(names, read_member, member_size, source_root, *, full=False, allow_unsigned=False):
-    """Check ordinary F6 members using a directory or archive's file reader."""
+def template_forms(template, source_root, version=None):
+    """The accepted bytes of a template: the source's own, and for nt-x64 of a
+    release before F6_XP_X64_FROM also the form that names the earlier image."""
+    data = (source_root / template).read_bytes()
+    forms = [data]
+    if (template == OEM64 and version is not None
+            and tuple(map(int, version.split("."))) < F6_XP_X64_FROM and data.count(X64_NAME_LINE) == 1):
+        forms.append(data.replace(X64_NAME_LINE, X64_NAME_LINE_BEFORE))
+    return forms
+
+
+def check_package_files(names, read_member, member_size, source_root, *, full=False, allow_unsigned=False,
+                        version=None):
+    """Check ordinary F6 members using a directory or archive's file reader.
+    version names the release the package belongs to (None: the source's own)."""
     files = {}
     fails = missing_templates(source_root)
     notes = []
@@ -380,7 +405,7 @@ def check_package_files(names, read_member, member_size, source_root, *, full=Fa
     fails.extend(archive_media_faults(sizes, read_member, full=full))
     for oem in F6_TEMPLATES:
         _, _, faults, messages = family_members(
-            oem, files, read_member, source_root, allow_unsigned=allow_unsigned)
+            oem, files, read_member, source_root, allow_unsigned=allow_unsigned, version=version)
         fails.extend(faults)
         notes.extend(messages)
     # The integration guide tells users to trust this certificate.
@@ -392,7 +417,8 @@ def check_package_files(names, read_member, member_size, source_root, *, full=Fa
     return fails, notes
 
 
-def family_members(oem, files, read_member, source_root, *, require_catalogs=True, allow_unsigned=False):
+def family_members(oem, files, read_member, source_root, *, require_catalogs=True, allow_unsigned=False,
+                   version=None):
     """Validate the ordinary F6 files and return the exact image inventory."""
     fails = []
     notes = []
@@ -404,7 +430,7 @@ def family_members(oem, files, read_member, source_root, *, require_catalogs=Tru
     if not data.endswith(b"\r\n") or any(c != 9 and not 32 <= c < 127 for c in rest):
         fails.append(f"{oem} must be ASCII with CRLF line endings")
         return {}, "", fails, notes
-    if data != (source_root / template).read_bytes():
+    if data not in template_forms(template, source_root, version):
         fails.append(f"{oem} differs from its source template")
     text = data.decode("ascii")
     check_oem = check_oem32 if template == OEM32 else check_oem64
@@ -458,7 +484,7 @@ def family_members(oem, files, read_member, source_root, *, require_catalogs=Tru
 
 
 def check_family_image(image, family, names, read_member, source_root, *,
-                       require_catalogs=False, allow_unsigned=False):
+                       require_catalogs=False, allow_unsigned=False, version=None):
     faults = missing_templates(source_root)
     if faults:
         raise ValueError("; ".join(faults))
@@ -470,7 +496,7 @@ def check_family_image(image, family, names, read_member, source_root, *,
         files[key] = name
     expected, tag, faults, _ = family_members(
         f"{family}/txtsetup.oem", files, read_member, source_root,
-        require_catalogs=require_catalogs, allow_unsigned=allow_unsigned)
+        require_catalogs=require_catalogs, allow_unsigned=allow_unsigned, version=version)
     if not faults:
         faults = check_floppy(image.name, image.read_bytes(), expected, tag, family == "nt-x86")
     if faults:
@@ -515,7 +541,7 @@ def check_image_inventory(directory, images, *, build=False, full=False):
         raise ValueError(f"Unexpected floppy image in {directory}: {relative}")
 
 
-def check_download_images(directory, base, source_root, images, *, allow_unsigned=False):
+def check_download_images(directory, base, source_root, images, *, allow_unsigned=False, version=None):
     check_image_inventory(directory, images)
     for family, name in images.items():
         image = directory / name
@@ -523,10 +549,11 @@ def check_download_images(directory, base, source_root, images, *, allow_unsigne
         if sidecar.read_bytes() != image_manifest(image):
             raise ValueError(f"{sidecar.name}: SHA-256 differs for {name}")
         check_folder_image(image, family, base / family, source_root,
-                           require_catalogs=True, allow_unsigned=allow_unsigned)
+                           require_catalogs=True, allow_unsigned=allow_unsigned, version=version)
 
 
-def make_download_images(directory, base, source_root, images, powershell=None, *, allow_unsigned=False):
+def make_download_images(directory, base, source_root, images, powershell=None, *, allow_unsigned=False,
+                         version=None):
     if powershell is None:
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     builder = Path(__file__).with_name("make-f6-floppy.ps1")
@@ -543,7 +570,7 @@ def make_download_images(directory, base, source_root, images, powershell=None, 
             if result.returncode:
                 raise ValueError(f"could not make {name}")
             hash_path(image).write_bytes(image_manifest(image))
-        check_download_images(stage, base, source_root, images, allow_unsigned=allow_unsigned)
+        check_download_images(stage, base, source_root, images, allow_unsigned=allow_unsigned, version=version)
         for file in stage.iterdir():
             file.replace(directory / file.name)
 
@@ -609,6 +636,19 @@ def package_self_test():
     failures, _ = check({**signed, F6_CERTIFICATE: b""})
     if f"empty {F6_CERTIFICATE}" not in failures:
         bad.append(f"empty {F6_CERTIFICATE}")
+    # The 64-bit template's image-name line: releases before F6_XP_X64_FROM
+    # shipped it naming rdc-usb-f6-2kxp-x64; such a package still verifies at
+    # its own version and is refused from F6_XP_X64_FROM on and for the source.
+    x64 = files["nt-x64/txtsetup.oem"]
+    if x64.count(X64_NAME_LINE) != 1:
+        bad.append("the 64-bit template's image-name line")
+    before = {**signed, "nt-x64/txtsetup.oem": x64.replace(X64_NAME_LINE, X64_NAME_LINE_BEFORE)}
+    for version, accepted in (("0.1.9.0", True), ("0.2.0.0", True), ("0.2.1.0", False), (None, False)):
+        failures = check_package_files(before, before.__getitem__, lambda name: len(before[name]),
+                                       source, version=version)[0]
+        refused = any("nt-x64/txtsetup.oem differs from its source template" in fault for fault in failures)
+        if refused == accepted or (accepted and failures):
+            bad.append(f"earlier 64-bit image name at {version}")
     for name, edits, expected in cases:
         changed = {key: data for key, data in (files | edits).items() if data is not None}
         failures, _ = check(changed, allow_unsigned=True)
@@ -648,7 +688,7 @@ def package_self_test():
             failures, _ = check(changed, root, allow_unsigned=True)
             if not any(expected in fault for fault in failures):
                 bad.append(f"matching template and package: {expected}")
-    print(f"check-f6-oem package self-test: {len(cases) + len(F6_TEMPLATES) + len(mutations) + 1} mutations, {len(bad)} not caught")
+    print(f"check-f6-oem package self-test: {len(cases) + len(F6_TEMPLATES) + len(mutations) + 5} mutations, {len(bad)} not caught")
     for name in bad:
         print(f"  not caught: {name}")
     return not bad and not good and bool(notes) and not signed_fails and not signed_notes
@@ -733,7 +773,7 @@ def main(argv):
     cli.add_argument("--folder", type=Path, help="Family folder or package zip for --image")
     cli.add_argument("--family", choices=F6_FAMILIES, help="Family inside a package zip")
     cli.add_argument("--kit-images", type=Path, help="Check the two sidecar images against --package")
-    cli.add_argument("--version", help="Version of the sidecar images for --kit-images")
+    cli.add_argument("--version", help="Release version of the --package or --image files")
     cli.add_argument("--make-images", action="store_true", help="Build the images before checking")
     cli.add_argument("--powershell", type=Path, help=argparse.SUPPRESS)
     cli.add_argument("--root", type=Path, default=Path(ROOT), help="Source tree for the package templates")
@@ -742,8 +782,11 @@ def main(argv):
     args = cli.parse_args(argv[1:])
     if args.allow_unsigned and not args.package:
         cli.error("--allow-unsigned needs --package")
-    if args.version is not None and not args.kit_images:
-        cli.error("--version needs --kit-images")
+    if args.version is not None:
+        if not (args.package or args.image):
+            cli.error("--version needs --package or --image")
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", args.version):
+            cli.error("--version must have four numeric components")
     if args.image or args.folder or args.family:
         if not (args.image and args.folder) or args.package or args.kit_images or args.self_test:
             cli.error("--image and --folder must be used together")
@@ -751,14 +794,24 @@ def main(argv):
         family = args.family or (f"nt-{image_name[1]}" if image_name else args.folder.name.lower())
         if family not in F6_FAMILIES:
             cli.error("specify --family nt-x86 or --family nt-x64")
+        version = args.version or (image_name[2] if image_name else None)
+        if image_name:
+            if family != f"nt-{image_name[1]}" or version != image_name[2]:
+                cli.error("--family and --version must agree with the image's release file name")
+            pack = runpy.run_path(str(Path(__file__).with_name("repack-release.py")))
+            names = pack["f6_image_names"](image_name[2])
+            if args.image.name.lower() not in names.values():
+                cli.exit(1, f"FAIL: {args.image.name}: release {image_name[2]} names this image "
+                            f"{names['nt-' + image_name[1]]}\n")
         try:
             if args.folder.is_dir():
-                check_folder_image(args.image, family, args.folder, args.root)
+                check_folder_image(args.image, family, args.folder, args.root, version=version)
             else:
                 with zipfile.ZipFile(args.folder) as archive:
                     names = [entry.filename for entry in archive.infolist()
                              if not entry.is_dir() and entry.filename.lower().startswith(family + "/")]
-                    check_family_image(args.image, family, names, archive.read, args.root)
+                    check_family_image(args.image, family, names, archive.read, args.root,
+                                       version=version)
         except (ValueError, OSError, zipfile.BadZipFile) as error:
             cli.exit(1, f"FAIL: {error}\n")
         return 0
@@ -772,10 +825,10 @@ def main(argv):
             images = pack["f6_image_names"](args.version)
             if args.make_images:
                 make_download_images(args.kit_images, args.package, args.root, images, args.powershell,
-                                     allow_unsigned=args.allow_unsigned)
+                                     allow_unsigned=args.allow_unsigned, version=args.version)
             else:
                 check_download_images(args.kit_images, args.package, args.root, images,
-                                      allow_unsigned=args.allow_unsigned)
+                                      allow_unsigned=args.allow_unsigned, version=args.version)
         except (ValueError, OSError) as error:
             cli.exit(1, f"FAIL: {error}\n")
         return 0
@@ -797,7 +850,8 @@ def main(argv):
                            for p in args.package.rglob("*") if p.is_file()}
                 fails, notes = check_package_files(members, lambda name: members[name].read_bytes(),
                                                    lambda name: members[name].stat().st_size, args.root,
-                                                   full=full, allow_unsigned=args.allow_unsigned)
+                                                   full=full, allow_unsigned=args.allow_unsigned,
+                                                   version=args.version)
             else:
                 with zipfile.ZipFile(args.package) as archive:
                     entries = verifier["archive_entries"](archive)
@@ -809,7 +863,8 @@ def main(argv):
                     fails, notes = check_package_files(names, archive.read,
                                                        lambda name: archive.getinfo(name).file_size,
                                                        args.root, full=full,
-                                                       allow_unsigned=args.allow_unsigned)
+                                                       allow_unsigned=args.allow_unsigned,
+                                                       version=args.version)
         except (ValueError, OSError, zipfile.BadZipFile) as error:
             print(f"FAIL: {error}")
             return 1

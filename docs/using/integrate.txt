@@ -141,7 +141,7 @@ offers two ready 1.44 MB floppy images as separate files on its release
 page, beside this download:
   rdc-usb-f6-2kxp-x86-<version>.img  Windows 2000 and 32-bit XP and
                                      Server 2003, from nt-x86
-  rdc-usb-f6-2kxp-x64-<version>.img  XP x64 and Server 2003 x64, from
+  rdc-usb-f6-xp-x64-<version>.img    XP x64 and Server 2003 x64, from
                                      nt-x64
 The floppy carries the USB 3 controller driver (and, on the 32-bit
 floppy, its helper rdcuhlpr.sys) and no other RDC driver; add the other

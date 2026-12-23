@@ -1605,6 +1605,48 @@ static void test_keepbot_defaults(void)
           "Setup preserves an existing zero on a disconnected controller");
 }
 
+static void test_xhci_start_settings(void)
+{
+    static const char *const names[] = {
+        "RdcUsbXhciPacketAlign", "RdcUsbXhciDoorbellReadback"
+    };
+    TRS_ENV env;
+    INST_U32 choices[4] = { 0, 0, 0, 0 };
+    unsigned int i;
+    int how;
+
+    memset(&env, 0, sizeof(env));
+    env.Inst.Nt = 1;
+    env.Inst.Major = 5;
+    env.Inst.AnyXhci = 1;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        const TRS_ROW *r = trs_row_find(names[i]);
+
+        CHECK(r != NULL, names[i]);
+        if (r == NULL) {
+            continue;
+        }
+        CHECK_EQ(trs_is_range(r), 0, "xHCI start setting is a list");
+        CHECK(r->Note == NULL, "xHCI start setting has no caution");
+        CHECK_EQ(trs_choices(r, &env, 0, choices, 4), 3,
+                 "off, the listed uPD controllers and every controller offered");
+        CHECK_EQ(choices[0], 0, "off is value zero");
+        CHECK_EQ(choices[1], 1, "the listed uPD controllers is value one");
+        CHECK_EQ(choices[2], 2, "every controller is value two");
+        CHECK(r->Apply == TRS_AP_CTRL, "xHCI start setting applies on restart");
+        CHECK(trs_row_binary_ok(r), "Windows 95 INF writes four binary bytes");
+        CHECK_EQ(trs_absent_def(r), 1, "enabled when absent");
+        CHECK_EQ(trs_install_def(r), 1, "enabled at install");
+        CHECK_EQ(trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how), 0, "zero disables");
+        CHECK_EQ(trs_effective(r, 1, 1UL, TRS_NO_HOLD, &how), 1,
+                 "one is the listed uPD controllers");
+        CHECK_EQ(trs_effective(r, 1, 2UL, TRS_NO_HOLD, &how), 2,
+                 "two is every controller");
+        CHECK_EQ(trs_effective(r, 1, 3UL, TRS_NO_HOLD, &how), 1,
+                 "another value is the default");
+    }
+}
+
 static void test_usb2_flap_settings(void)
 {
     static const struct {
@@ -2058,6 +2100,67 @@ static void test_legacy_class_rows(void)
     CHECK_EQ(trs_effective(r, 1, 2, TRS_NO_HOLD, &how), 1, "nonzero enables");
 }
 
+/* Design record 0286: on NT 3.1 to 4.0 the CM machine-wide input is
+ * offered without a hosted host interface, a CM or xHCI row the drivers
+ * do not read there is not offered, and the port switchover's readiness
+ * note is not offered; 2000 and later keep their rules. */
+static void test_legacy_nt_routes(void)
+{
+    TRS_ENV e;
+    const TRS_ROW *irq = trs_row_find("cm:RdcUsbInterruptMode");
+    const TRS_ROW *approve = trs_row_find("RdcUsbCmApprove");
+    const TRS_ROW *reads = trs_row_find("RdcUsbCmAsm4242Reads");
+    const TRS_ROW *ready = trs_row_find("RdcUsbIntelPortSwitchReady");
+    const TRS_ROW *dma = trs_row_find("RdcUsbDmaStaging");
+    char canon[TRS_VAL_CHARS];
+    const char *why;
+    unsigned long major[] = { 3, 3, 3, 4 };
+    unsigned long minor[] = { 10, 50, 51, 0 };
+    int i;
+
+    CHECK(irq != NULL && trs_loc(irq) == TRS_LOC_CM_MACHINE,
+          "the CM interrupt input is the machine-wide row");
+    for (i = 0; i < 4; i++) {
+        memset(&e, 0, sizeof(e));
+        e.Inst.Nt = 1;
+        e.Inst.Major = major[i];
+        e.Inst.Minor = minor[i];
+        CHECK_EQ(trs_state(irq, &e), TRS_SHOW, "legacy NT CM input, no NHI");
+        CHECK(trs_parse(irq, &e, "1", canon, sizeof(canon), &why),
+              "legacy NT CM input takes 1 with no NHI");
+        CHECK_EQ(trs_state(approve, &e), TRS_SHOW, "legacy NT CM row read there");
+        CHECK_EQ(trs_state(dma, &e), TRS_SHOW, "legacy NT xHCI row read there");
+        CHECK_EQ(trs_state(reads, &e), TRS_HIDE, "2000-and-later CM row, no NHI");
+        e.Inst.CmNhi = 1;
+        e.Inst.AnyXhci = 1;
+        e.PswXhci = 1;
+        CHECK_EQ(trs_state(reads, &e), TRS_HIDE, "2000-and-later CM row, NHI hosted");
+        CHECK(!trs_parse(reads, &e, "1", canon, sizeof(canon), &why),
+              "2000-and-later CM row refused on legacy NT");
+        CHECK_EQ(trs_state(ready, &e), TRS_HIDE, "readiness note on legacy NT");
+        CHECK(!trs_parse(ready, &e, "0", canon, sizeof(canon), &why),
+              "readiness note refused on legacy NT");
+        CHECK_EQ(trs_state(irq, &e), TRS_SHOW, "legacy NT CM input, NHI hosted");
+    }
+    memset(&e, 0, sizeof(e));
+    e.Inst.Nt = 1;
+    e.Inst.Major = 5;
+    e.Inst.Minor = 0;
+    CHECK_EQ(trs_state(irq, &e), TRS_HIDE, "2000 CM input needs an NHI");
+    e.Inst.CmNhi = 1;
+    e.Inst.AnyXhci = 1;
+    CHECK_EQ(trs_state(irq, &e), TRS_SHOW, "2000 CM input with an NHI");
+    CHECK_EQ(trs_state(ready, &e), TRS_HIDE, "2000 readiness note needs a listed controller");
+    e.PswXhci = 1;
+    CHECK(trs_state(ready, &e) != TRS_HIDE, "2000 readiness note offered");
+    CHECK(trs_state(reads, &e) != TRS_HIDE, "2000 ASM4242 reads row offered");
+    memset(&e, 0, sizeof(e));
+    e.Inst.Nt = 0;
+    e.Inst.Major = 4;
+    e.Inst.Minor = 10;
+    CHECK_EQ(trs_state(irq, &e), TRS_HIDE, "98 CM input needs an NHI");
+}
+
 static void test_audit_corrections(void)
 {
     TRS_ENV e;
@@ -2127,14 +2230,167 @@ static void test_audit_corrections(void)
           "class counters need machine scope");
 }
 
+/* RdcUsbXhciPacketAlign and RdcUsbXhciDoorbellReadback: listed, set in the
+ * window and with /set, and written in the saved report. */
+static void test_ring_settings(void)
+{
+    static const char *const names[] = { "RdcUsbXhciPacketAlign", "RdcUsbXhciDoorbellReadback" };
+    TRS_ENV e;
+    TRS_RAW raw;
+    TRS_CHANGE c;
+    INST_U32 vals[INST_CHOICES];
+    char out[64];
+    char text[INST_TEXT_CHARS];
+    const char *why;
+    int how;
+    int i;
+    int v;
+
+    env_nt(&e);
+    for (i = 0; i < 2; i++) {
+        const TRS_ROW *r = trs_row_find(names[i]);
+
+        CHECK(r != NULL, names[i]);
+        if (r == NULL) continue;
+        CHECK(trs_listed(r, &e, 1, "") && !trs_listed(r, &e, 0, ""), "listed with the advanced settings");
+        CHECK(trs_listed(r, &e, 0, names[i]), "found by its name");
+        CHECK_EQ(trs_choices(r, &e, 1, vals, INST_CHOICES), 3, "three values offered");
+        for (v = 0; v < 3; v++) {
+            sprintf(text, "%s=%d", names[i], v);
+            CHECK(trs_arg(text, &c, &why) == 1 && strcmp(c.Name, names[i]) == 0, "/set takes the name");
+            CHECK(trs_parse(r, &e, c.Value, out, sizeof(out), &why) && out[0] == '0' + v && out[1] == '\0',
+                  "and the value");
+            CHECK_EQ(trs_effective(r, 1, (INST_U32)v, TRS_NO_HOLD, &how), v, "the driver runs with it");
+            memset(&raw, 0, sizeof(raw));
+            raw.State = TRS_RAW_DWORD;
+            raw.Value = (INST_U32)v;
+            trs_raw_text(r, &raw, text, sizeof(text));
+            CHECK(text[0] == '0' + v, "the saved report names the value");
+        }
+        CHECK(!trs_parse(r, &e, "3", out, sizeof(out), &why), "3 is refused");
+        CHECK_EQ(trs_effective(r, 1, 3UL, TRS_NO_HOLD, &how), 1, "a stored 3 runs as the default");
+        CHECK_EQ(trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how), 1, "none set runs as 1");
+    }
+}
+
+typedef struct _TREE_DOC {
+    const char *Name;
+    int Tab;
+    int Range;              /* 2 Lo to Hi, 1 Lo alone, 0 not in numbers,
+                               3 the Picks alone */
+    INST_U32 Lo;
+    INST_U32 Hi;
+    int HasDef;
+    INST_U32 Def;           /* the driver's value when none is set */
+    INST_U32 Installed;     /* the value the INFs write */
+    const char *Where;
+    const char *Picks;      /* "256 1024" */
+} TREE_DOC;
+typedef struct _TREE_INF {
+    const char *Name;
+    int Tab;                /* -1: any */
+    int HasValue;
+    INST_U32 Value;
+    const char *Where;
+} TREE_INF;
+#include "tree_settings.inc"
+
+/* The least and the most value the window and /set take. */
+static int tree_bounds(const INST_VALUE *v, INST_U32 *lo, INST_U32 *hi)
+{
+    INST_U32 n;
+
+    if (v == NULL) return 0;
+    if (v->PickCount != 0) {
+        *lo = v->Picks[0];
+        *hi = v->Picks[v->PickCount - 1];
+        return 1;
+    }
+    *lo = v->Lo;
+    *hi = v->Hi;
+    if (v->Hi == 0) {
+        for (n = 0; n < 32 && (v->Settable & (1UL << n)) == 0; n++) { }
+        *lo = n;
+        for (n = 31; n > 0 && (v->Settable & (1UL << n)) == 0; n--) { }
+        *hi = n;
+    }
+    return 1;
+}
+
+static const char *tree_picks(const INST_VALUE *v)
+{
+    static char text[200];
+    int i;
+
+    text[0] = '\0';
+    for (i = 0; i < v->PickCount && strlen(text) < sizeof(text) - 12; i++) {
+        sprintf(text + strlen(text), "%s%lu", i != 0 ? " " : "", (unsigned long)v->Picks[i]);
+    }
+    return text;
+}
+
+/* The table against the settings document's headings and what the INF files
+ * write (stage_tree_settings.py; scripts/settings/tree-rows.allow). */
+static void test_documents(void)
+{
+    INST_ENV later;
+    INST_U32 lo;
+    INST_U32 hi;
+    char why[200];
+    int i;
+    int k;
+    int found;
+
+    memset(&later, 0, sizeof(later));
+    later.Nt = 1;
+    later.Major = 5;
+    later.Minor = 1;
+    trs_set_system(&later);
+    for (i = 0; i < (int)(sizeof(treeDocs) / sizeof(treeDocs[0])); i++) {
+        const TREE_DOC *d = &treeDocs[i];
+
+        for (found = 0, k = 0; k < trs_row_count(); k++) {
+            const TRS_ROW *r = trs_row_at(k);
+
+            if (r->Tab != d->Tab || strcmp(r->Name, d->Name) != 0) continue;
+            found = 1;
+            sprintf(why, "%s (%s): the Tree's range is the document's", d->Name, d->Where);
+            CHECK(d->Range == 0 || (tree_bounds(trs_value(r), &lo, &hi) && lo == d->Lo &&
+                                    (d->Range == 1 || hi == d->Hi) &&
+                                    strcmp(tree_picks(trs_value(r)), d->Picks) == 0), why);
+            sprintf(why, "%s (%s): the Tree's defaults are the document's", d->Name, d->Where);
+            CHECK(!d->HasDef || (trs_absent_def(r) == d->Def && trs_install_def(r) == d->Installed), why);
+        }
+        sprintf(why, "%s (%s): a row in the Tree's table", d->Name, d->Where);
+        CHECK(found, why);
+    }
+    for (i = 0; i < (int)(sizeof(treeInfs) / sizeof(treeInfs[0])); i++) {
+        const TREE_INF *f = &treeInfs[i];
+
+        for (found = 0, k = 0; k < trs_row_count(); k++) {
+            const TRS_ROW *r = trs_row_at(k);
+
+            if ((f->Tab >= 0 && r->Tab != f->Tab) || strcmp(r->Name, f->Name) != 0) continue;
+            found = 1;
+            sprintf(why, "%s (%s): the Tree's installed value is the INF's", f->Name, f->Where);
+            CHECK(!f->HasValue || trs_install_def(r) == f->Value, why);
+        }
+        sprintf(why, "%s (%s): a row in the Tree's table", f->Name, f->Where);
+        CHECK(found, why);
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_table();
+    test_documents();
+    test_ring_settings();
     test_audit_corrections();
     test_audit_rows();
     test_legacy_class_rows();
+    test_legacy_nt_routes();
     test_ehci_tab();
     test_ehci_route_disable();
     test_uas_request();
@@ -2146,6 +2402,7 @@ int main(void)
     test_req();
     test_texts();
     test_keepbot_defaults();
+    test_xhci_start_settings();
     test_usb2_flap_settings();
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev", 0UL);
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev.NTx86", 1UL);

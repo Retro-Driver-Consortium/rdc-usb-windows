@@ -2492,7 +2492,7 @@ class StressTests(unittest.TestCase):
             traces = [measured[i + 1] for i, arg in enumerate(measured) if arg == '-trace']
             self.assertEqual(['usb_msd_cmd_*', 'usb_msd_send_status', 'usb_msd_reset',
                               'usb_msd_maxlun', 'usb_msd_fatal_error', 'usb_xhci_port_*',
-                              'usb_hub_*'], traces)
+                              'usb_hub_*', 'usb_xhci_run_noop'], traces)
             self.assertEqual(1, measured.count('-D'))
             self.assertEqual(str(root / 'xp-load-trace-stress.log'), measured[measured.index('-D') + 1])
             install = reading.qemu_args('install')
@@ -3305,7 +3305,7 @@ class Screens:
     def __init__(self, *frames):
         self.frames = list(frames)
 
-    def __call__(self, _port, _path):
+    def __call__(self, _port, _path, *, deadline=None):
         item = self.frames.pop(0) if len(self.frames) > 1 else self.frames[0]
         if isinstance(item, Exception):
             raise item

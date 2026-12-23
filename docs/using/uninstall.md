@@ -71,6 +71,8 @@ On Windows 2000 to 10, in this order:
 4. It removes its services and driver files.
 5. It removes RDC USB Tree and its start at login, the settings it saved, Setup and its own files, the Add/Remove Programs entry, its records in the registry, and the install folder when nothing else is in it.
 
+When it withdraws the serial driver, it also removes the key `Services\rdcuser\RdcUsbSerialPorts`, if there is one, as [USB serial ports](serial-ports.md) says. The service key `Services\rdcuser` and its other values stay.
+
 On Windows 98 SE and ME:
 
 1. It removes every device entry through the helper. Where the helper cannot run, it lists the devices to remove in Device Manager by hand and stops; run the uninstall again without restarting, and it removes the rest.

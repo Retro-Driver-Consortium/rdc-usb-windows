@@ -1074,8 +1074,18 @@ static int lv_set(const int *level, char *msg, size_t cap)
             continue;
         }
         v = (DWORD)level[d];
-        if (legacy_nt() && d == TR_LV_EHCI) {
-            int e = set_write_dword(TR_LV_MACHINE_KEY, "RdcUsbLogVerbosity", v, 1);
+        /* On NT 3.1 to 4.0 the host copies each INF's AddReg values over
+         * the hosted devices' keys at every start, so a level written
+         * there would not outlast a restart: every driver's level goes to
+         * the machine-wide key, which each reads first (design record
+         * 0286). */
+        if (legacy_nt()) {
+            /* The names as literals rather than through
+             * tr_level_value_name, so that scripts\check-settings.ps1 can
+             * match each write to its documented setting. */
+            int e = d == TR_LV_XHCICM
+                        ? set_write_dword(TR_LV_MACHINE_KEY, TR_LV_NAME_XHCICM, v, 1)
+                        : set_write_dword(TR_LV_MACHINE_KEY, TR_LV_NAME_XHCI98, v, 1);
             if (e == 0) {
                 wrote++;
                 tr_printf(&t, "%s set to %d - %s, machine-wide (Services\\RdcUsb).\n",
@@ -7227,6 +7237,10 @@ static int set_uas_node(int i)
 static void refresh_window(void);
 
 static int lvFocus = -1;    /* the driver the dialog was opened for, or -1 */
+/* NT 3.1 to 4.0, a driver with no hosted device: the level lv_fill
+ * checked for it (-1 for none), what Set compares the choice with, not
+ * the registry read again (another writer may have changed it since). */
+static int lvShown[TR_LV_DRIVERS];
 
 /* The dialog's contents from the registry as it is now. */
 static void lv_fill(HWND dlg)
@@ -7250,7 +7264,23 @@ static void lv_fill(HWND dlg)
             ls[k] = lvDev[d][k].L;
         }
         common = tr_level_common(ls, lvCount[d], &lv);
-        if (lvCount[d] == 0) {
+        lvShown[d] = -1;
+        if (lvCount[d] == 0 && legacy_nt()) {
+            /* NT 3.1 to 4.0: the level is the machine-wide value alone,
+             * set with or without a hosted device (design record 0286),
+             * read as the drivers read it; another type or a value not
+             * read checks no level. */
+            TR_RVAL m;
+            TR_LEVEL ml;
+            char line[96];
+            lv_machine(d, &m);
+            tr_level_legacy_shown(&m, &ml);
+            common = ml.Level >= 0;
+            lv = ml.Level;
+            lvShown[d] = lv;
+            tr_level_line(d, &ml, line, sizeof(line));
+            tr_sprintf(now, sizeof(now), "Now: %s", line);
+        } else if (lvCount[d] == 0) {
             tr_copy(now, d == TR_LV_XHCI98 ? "No controller is driven by rdcuxhci."
                          : d == TR_LV_EHCI ? "No controller is driven by rdcuehci."
                                            : "No host interface is driven by rdcucm.",
@@ -7276,7 +7306,7 @@ static void lv_fill(HWND dlg)
             SetDlgItemTextA(dlg, id, label);
             CheckDlgButton(dlg, id, common && lv == k ? BST_CHECKED
                                                       : BST_UNCHECKED);
-            EnableWindow(GetDlgItem(dlg, id), lvCount[d] > 0);
+            EnableWindow(GetDlgItem(dlg, id), lvCount[d] > 0 || legacy_nt());
         }
     }
     SetDlgItemTextA(dlg, IDOK, need ? "Set as administrator..." : "Set");
@@ -7326,7 +7356,14 @@ static void lv_apply(HWND dlg)
             ls[k] = lvDev[d][k].L;
         }
         want[d] = -1;
-        if (c >= 0 && lvCount[d] > 0 &&
+        if (c >= 0 && lvCount[d] == 0 && legacy_nt()) {
+            /* only a level changed from the one lv_fill showed: a group
+             * left as it was is not written, so an untouched rdcuxhci or
+             * rdcuehci group never asks a second level of the value the
+             * two share */
+            want[d] = tr_level_legacy_want(lvShown[d], c);
+            any |= want[d] >= 0;
+        } else if (c >= 0 && lvCount[d] > 0 &&
             !(tr_level_common(ls, lvCount[d], &lv) && lv == c)) {
             want[d] = c;
             any = 1;

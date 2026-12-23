@@ -559,13 +559,27 @@ class Reading:
                     model = partial(acmemu.Model, profile="pico")
                 helper = Redirect(port, log, model)
             helper.orderly_end = orderly_end
-            stage.callback(self.close_fixture, helper, phase, role)
+            stage.callback(self.close_fixture, helper, phase, role, partial(self.guest_switched_off, phase))
+
+    def guest_switched_off(self, phase, error_at):
+        # The phase's probe ended, the guest switched itself off (its own SHUTDOWN
+        # event, QEMU exit 0), and the reset came after that event: QEMU closes a
+        # fixture's socket as it exits.
+        if error_at is None or self.result["steps"].get(phase) != "complete" or not guest_shutdown(self.work, phase):
+            return False
+        event = json.loads((self.work / (phase + "-qmp-shutdown.json")).read_text(encoding="ascii"))["event"]
+        stamp = event["timestamp"]
+        return error_at >= stamp["seconds"] + stamp["microseconds"] / 1e6
 
     @staticmethod
-    def close_fixture(helper, phase, role):
+    def close_fixture(helper, phase, role, guest_off=None):
         helper.close()
-        if helper.error is not None:
-            raise RuntimeError(f"{phase}: {role} fixture failed: {helper.error}")
+        if helper.error is None:
+            return
+        if (isinstance(helper.error, ConnectionResetError) and guest_off is not None
+                and guest_off(getattr(helper, "error_at", None))):
+            return
+        raise RuntimeError(f"{phase}: {role} fixture failed: {helper.error}")
 
     def screenshot(self, name):
         return q.shot(self.port, str(self.work / (name + ".png")), str(self.work / "screen.ppm"))
@@ -667,6 +681,7 @@ class Reading:
             watcher = self.watcher(phase) if controller else None
             next_watch = started
             next_still = started + 300
+            grab_note = started
             log = []
             typed = 0
             self.last_input = None
@@ -705,9 +720,13 @@ class Reading:
                     if watcher and attached and "UPG keyboard-pending" not in log and time.monotonic() >= next_watch:
                         try:
                             screen = q.grab(self.port, watcher.scratch)
-                        except (OSError, ValueError, q.QmpError):
+                        except (OSError, ValueError, q.QmpError) as exc:
                             if self.nine:
                                 watcher.clear_9x_history()
+                            elif time.monotonic() >= grab_note:
+                                # XP's wizards are only answered from a grab: say when it fails.
+                                print(f"{phase}: screen grab failed: {exc}", flush=True)
+                                grab_note = time.monotonic() + 30
                         else:
                             self.watch_dialog(watcher, screen)
                         next_watch = time.monotonic() + 1
@@ -762,6 +781,10 @@ class Reading:
                 options = setup_options(self.leg["id"], previous, package)
         exe = "RDCUIN64.EXE" if self.wide else "RDCUINST.EXE"
         recipe = ["sleep 90" if self.guest == "xp" else "sleep 45"]
+        if self.guest == "xp":
+            # No AutoPlay: XP opens an Explorer window for the stick, which hides the wizard Setup waits for.
+            recipe += [fr"exec {label}{hive[2:]}.TXT reg add {hive}\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer "
+                       "/v NoDriveTypeAutoRun /t REG_DWORD /d 255 /f" for hive in ("HKCU", "HKLM")]
         if not previous:
             recipe += [f"disk {role} C" for role in disks(self.leg["id"])]
         if self.wide:

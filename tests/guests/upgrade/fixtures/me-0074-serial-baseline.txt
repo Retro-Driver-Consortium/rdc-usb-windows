@@ -1,0 +1,5 @@
+UPG probe 2
+UPG begin 10a9b2916deb6dc8-baseline
+UPG done 10a9b2916deb6dc8-baseline
+UPG shutdown request SHExitWindowsEx 5
+UPG shutdown shell launched

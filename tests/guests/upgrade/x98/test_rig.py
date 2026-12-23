@@ -3,6 +3,7 @@ from argparse import Namespace
 from base64 import b64encode
 from concurrent.futures import Future
 from hashlib import sha256
+from itertools import chain, repeat
 import contextlib
 import io
 import json
@@ -17,7 +18,7 @@ import tempfile
 from collections import deque
 from threading import Event
 import unittest
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_leg as rig
@@ -349,6 +350,120 @@ class Runner(unittest.TestCase):
         r.media.mkdir()
         return r
 
+    def test_writer_trace_modes(self):
+        r = self.reading("xp-present")
+        base_events = ["usb_uas_command"]
+        writer_events = ["usb_xhci_oper_write", "usb_xhci_runtime_write", "usb_xhci_reset",
+                         "usb_xhci_run", "usb_xhci_stop", "pci_cfg_write"]
+        monitor = f"tcp:127.0.0.1:{r.qmp + 3},server=on,wait=off"
+        for mode, tag, xhci, expected in (
+            (None, "F1", True, []),
+            ("0", "F1", True, []),
+            ("1", "F1", True, writer_events),
+            ("trb", "F1", True, writer_events + ["usb_xhci_fetch_trb", "usb_xhci_queue_event"]),
+            ("1", "setup", True, []),
+            ("trb", "F1", False, []),
+        ):
+            with self.subTest(mode=mode, tag=tag, xhci=xhci), patch.dict(os.environ):
+                os.environ.pop("RDCU_X98_WRITER_TRACE", None)
+                if mode is not None:
+                    os.environ["RDCU_X98_WRITER_TRACE"] = mode
+                args = r.qemu_args(tag, xhci, True)
+                events = [value for option, value in zip(args, args[1:]) if option == "-trace"]
+                self.assertEqual(events, (base_events if xhci else []) + expected)
+                self.assertEqual(monitor in args, bool(expected))
+
+    def test_writer_monitor_port_checked_before_start(self):
+        r = self.reading("xp-present")
+        port = r.qmp + 3
+        with (patch.dict(os.environ, {"RDCU_X98_WRITER_TRACE": "trb"}),
+              patch.object(rig.q, "port_free", side_effect=lambda candidate: candidate != port) as free,
+              patch.object(rig.q, "start_qemu") as start,
+              patch.object(rig.stalldump, "LowMemoryWatch") as watch):
+            with self.assertRaisesRegex(RuntimeError, f"port {port} is in use"):
+                r.boot_once("F1", [])
+        self.assertEqual(free.call_args_list, [
+            call(r.qmp), call(r.vnc + 5900), call(r.lifecycle_port), call(port)])
+        start.assert_not_called()
+        watch.assert_not_called()
+
+    def test_stall_evidence_wrappers(self):
+        r = self.reading("xp-present")
+        proc = Mock()
+        registers = "EIP=00012345 ESP=00026000"
+        with (patch.object(rig.stalldump, "LowMemoryWatch") as watch,
+              patch.object(rig.stalldump, "dump_code") as dump):
+            r.low_memory_watch("F1", proc)
+            r.dump_code("F1", registers, deadline=30)
+        watch.assert_called_once_with(r.qmp + 3, proc, r.logs, "F1")
+        dump.assert_called_once_with(r.qmp, r.logs, "F1", registers, deadline=30)
+
+    def test_sampler_start_failure_still_stops_boot_and_joins(self):
+        r = self.reading("xp-present")
+        order = Mock()
+        order.sampler.start.side_effect = RuntimeError("sampler startup failed")
+        proc = Mock(**{"poll.return_value": None})
+        with (patch.dict(os.environ, {"RDCU_X98_WRITER_TRACE": "trb"}),
+              patch.object(rig.q, "port_free", return_value=True),
+              patch.object(rig.q, "start_qemu", return_value=proc),
+              patch.object(rig.q, "stop_qemu", order.stop_qemu),
+              patch.object(rig.stalldump, "LowMemoryWatch", return_value=order.sampler),
+              patch.object(r, "extract")):
+            with self.assertRaisesRegex(RuntimeError, "sampler startup failed"):
+                r.boot_once("F1", [])
+        self.assertEqual(order.mock_calls, [
+            call.sampler.start(), call.sampler.stop.set(), call.stop_qemu(proc, r.qmp),
+            call.sampler.join(),
+        ])
+
+    def test_boot_teardown_joins_sampler_with_save_in_flight(self):
+        r = self.reading("xp-present")
+        proc = Mock(**{"poll.return_value": None})
+        entered, release = Event(), Event()
+        watches = []
+        new_watch = r.low_memory_watch
+
+        def watch(*args):
+            sampler = new_watch(*args)
+            watches.append(sampler)
+            return sampler
+
+        def execute(command, args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release save")
+            Path(args["filename"]).write_bytes(b"M" * args["size"])
+            return {}
+
+        @contextlib.contextmanager
+        def session(*args, **kwargs):
+            yield execute
+
+        def fail_boot(*args):
+            self.assertTrue(entered.wait(5))
+            proc.poll.return_value = 0
+            raise RuntimeError("boot stopped")
+
+        def stop(*args):
+            try:
+                self.assertTrue(watches[0].stop.is_set())
+            finally:
+                release.set()
+
+        with (patch.dict(os.environ, {"RDCU_X98_WRITER_TRACE": "1"}),
+              patch.object(rig.q, "port_free", return_value=True),
+              patch.object(rig.q, "start_qemu", return_value=proc),
+              patch.object(rig.q, "stop_qemu", side_effect=stop),
+              patch.object(rig.q, "qmp_session", side_effect=session),
+              patch.object(r, "low_memory_watch", side_effect=watch),
+              patch.object(r, "watch_lifecycle", side_effect=fail_boot),
+              patch.object(r, "extract")):
+            with self.assertRaisesRegex(RuntimeError, "boot stopped"):
+                r.boot_once("F1", [])
+        sampler, = watches
+        self.assertFalse(sampler.thread.is_alive())
+        self.assertEqual(list(r.logs.glob("F1-low-*.bin")), [])
+
     def test_malformed_leg_writes_rig_receipt(self):
         source = self.work / 'spec'
         source.mkdir()
@@ -591,8 +706,8 @@ class Runner(unittest.TestCase):
         state = "VM status: running"
         self.assertEqual(rig.stall_kind(state, spin, 2), "MODAL-ERROR")
         self.assertEqual(rig.stall_kind(state, spin, 0), "FREEZE")
-        self.assertEqual(rig.stall_kind(state, spin[:2], 0), "RIG")
-        self.assertEqual(rig.stall_kind(state, spin[:7] + ["HLT=1"], 0), "RIG")
+        self.assertEqual(rig.stall_kind(state, spin[:2], 0), "UNKNOWN")
+        self.assertEqual(rig.stall_kind(state, spin[:7] + [spin[0].replace("HLT=0", "HLT=1")], 0), "RIG")
 
     def test_xp_stall_keeps_visual_evidence_without_using_ocr_for_a_modal(self):
         r = self.reading("xp-present")
@@ -600,21 +715,94 @@ class Runner(unittest.TestCase):
         with (patch.object(r, "shot") as shot,
               patch.object(rig, "ocr") as ocr, patch.object(rig, "blue_message") as modal,
               patch.object(rig.q, "hmp", return_value="VM status: running"),
+              patch.object(rig.q, "qmp", return_value={}),
               patch.object(rig.time, "sleep")):
-            self.assertEqual(r.diagnose_stall("xp"), {"kind": "RIG", "modal": []})
+            self.assertEqual(r.diagnose_stall("xp"), {"kind": "UNKNOWN", "modal": []})
         self.assertEqual([call.args[0] for call in shot.call_args_list], ["xp-stall-1", "xp-stall-2"])
         ocr.assert_not_called()
         modal.assert_not_called()
+
+    def test_stall_reserves_register_and_code_time_when_visual_reads_are_slow(self):
+        r = self.reading("me-late")
+        r.logs.mkdir()
+        elapsed = 0
+        spin = "EIP=c0100010 EFL=00000002 CPL=0 HLT=0"
+        samples = []
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def shot(name, *, deadline):
+            self.assertGreater(deadline, elapsed)
+            self.assertLessEqual(deadline - elapsed, 2)
+            sleep(deadline - elapsed)
+            return object()
+
+        def ocr(frame, path, *, timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 1)
+            sleep(timeout)
+            return ""
+
+        def hmp(port, command, *, timeout, transaction_timeout):
+            self.assertGreater(transaction_timeout, 0)
+            if command == "info registers":
+                samples.append(elapsed)
+            sleep(transaction_timeout)
+            return "VM status: running" if command == "info status" else spin
+
+        with (patch.object(rig.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(rig.time, "sleep", side_effect=sleep),
+              patch.object(r, "shot", side_effect=shot),
+              patch.object(rig, "blue_message", side_effect=(True, False)),
+              patch.object(rig, "ocr", side_effect=ocr),
+              patch.object(rig.q, "hmp", side_effect=hmp),
+              patch.object(r, "dump_code") as dump):
+            self.assertEqual(r.diagnose_stall("stall")["kind"], "FREEZE")
+        self.assertEqual(len(samples), 8)
+        self.assertGreaterEqual(30 - elapsed, 7)
+        dump.assert_called_once_with("stall", spin, deadline=30)
+
+    def test_episode_excludes_unpublished_memory(self):
+        r = self.reading("me-late")
+        r.logs.mkdir()
+        r.screens.mkdir(exist_ok=True)
+        prefix = "source-episode-1"
+        pending = r.logs / f".{prefix}-lowmem.bin.pending.part"
+        legacy = r.logs / f"{prefix}-lowmem.bin.pending.part"
+        complete = r.logs / f"{prefix}-code.txt"
+        for file in (pending, legacy, complete):
+            file.touch()
+        proc = Mock(poll=Mock(return_value=0))
+        stream = Mock()
+        with patch.object(rig.time, "monotonic", return_value=65):
+            episode = r.capture_stall("source", stream, proc, (0, 65), 0, r.logs / "timed")
+        self.assertEqual(episode["forensics"], ["logs/timed", f"logs/{complete.name}"])
 
     def test_9x_shutdown_wait_captures_60_and_300_seconds(self):
         r = self.reading("me-late")
         r.boots.append("source")
         r.logs.mkdir()
         proc = Mock()
-        proc.wait.side_effect = rig.subprocess.TimeoutExpired("qemu", 60)
-        with patch.object(r, "shot") as shot, patch.object(rig.q, "hmp", return_value="sample"):
+        elapsed = 0
+
+        def wait(timeout):
+            nonlocal elapsed
+            elapsed += timeout
+            raise rig.subprocess.TimeoutExpired("qemu", timeout)
+
+        def hmp(*args, transaction_timeout, **kwargs):
+            nonlocal elapsed
+            self.assertGreater(transaction_timeout, 0)
+            elapsed += 1
+            return "sample"
+
+        proc.wait.side_effect = wait
+        with (patch.object(rig.time, "monotonic", side_effect=lambda: elapsed),
+              patch.object(r, "shot") as shot, patch.object(rig.q, "hmp", side_effect=hmp)):
             self.assertFalse(r.wait_off(proc))
-        self.assertEqual([c.kwargs["timeout"] for c in proc.wait.call_args_list], [60, 240, 15])
+        self.assertEqual([c.kwargs["timeout"] for c in proc.wait.call_args_list], [60, 238, 13])
         self.assertEqual([c.args[0] for c in shot.call_args_list],
                          ["source-shutdown-60", "source-shutdown-300"])
         self.assertTrue((r.logs / "source-shutdown-300-irq.txt").is_file())
@@ -912,11 +1100,12 @@ class Runner(unittest.TestCase):
                       patch.object(rig.q, "start_qemu") as start, patch.object(rig.q, "stop_qemu"),
                       patch.object(rig.Reader, "drain", side_effect=[(pending, 12)] + [(deque(), 12)] * 3),
                       patch.object(rig.Reader, "start"), patch.object(rig.Reader, "close"),
-                      patch.object(rig.time, "monotonic", side_effect=[0, 12, 12]),
+                      patch.object(rig.time, "monotonic", side_effect=chain([0], repeat(12))),
                       patch.object(r, "hotplug") as attach, patch.object(r, "remove_bot") as remove,
                       patch.object(r, "wait_off", return_value=True), patch.object(r, "extract"),
                       patch.object(r, "shot"),
                       patch.object(rig.q, "hmp", return_value="registers"),
+                      patch.object(rig.q, "qmp", return_value={}),
                       patch.object(rig.time, "sleep")):
                     start.return_value.poll.return_value = None
                     if unmounted == "F":
@@ -951,7 +1140,7 @@ class Runner(unittest.TestCase):
             start.return_value.poll.return_value = None
             with self.assertRaisesRegex(RuntimeError, "Windows did not shut down cleanly"):
                 r.boot(tag, [], xhci=False)
-        shot.assert_any_call("final-shutdown-failed")
+        shot.assert_any_call("final-shutdown-failed", deadline=ANY)
         boot = r.result["boots"][tag]
         self.assertEqual(boot["verdict"], "FAIL")
         evidence = boot["shutdown_failure"]
@@ -1030,7 +1219,8 @@ class Runner(unittest.TestCase):
         proc.returncode = None
 
         def wait(timeout):
-            self.assertEqual(timeout, 60)
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 60)
             proc.returncode = 7
             return proc.returncode
 
@@ -1104,7 +1294,7 @@ class Runner(unittest.TestCase):
                       patch.object(rig.Reader, "start"), patch.object(rig.Reader, "close"),
                       patch.object(rig.Reader, "drain",
                                    side_effect=[(pending, 1), (deque(), 1), (trailing, 2)] + [(deque(), 2)] * 3),
-                      patch.object(rig.time, "monotonic", side_effect=[0, 1, 2000]),
+                      patch.object(rig.time, "monotonic", side_effect=chain([0, 1], repeat(2000))),
                       patch.object(rig.time, "sleep", side_effect=sleep),
                       patch.object(rig.q, "hmp", return_value="registers"),
                       patch.object(r, "shot") as shot, patch.object(r, "extract")):
@@ -1116,7 +1306,7 @@ class Runner(unittest.TestCase):
                                  f"F1: guest recipe did not reach {session} ({detail}, {progress})")
                 self.assertEqual(shot.call_args_list,
                                  ([call("F1-pre-exit")] if began else []) +
-                                 ([call("F1-stopped")] if code is None else []))
+                                 ([call("F1-stopped", deadline=2030)] if code is None else []))
                 self.assertEqual(r.result["boots"]["F1"]["recipe_failure"],
                                  dict(cause=cause, qemu_exit=code, qmp_reset=reset_event,
                                       qmp_shutdown=shutdown_event, begin_seen=began,
@@ -1188,14 +1378,16 @@ class Runner(unittest.TestCase):
               patch.object(rig.q, "start_qemu") as start, patch.object(rig.q, "stop_qemu"),
               patch.object(rig.Reader, "drain", return_value=(deque(), None)), patch.object(rig.time, "sleep"),
               patch.object(rig.Reader, "start"), patch.object(rig.Reader, "close"),
-              patch.object(rig.time, "monotonic", side_effect=[0, 2000, 2000]),
+              patch.object(rig.time, "monotonic", side_effect=chain([0], repeat(2000))),
               patch.object(rig.q, "hmp", side_effect=["one", "two"]), patch.object(r, "shot") as shot,
-              patch.object(r, "extract"), patch.object(r, "hotplug") as plug):
+              patch.object(r, "dump_code") as dump, patch.object(r, "extract"),
+              patch.object(r, "hotplug") as plug):
             start.return_value.poll.return_value = None
             with self.assertRaisesRegex(RuntimeError, "guest recipe did not reach"):
                 r.boot("source", [])
         plug.assert_not_called()
-        shot.assert_called_once_with("source-stopped")
+        shot.assert_called_once_with("source-stopped", deadline=2030)
+        dump.assert_called_once_with("source", "two", deadline=2030)
         self.assertEqual((r.logs / "source-regs-1.txt").read_bytes(), b"one")
         self.assertEqual((r.logs / "source-regs-2.txt").read_bytes(), b"two")
 
@@ -2000,9 +2192,32 @@ class OfflineSeed(unittest.TestCase):
     def test_read_and_reject_fat32_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "test.img"
-            # The real staging path creates and reads back the same disk
-            # type. It has no emulator dependency.
-            seed.fixture(p, "UAS.TAG", "X98UAS", 0x98A50004)
+            # Supply the FAT32 volume that the host's formatting tools would
+            # create so the reader fixture can also run without a WSL disk.
+            offset, sectors = 1048576, 131072
+            fat_sectors = 1024
+            mbr, boot, root = bytearray(512), bytearray(512), bytearray(512)
+            mbr[450] = 0x0C
+            struct.pack_into("<II", mbr, 454, offset // 512, sectors)
+            mbr[510:] = b"\x55\xaa"
+            struct.pack_into("<HBHBH", boot, 11, 512, 1, 32, 1, 0)
+            struct.pack_into("<III", boot, 32, sectors, fat_sectors, 0)
+            struct.pack_into("<I", boot, 44, 2)
+            boot[510:] = b"\x55\xaa"
+            marker = b"X98UAS\r\n"
+            root[:11] = b"UAS     TAG"
+            root[11] = 0x20
+            struct.pack_into("<HI", root, 26, 3, len(marker))
+            with p.open("wb") as disk:
+                disk.write(mbr)
+                disk.truncate(offset + sectors * 512)
+                disk.seek(offset)
+                disk.write(boot)
+                disk.seek(offset + 32 * 512)
+                disk.write(struct.pack("<IIII", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF))
+                disk.seek(offset + (32 + fat_sectors) * 512)
+                disk.write(root)
+                disk.write(marker)
             self.assertEqual(seed.partition(p), (1048576, 67108864))
             self.assertEqual(rig.fat_root(p), {"UAS.TAG": b"X98UAS\r\n"})
             with p.open("r+b") as f:

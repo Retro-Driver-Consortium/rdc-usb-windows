@@ -183,14 +183,11 @@ The list shows the common settings. Tick "Show advanced settings" for the rest, 
 "Find:" narrows the list as you type. A setting is shown when its name, its description or one of its choices holds the text, and while you search the advanced settings are included too; the heading then reads "Showing every setting that matches, advanced ones too." A change hidden by Find is still applied by Apply, and the heading says so.
 
 For a controller row, "Applies to:" lists the controllers named by
-manufacturer, PCI ID and location. On NT 3.1 to 4.0 ordinary xHCI and CM
-rows write the machine-wide `HKLM\System\CurrentControlSet\Services\RdcUsb`
-key. On later systems a setting already present in that key also takes
+manufacturer, PCI ID and location. On later systems a setting already
+present in `HKLM\System\CurrentControlSet\Services\RdcUsb` takes
 precedence for xHCI and CM. Other xHCI and CM settings use each controller's
-key. On legacy NT, Tree offers the ordinary EHCI machine fallback after
-a complete walk finds no controller bound to rdcuehci. Tree declines
-an edit if it cannot resolve a hosted controller's driver key or the host
-can replay its defaults. Logging level writes the machine-wide EHCI setting.
+key. On NT 3.1 to 4.0 see [Which key each route writes on NT 3.1 to
+4.0](#which-key-each-route-writes-on-nt-31-to-40).
 
 These settings are not written by that rule:
 
@@ -212,7 +209,7 @@ View > Logging level... shows how much each of the three drivers records in its 
 
 The levels are the same for every driver: 0 (off), 1 (normal, the default: the log and the counters, and for `rdcuxhci` the port status changes and the port registers in the snapshot) and 2 (diagnostic: adds memory addresses, for a maintainer's report). A value above 2 is read as 2.
 
-`rdcuxhci`'s and `rdcuehci`'s level is the `RdcUsbLogVerbosity` value in each of their USB controllers' driver keys; the Thunderbolt driver's is `RdcUsbCmLogVerbosity` in its controller's driver key. Each driver reads the same value first from `HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide key, and a value there wins for every controller. A machine-wide `RdcUsbLogVerbosity` is read by both USB controller drivers, so setting it for one sets it for the other, and the window says so. `rdcuehci` keeps one level for all its controllers: the one started last sets it. Choose a level for either driver and click Set; a value out of range is never written. Where a machine-wide value is set, Set writes that one and leaves the devices' own values as they are. On NT 3.1 to 4.0, Set creates the rdcuehci machine-wide logging value when needed.
+`rdcuxhci`'s and `rdcuehci`'s level is the `RdcUsbLogVerbosity` value in each of their USB controllers' driver keys; the Thunderbolt driver's is `RdcUsbCmLogVerbosity` in its controller's driver key. Each driver reads the same value first from `HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide key, and a value there wins for every controller. A machine-wide `RdcUsbLogVerbosity` is read by both USB controller drivers, so setting it for one sets it for the other, and the window says so. `rdcuehci` keeps one level for all its controllers: the one started last sets it. Choose a level for either driver and click Set; a value out of range is never written. Where a machine-wide value is set, Set writes that one and leaves the devices' own values as they are. On NT 3.1 to 4.0, Set always writes the machine-wide value, for each of the three drivers.
 
 On Windows 98 SE and ME, and for an administrator, Set writes the values at once. On Windows 2000 to 10 without administrator rights the button reads "Set as administrator..." and asks for them for that one change. If you cancel, nothing is changed.
 
@@ -295,6 +292,22 @@ On these systems the drivers run under rdc-winwdm, which is installed first. The
 - **Windows NT 3.5.** The window needs NT 3.51 or later: started plainly, the Tree says so. `/report`, `/devices` and the snapshot run.
 - **Windows NT 3.1.** Use `RDCUTR31.EXE` from the full package. It uses the early Tree interface.
 - Device resources and controller restart are unavailable. On NT 3.1 to 4.0, Tree resolves hosted PCI location keys from the host tree or the matching live controller inventory. Its reports show unresolved controllers and both EHCI setting sources. Hosted USB child settings require the exact key from the host.
+
+### Which key each route writes on NT 3.1 to 4.0
+
+Every route writes a `DWORD` (`RdcUsbCmTunnelBridge` a string). `RdcUsb` is
+`HKLM\System\CurrentControlSet\Services\RdcUsb`, the machine-wide key. rdc-winwdm's
+host copies the values the installation writes over the same values in
+each hosted device's key (`Services\WDMHOST\Devices\<key>`) at every start,
+so such a value changed there does not last: change these settings in `RdcUsb`.
+
+| Route | xHCI and CM settings | `rdcuehci` settings | Logging level | Other settings |
+|---|---|---|---|---|
+| Settings window and Tree `/set` | `RdcUsb`, created if absent, with or without a controller; settings Setup's `/set` refuses on these systems are not offered | `RdcUsb` when a complete walk finds no controller bound to `rdcuehci`; refused when one is bound or a controller's key is unresolved | not offered: use the Logging level window or `/setlevel` | NT boot controls: `Services\rdcuboot\Parameters`, where installed. Network adapter wait: each RDC adapter's `Services\<service>\Parameters`. USB device (class and UAS) settings: refused, the host gives no key for them |
+| Logging level window and `/setlevel` | - | - | `RdcUsb`, for `rdcuxhci`, `rdcuehci` and `rdcucm` | - |
+| Installer `/set` (`RDCUINST`, `RDCUSCR`, `INSTALL /console`) | `RdcUsb`; a setting outside its list for these systems is refused | the names it shares with xHCI go to `RdcUsb` | `RdcUsb` | not set |
+| Installation (the INFs) | the installation values, copied into each hosted controller's key at every host start | the same | the same | the same, for the class drivers' keys |
+| Setup's networking choice | `RdcUsbCmNet` in `RdcUsb` | - | - | - |
 
   On NT 3.5 to 4.0 a USB stick or disk is offered for stopping where rdc-winwdm's list says which device is a disk; an rdc-winwdm whose list does not say so leaves each listed with "no disk on it". On Windows 95 a stick or disk is offered where its disk is one of the devices rdc-winwdm runs, and listed with "no disk on it" where it is not.
 

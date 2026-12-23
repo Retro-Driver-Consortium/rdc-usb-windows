@@ -35,10 +35,13 @@ AUDIT = runpy.run_path(str(Path(__file__).with_name("audit-release.py")))
 require, replace_once, blob = (RUN[name] for name in ("require", "replace_once", "blob"))
 # The signed UAS set sits in nt-x64/ beside rdcuxhci.inf (design record 0072,
 # section 2.2); the other signed sets keep their USBDRV folders.
-PROTECTED = re.compile(r"^(?:USBDRV/(?:audio|gamepad|midi)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|"
+PROTECTED = re.compile(r"^(?:USBDRV/(?:audio|gamepad|midi|serial)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|"
                        r"(?:.*/)?rdc-usb-function-drivers\.cer$)", re.I)
 PROTECTED_SETS = {"audio": "usbdrv/audio/nt-x64/", "gamepad": "usbdrv/gamepad/nt-x64/",
                   "midi": "usbdrv/midi/nt-x64/", "uas": "nt-x64/rdcuas."}
+# The 64-bit serial set: whole when the pinned release has it, else absent
+# (design record 0280, "Setup on 64-bit Windows").
+PROTECTED_SERIAL = {f"usbdrv/{name}" for name in RUN["SERIAL_X64_SOURCES"]}
 # Where the UAS files may be in a download (verify-downloads.py's UAS_FAMILY).
 UAS_FAMILY = {
     "98-me/rdcuas.inf", "98-me/rdcuas.sys", "98-me/rdcuasio.inf", "98-me/rdcuasio.pdr",
@@ -47,7 +50,7 @@ UAS_FAMILY = {
 }
 # The signing script's own pattern for the same files: the copy must use it
 # for its exclusion and for Confirm-PreservedFd, and sign none of them.
-PROTECTED_PS = ("$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi)/nt-x64/|"
+PROTECTED_PS = ("$protectedFdPath = '^(?:USBDRV/(?:audio|gamepad|midi|serial)/nt-x64/|"
                 r"nt-x64/rdcuas\.(?:inf|sys|cat)$|(?:.*/)?rdc-usb-function-drivers\.cer$)'")
 CATALOG_MEMBERS = {
     "nt-x64/rdcuxhci.cat": ("rdcuxhci.inf", "rdcuxhci.sys"),
@@ -194,9 +197,16 @@ def fill(text, *, root, archive, version, commit, digest, inventory, entries, in
     return replace_once(text, pattern, lambda match: match[1] + f"{day:%m/%d/%Y}," + version.replace(".", r"\."))
 
 
-def counts(archive, inventory):
+def protected_files(inventory):
     protected = {name: digest for name, digest in inventory.items() if PROTECTED.match(name)}
-    require(len(protected) == 13, "Expected 13 protected function-driver files")
+    serial = {name for name in protected if name.startswith("usbdrv/serial/")}
+    require(not serial or serial == PROTECTED_SERIAL, "Incomplete protected serial payload")
+    require(len(protected) - len(serial) == 13, "Expected 13 protected function-driver files beside the serial set")
+    return protected
+
+
+def counts(archive, inventory):
+    protected = protected_files(inventory)
     for family, prefix in PROTECTED_SETS.items():
         extensions = sorted(Path(name).suffix for name in protected if name.startswith(prefix))
         require(extensions == [".cat", ".inf", ".sys"], f"Incomplete protected {family} payload")
@@ -401,8 +411,7 @@ def check_signed(signed, cut, *, signer_thumbprint=None, make_images=False):
     expected = pack["downloads"](version)[0]
     require(signed.name == expected, f"Expected signed ZIP name {expected}, got {signed.name}")
     pins = RUN["inventory_at"](root, fd, meta["pins"]["function"])
-    protected = {name: digest for name, digest in pins.items() if PROTECTED.match(name)}
-    require(len(protected) == 13, "Expected 13 protected function-driver files")
+    protected = protected_files(pins)
     with signed.open("rb") as stream, ZipFile(stream) as contents:
         if make_images and meta["sign"] != "None":
             stream.seek(0)
@@ -451,9 +460,9 @@ def check_signed(signed, cut, *, signer_thumbprint=None, make_images=False):
                 verify_manual_return(cut, meta, base, version, hashes, protected)
             verify_signed_files(cut, meta, base, windows, signer_thumbprint)
             if make_images:
-                pack["F6"]["make_download_images"](signed.parent, base, root, images)
+                pack["F6"]["make_download_images"](signed.parent, base, root, images, version=version)
             if f6:
-                pack["F6"]["check_download_images"](signed.parent, base, root, images)
+                pack["F6"]["check_download_images"](signed.parent, base, root, images, version=version)
     print(f"{signed.name}: {len(protected)} pinned function-driver files as released")
 
 

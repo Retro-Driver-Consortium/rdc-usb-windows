@@ -2777,6 +2777,33 @@ Test-Case "installed and documented, the setting passes" (Invoke-Settings $fx) "
 Test-Case "the build then stops at src/wdm, whose build finds no driver to build" (Invoke-Build $fx) "fail" `
     @("OK: settings check", "build src/wdm: rdcuxhci.sys", "The build stops here") @($importStep, "BUILD PASSED")
 
+$fx = New-Fixture "settings-setup-range"
+Write-Text (Join-Path $fx "scripts/settings/programs.list") @("src/installer | Setup fixture")
+Write-Text (Join-Path $fx "src/wdm/drv/rdcutest.inf") ($goodInf -replace '^HKR,,%Iso%,.*$', (
+    "HKR,,RdcUsbXhciPacketAlign,0x00010003,1" + [Environment]::NewLine +
+    "HKR,,RdcUsbXhciDoorbellReadback,0x00010003,1"
+))
+Write-Text (Join-Path $fx "docs/using/settings.md") @(
+    '| Value | What it sets | Minimum | Maximum | Default |',
+    '|---|---|---|---|---|',
+    '| `RdcUsbXhciPacketAlign` | A switch. | `0` | `1` | `1` |',
+    '| `RdcUsbXhciDoorbellReadback` | A switch. | `0` | `1` | `1` |'
+)
+$setup = Join-Path $fx "src/installer/rdcu_inst_core.c"
+$rows = @(
+    'const INST_VALUE instValues[] = {',
+    '    { "RdcUsbXhciPacketAlign", X, A, 0UL, 0x3UL, "switch", NULL, 0, { "off", "on" }, 0UL, 0UL },',
+    '    { "RdcUsbXhciDoorbellReadback", X, A, 0UL, 0x3UL, "switch", NULL, 0, { "off", "on" }, 0UL, 0UL },',
+    '};'
+)
+Write-Text $setup $rows
+Test-Case "Setup choice lists match the documented minimum and maximum" (Invoke-Settings $fx) "pass" @("settings check:")
+Write-Text $setup ($rows -replace '0UL, 0UL \},', '1UL, 1UL },')
+Test-Case "the settings check rejects both xHCI rows' former 1..1 bounds" (Invoke-Settings $fx) "fail" @(
+    "RdcUsbXhciPacketAlign has range 1..1, docs/using/settings.md has 0..1",
+    "RdcUsbXhciDoorbellReadback has range 1..1, docs/using/settings.md has 0..1"
+)
+
 # A user-mode program's names (scripts\settings\programs.list).
 $fx = New-SettingsFixture "settings-program" @("#define RDCU_VALUE_ISOLATION L`"RdcUsbDeviceIsolation`"") $goodInf -Documented
 Write-Text (Join-Path $fx "src/tree/tool.c") @(
@@ -3508,7 +3535,9 @@ function Test-F6Kit($Fixture, $Tree) {
         . (Join-Path $Fixture "scripts/driverver.ps1")
         $version = Get-WindowsVersion $Fixture
         foreach ($arch in @("x86", "x64")) {
-            $name = "rdc-usb-f6-2kxp-$arch-$version.img"
+            # From 0.2.1.0 the 64-bit image is named for XP alone (no 64-bit Windows 2000).
+            $os = if ($arch -eq "x64" -and [version]$version -ge [version]"0.2.1.0") { "xp" } else { "2kxp" }
+            $name = "rdc-usb-f6-$os-$arch-$version.img"
             $file = Join-Path $downloads "f6/release/$name"
             $hash = (Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash.ToLowerInvariant()
             if ([IO.File]::ReadAllText("$file.sha256") -cne "$hash  $name`r`n") { throw "wrong $name.sha256" }
@@ -3900,8 +3929,9 @@ foreach ($scope in @("98-up", "noboot")) {
     Test-Fact "$scope permits the two family F6 descriptions" (
         ("nt-x86/txtsetup.oem" -notmatch $deny) -and ("NT-X64/TXTSETUP.OEM" -notmatch $deny))
     foreach ($image in @("rdcuf632.img", "RDCUF664.IMG", "rdc-usb-f6-2kxp-x86-0.1.9.0.img", "rdc-usb-f6-2kxp-x64-0.1.9.0.img",
+                         "rdc-usb-f6-xp-x64-0.2.1.0.img",
                          "BOOT/IMAGES/RDCUXP.IMG", "nt-x86/rdcuf632.img", "USBDRV/hid/any.img", "rdcu-f6-x86.img")) {
-        # Case count: 16
+        # Case count: 18
         Test-Fact "$scope rejects $image" ($image -match $deny)
     }
     foreach ($stray in @("txtsetup.oem", "98-me/txtsetup.oem", "95/txtsetup.oem", "nt3-4/txtsetup.oem",
@@ -4353,16 +4383,39 @@ foreach ($family in @("98-me", "nt-x86", "95")) {
     # Case count: 3
     Test-Fact "old release rejects $family companions without the main INF" (-not (Test-ClassSerialSet $serialFiles $serialOldRelease $family))
 }
+# The 64-bit set (task 8.16): whole or absent by the release's content, at
+# either version; no pair or other part of it.
+$members = @(Get-ClassSerialPaths "nt-x64")
+Test-Fact "the 64-bit serial set has four members, the catalog last" (
+    $members.Count -eq 4 -and $members[3] -ceq "USBDRV/serial/nt-x64/rdcuser.cat")
+foreach ($version in @($serialRelease, $serialOldRelease)) {
+    $serialFiles = @{}
+    # Case count: 2
+    Test-Fact "release $version permits an absent nt-x64 serial set" (Test-ClassSerialSet $serialFiles $version "nt-x64")
+    foreach ($m in $members) { $serialFiles[$m] = @{} }
+    # Case count: 2
+    Test-Fact "release $version permits the complete nt-x64 serial set" (Test-ClassSerialSet $serialFiles $version "nt-x64")
+    foreach ($missing in $members) {
+        $serialFiles.Remove($missing)
+        # Case count: 8
+        Test-Fact "release $version refuses the nt-x64 serial set without $missing" (-not (Test-ClassSerialSet $serialFiles $version "nt-x64"))
+        $serialFiles[$missing] = @{}
+    }
+    $serialFiles = @{ $members[0] = @{}; $members[1] = @{} }
+    # Case count: 2
+    Test-Fact "release $version refuses an nt-x64 serial pair" (-not (Test-ClassSerialSet $serialFiles $version "nt-x64"))
+}
 
 $releaseScopeDeny = [IO.File]::ReadAllText((Join-Path $repo "scripts/release-scope-deny.txt"))
 foreach ($rel in @("USBDRV/audio/98-me/rdcuaud.sys", "USBDRV/audio/nt-x86/rdcuaud.sys",
                    "USBDRV/audio/nt-x64/rdcuaud.sys", "USBDRV/midi/nt-x64/rdcumidi.sys", "USBDRV/printer/98-me/rdcuprn.sys",
                    "USBDRV/printer/98-me/rdcuprmn.dll", "USBDRV/serial/nt-x86/rdcuser.sys",
-                   "USBDRV/serial/98-me/rdcusrpd.vxd", "USBDRV/serial/nt-x86/rdcuserc.inf")) {
-    # Case count: 9
+                   "USBDRV/serial/98-me/rdcusrpd.vxd", "USBDRV/serial/nt-x86/rdcuserc.inf",
+                   "USBDRV/serial/nt-x64/rdcuser.sys", "USBDRV/serial/nt-x64/rdcuser.cat")) {
+    # Case count: 11
     Test-Fact "98-up permits released payload $rel" ($rel -notmatch $releaseScopeDeny)
 }
-foreach ($rel in @("winwdm/rdcumidi.sys", "98-me/rdcuprn.sys", "USBDRV/serial/nt-x64/rdcuser.sys",
+foreach ($rel in @("winwdm/rdcumidi.sys", "98-me/rdcuprn.sys", "USBDRV/serial/nt-x64/rdcusrpd.vxd",
                    "nt-x86/rdcuaud.sys", "USBDRV/audio/nt-arm64/rdcuaud.sys",
                    "95/rdcuxhci.inf", "nt3-4/rdcuxhci.inf", "USBDRV/storage/95/rdcumsc.sys",
                    "USBDRV/serial/nt3-4/rdcuser.sys", "USBDRV/midi/95/rdcumd95.inf",
@@ -4411,6 +4464,33 @@ Test-Fact "the installer trust check rejects a missing digest definition" `
 $faults = @(Test-InstallerClassTrustPins ($trustSource + "`n" + $certDefinition) $trustFiles)
 Test-Fact "the installer trust check rejects a duplicate digest definition" `
     ($faults.Count -eq 1 -and $faults[0].Contains($certName))
+# Task 8.16: the 64-bit serial catalog's digest is the zero placeholder for a
+# release without the set, and the release's digest for one with it. Both
+# releases are made here, so the cases do not depend on which one is pinned.
+$serialCatRel = "USBDRV/serial/nt-x64/rdcuser.cat"
+$serialCatName = "FN_TRUST_SERIAL_CAT_SHA256"
+$serialCatLine = [regex]::Match($trustSource, "(?m)^#define ${serialCatName}\b[^\r\n]*").Value
+$serialDigest = "ab" * 32
+$serialPinned = $trustSource.Replace($serialCatLine, "#define $serialCatName `"$serialDigest`"")
+$serialBlank = $trustSource.Replace($serialCatLine, "#define $serialCatName `"$('0' * 64)`"")
+$withSerial = $trustFiles.Clone()
+$withSerial[$serialCatRel] = @{ Hash = $serialDigest; Source = "serial/nt-x64/rdcuser.cat" }
+$withoutSerial = $trustFiles.Clone()
+$withoutSerial.Remove($serialCatRel)
+Test-Fact "the installer trust check accepts the serial catalog placeholder for a release without the set" (
+    @(Test-InstallerClassTrustPins $serialBlank $withoutSerial).Count -eq 0)
+$faults = @(Test-InstallerClassTrustPins $serialPinned $withoutSerial)
+Test-Fact "the installer trust check rejects a serial catalog digest the release does not have" `
+    ($faults.Count -eq 1 -and $faults[0].Contains("$serialCatName must be the zero placeholder"))
+$faults = @(Test-InstallerClassTrustPins $serialBlank $withSerial)
+Test-Fact "the installer trust check rejects the placeholder once the release has the serial catalog" `
+    ($faults.Count -eq 1 -and $faults[0].Contains("$serialCatName must match $serialCatRel"))
+Test-Fact "the installer trust check accepts the serial catalog digest of the release" `
+    (@(Test-InstallerClassTrustPins $serialPinned $withSerial).Count -eq 0)
+$serialRow = [regex]::Match($trustSource, '(?m)^[ \t]*\{ "rdcuser", [^\r\n]*').Value
+$faults = @(Test-InstallerClassTrustPins ($trustSource.Replace($serialRow, "")) $trustFiles)
+Test-Fact "the installer trust check rejects fnTrustRows without the serial row" `
+    ($serialRow -ne "" -and $faults.Count -eq 1 -and $faults[0].Contains("fnTrustRows must use $serialCatName for rdcuser"))
 $trustOperands = @(
     @{ Function = "fn_trust_add"; Name = $certName; Path = $cerDest; Operand = "$certName);" }
     @{ Function = "fn_catalog_signer"; Name = $certName; Path = $cerDest
@@ -4608,6 +4688,27 @@ try {
         "rdcuoth.inf names the catalog rdcuas.cat, a pinned function-driver file this signing must not write") @("could not be opened")
     Remove-Item -LiteralPath (Join-Path $pinnedPackage "nt-x64/rdcuoth.inf")
     Write-Text (Join-Path $pinnedSign "src/installer/rdcu_inst_parts.c") @("#define INST_CARRIES_UAS 1")
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") $fullRows
+    # Task 8.16: the 64-bit serial set keeps the release's signature, as
+    # audio's: left out of the plan with its pinned rows, refused without.
+    # The pinned UAS set as first written, so only the serial set differs.
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.inf") @("[Version]", "CatalogFile.NTamd64=rdcuas.cat", "[SourceDisksFiles]", "rdcuas.sys=1")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.sys") @("pinned UAS image")
+    Write-Text (Join-Path $pinnedPackage "nt-x64/rdcuas.cat") @("pinned UAS catalog")
+    $serialSign = Join-Path $pinnedPackage "USBDRV/serial/nt-x64"
+    Write-Text (Join-Path $serialSign "rdcuser2.inf") @("[Version]", "CatalogFile.NTamd64=rdcuser.cat", "[SourceDisksFiles]", "rdcuser.sys=1")
+    Write-Text (Join-Path $serialSign "rdcuser.sys") @("pinned serial image")
+    Write-Text (Join-Path $serialSign "rdcuser.cat") @("pinned serial catalog")
+    Test-Case "test signing refuses a 64-bit serial set without its pinned inventory" (Invoke-PinnedSign) "fail" @(
+        "No pinned signature inventory for USBDRV\serial\nt-x64") @("could not be opened")
+    $serialRows = foreach ($name in @("rdcuser2.inf", "rdcuser.sys", "rdcuser.cat")) {
+        $hash = (Get-FileHash -LiteralPath (Join-Path $serialSign $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  USBDRV/serial/nt-x64/$name  serial/nt-x64/$name"
+    }
+    Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") (@($fullRows) + @($serialRows))
+    Test-Case "test signing leaves the pinned 64-bit serial set out of its plan" (Invoke-PinnedSign) "fail" @(
+        "could not be opened") @("rdcuser.cat over", "No pinned signature inventory")
+    Remove-Item -LiteralPath (Join-Path $pinnedPackage "USBDRV/serial") -Recurse
     Write-Text (Join-Path $pinnedScripts "class-release-files.sha256") $fullRows
     # A copy of the set left in the earlier USBDRV folder is refused.
     foreach ($name in @("rdcuas.inf", "rdcuas.sys", "rdcuas.cat")) {
@@ -4958,6 +5059,74 @@ $newPin = (Invoke-FixtureGit $audioClass @("rev-parse", "HEAD")).Trim()
 Write-Text $fixtureInventory (@("# Pin $newPin, releases/MANIFEST.md.") + $rows)
 Write-Text (Join-Path $audioFx "src/wdm/class.commit") @($newPin)
 Test-Case "base packaging requires the other pinned offer trees" (Invoke-Packages $audioFx) "fail" @("lacks releases/$midiOffer")
+
+# Task 8.16: the 64-bit serial set is carried whole or not at all, by the
+# pinned release's own content, at any Windows version.
+$serFx = New-PkgFixture "pkg-serial-x64" ($infHead + @("[SourceDisksFiles.amd64]", "rdcuxhci.sys=1"))
+$serClass = "$serFx-class"
+$serPkg = Join-Path $serFx "out\pkg\release\USBDRV\serial\nt-x64"
+Set-FixtureReleasePin $serFx
+Test-Case "a release before the 64-bit serial set still packages" (Invoke-Packages $serFx) "pass" @("out\pkg\release: 98-me, nt-x86, nt-x64, 95, nt3-4,")
+Test-Fact "a release before the 64-bit serial set gives no USBDRV\serial\nt-x64" (-not (Test-Path -LiteralPath $serPkg))
+$serHead = @([IO.File]::ReadAllLines((Join-Path $serFx "scripts/class-release-files.sha256")) | Where-Object { -not $_.StartsWith("# Pin ") })
+# A release that has INFs has every offered INF: the class INFs this
+# package carries are published with the serial set, as a release does.
+$serPkgRoot = Join-Path $serFx "out\pkg\release"
+$serOthers = @(Get-ChildItem -LiteralPath (Join-Path $serPkgRoot "USBDRV") -Recurse -File -Filter "*.inf" |
+    ForEach-Object { $_.FullName.Substring($serPkgRoot.Length + 1).Replace('\', '/') })
+foreach ($rel in $serOthers) {
+    $to = Join-Path $serClass ("releases/" + $rel.Substring("USBDRV/".Length))
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $serPkgRoot $rel) -Destination $to
+}
+$serAll = @("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat")
+function Publish-SerialX64([string[]]$Names) {
+    # The release blobs are the bytes the package carries.
+    Write-Text (Join-Path $serClass ".gitattributes") @("releases/** -text")
+    $dir = Join-Path $serClass "releases/serial/nt-x64"
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    foreach ($n in $Names) {
+        $body = if ($n -like "*.inf") {
+            @("; SPDX-License-Identifier: GPL-2.0-or-later", "; Copyright (C) 2026 fixture", "[Version]",
+              'Signature="$Windows NT$"', "CatalogFile.NTamd64=rdcuser.cat", "[SourceDisksNames]", '1 = "disk",,,',
+              "[SourceDisksFiles]", "rdcuser.sys=1", "; $n")
+        } else { @("fixture $n") }
+        Write-Text (Join-Path $dir $n) $body
+    }
+    $null = Invoke-FixtureGit $serClass @("add", "-A")
+    $null = Invoke-FixtureGit $serClass @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid",
+        "commit", "-q", "--allow-empty", "-m", "serial x64: $($Names -join ' ')")
+    $pin = (Invoke-FixtureGit $serClass @("rev-parse", "HEAD")).Trim()
+    Write-Text (Join-Path $serFx "src/wdm/class.commit") @($pin)
+    $rows = foreach ($n in $Names) {
+        $hash = (Get-FileHash -LiteralPath (Join-Path $dir $n) -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  USBDRV/serial/nt-x64/$n  serial/nt-x64/$n"
+    }
+    $rows = @($rows) + @(foreach ($rel in $serOthers) {
+        $source = $rel.Substring("USBDRV/".Length)
+        $hash = (Get-FileHash -LiteralPath (Join-Path $serClass "releases/$source") -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $rel  $source"
+    })
+    Write-Text (Join-Path $serFx "scripts/class-release-files.sha256") (@($serHead[0], "# Pin $pin, releases/MANIFEST.md.") + @($serHead | Select-Object -Skip 1) + @($rows))
+}
+Publish-SerialX64 $serAll
+Test-Case "a release with the 64-bit serial set packages it in USBDRV\serial\nt-x64" (Invoke-Packages $serFx) "pass" @(
+    "USBDRV\serial\nt-x64\rdcuser.cat", "rdc-usb-function-drivers releases/serial/nt-x64/rdcuser.cat, release set")
+$serCopied = @($serAll | Where-Object {
+    $from = Join-Path $serClass "releases/serial/nt-x64/$_"
+    $to = Join-Path $serPkg $_
+    (Test-Path -LiteralPath $to -PathType Leaf) -and (Get-FileHash -LiteralPath $to).Hash -eq (Get-FileHash -LiteralPath $from).Hash
+})
+Test-Fact "the 64-bit serial set, its catalog included, keeps the release's bytes" ($serCopied.Count -eq 4)
+foreach ($missing in $serAll) {
+    Publish-SerialX64 @($serAll | Where-Object { $_ -ne $missing })
+    # Case count: 4
+    Test-Case "a 64-bit serial set without $missing stops the packaging" (Invoke-Packages $serFx) "fail" @(
+        "serial/nt-x64: invalid serial set (rdcuser2.inf, rdcuser.sys, rdcuserc.inf, rdcuser.cat)")
+}
+Publish-SerialX64 @("rdcuser2.inf")
+Test-Case "a 64-bit serial set of its INF alone stops the packaging" (Invoke-Packages $serFx) "fail" @(
+    "serial/nt-x64: invalid serial set")
 
 
 }

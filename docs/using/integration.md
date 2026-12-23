@@ -69,8 +69,10 @@ USB Audio, when supplied by the function-drivers pin, is in
 with the function drivers' catalog in the x64 folder.
 
 For USB serial bridges on Windows 2000 and 32-bit XP, keep `rdcuser2.inf`,
-`rdcuserc.inf` and `rdcuser.sys` together in `USBDRV\serial\nt-x86`.
-Stage `rdcuserc.inf` before installing the adapter with `rdcuser2.inf`.
+`rdcuserc.inf` and `rdcuser.sys` together in `USBDRV\serial\nt-x86`; on XP
+x64 and 64-bit Vista and 7, keep them with `rdcuser.cat` in
+`USBDRV\serial\nt-x64`. Stage `rdcuserc.inf` before installing the adapter
+with `rdcuser2.inf`.
 
 The connection manager and Thunderbolt networking are in the family folder's `cm\` and `cm\tbnet\`. `cm\rdcucmf.inx` is the connection manager's filter for the tunnel ports; it is named `.inx` so that a search of the folder never offers it for a bridge, and is not for integration. The installer and tools are in `tools\`. The manual USB audio test set is in `USBDRV\test\uac1\98-me\`.
 
@@ -78,7 +80,7 @@ The connection manager and Thunderbolt networking are in the family folder's `cm
 
 The download's `nt-x86` and `nt-x64` folders each hold `txtsetup.oem`, the file text-mode Setup reads after F6, beside the USB 3 controller driver files it names.
 
-The release page also offers two ready 1.44 MB floppy images as separate files beside the zip: `rdc-usb-f6-2kxp-x86-<version>.img` for Windows 2000 and 32-bit XP and Server 2003, made from `nt-x86`, and `rdc-usb-f6-2kxp-x64-<version>.img` for XP x64 and Server 2003 x64, made from `nt-x64`. Each image holds the same `txtsetup.oem` and driver files as its folder.
+The release page also offers two ready 1.44 MB floppy images as separate files beside the zip: `rdc-usb-f6-2kxp-x86-<version>.img` for Windows 2000 and 32-bit XP and Server 2003, made from `nt-x86`, and `rdc-usb-f6-xp-x64-<version>.img` for XP x64 and Server 2003 x64, made from `nt-x64`. Each image holds the same `txtsetup.oem` and driver files as its folder.
 
 The floppy carries the USB 3 controller driver, `rdcuxhci.sys`, and on the 32-bit floppy its helper `rdcuhlpr.sys`, and no other RDC driver: with them, text-mode Setup serves the USB 3 controller and a USB keyboard, mouse or stick behind it. The EHCI, UAS and class drivers are not offered at F6; add them after Setup with `SETUP.EXE`, or integrate them as Plug and Play drivers (below).
 
@@ -86,7 +88,7 @@ For the initial F6 and floppy-selection prompts on either architecture, use a ke
 
 Before starting Setup on XP x64 or Server 2003 x64, have a PS/2 keyboard or equivalent virtual machine input available for graphical Setup, including product-key entry and unsigned-driver questions.
 
-1. Download the image for the Windows being installed from the release page: `rdc-usb-f6-2kxp-x86-<version>.img` or `rdc-usb-f6-2kxp-x64-<version>.img`. Its SHA-256 is in the `.sha256` file beside it.
+1. Download the image for the Windows being installed from the release page: `rdc-usb-f6-2kxp-x86-<version>.img` or `rdc-usb-f6-xp-x64-<version>.img` (`rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0). Its SHA-256 is in the `.sha256` file beside it.
 2. Write the image to a 1.44 MB floppy with a disk image writer, or give the image to the virtual machine as its floppy drive A:.
 3. For 32-bit Windows 2000, XP and Server 2003 only: copy `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` and `USBSTOR.SY_` from the `I386` folder of the Windows CD you are installing to the root of the floppy, with no folder. For a virtual machine's image, add them to the image's root with a floppy image tool. The download does not carry these four files, which are Windows' own; the image leaves room for them. The default choice in step 6 needs them.
 4. Start Setup from the Windows CD with the floppy in drive A:. When the bottom line reads "Press F6 if you need to install a third party SCSI or RAID driver", press F6.
@@ -234,8 +236,8 @@ certutil -addstore TrustedPublisher nt-x64\rdcutest.cer
 bcdedit /set testsigning on
 ```
 
-On Windows Vista through 10 x64, the pinned UAS, gamepad, MIDI and
-audio drivers require Test Mode and trust in their shared certificate.
+On Windows Vista through 10 x64, the pinned UAS, gamepad, MIDI, audio
+and serial drivers require Test Mode and trust in their shared certificate.
 Setup adds it when you install through Setup. For an integrated image or
 a manual Have Disk install, trust it on the installed system from an
 administrator Command Prompt in the extracted package.

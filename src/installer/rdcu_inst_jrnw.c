@@ -90,6 +90,116 @@ static int flush_path(const JRNW *w, const char *path)
     return ok;
 }
 
+/* The bytes of in, from its start, written to out from its start: the same
+ * file through one handle, or a copy. An empty file gets a byte that is
+ * cut off again, so that something went through the handle there too. */
+static int through(HANDLE in, HANDLE out)
+{
+    static BYTE b[32768];
+    DWORD at = 0;
+    DWORD n;
+    DWORD put;
+
+    for (;;) {
+        if ((in == out && SetFilePointer(in, (LONG)at, NULL, FILE_BEGIN) != at) ||
+            !ReadFile(in, b, sizeof(b), &n, NULL)) {
+            return 0;
+        }
+        if (n == 0) {
+            return at != 0 ||
+                   (WriteFile(out, "", 1, &put, NULL) && put == 1 &&
+                    SetFilePointer(out, 0, NULL, FILE_BEGIN) == 0 &&
+                    SetEndOfFile(out));
+        }
+        if ((in == out && SetFilePointer(in, (LONG)at, NULL, FILE_BEGIN) != at) ||
+            !WriteFile(out, b, n, &put, NULL)) {
+            return 0;
+        }
+        if (put != n) {
+            SetLastError(ERROR_DISK_FULL);
+            return 0;
+        }
+        at += n;
+    }
+}
+
+int inst_jrnw_copy(const char *from, const char *to, int failIfExists, int nt)
+{
+    FILETIME at;
+    HANDLE in;
+    HANDLE out;
+    DWORD attrs;
+    DWORD e;
+    int ok;
+
+    if (nt) {
+        return CopyFileA(from, to, failIfExists != 0) != 0;
+    }
+    attrs = GetFileAttributesA(from);
+    in = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (in == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    out = CreateFileA(to, GENERIC_WRITE, 0, NULL,
+                      failIfExists ? CREATE_NEW : CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) {
+        e = GetLastError();
+        CloseHandle(in);
+        SetLastError(e);
+        return 0;
+    }
+    ok = through(in, out) && GetFileTime(in, NULL, NULL, &at) &&
+         SetFileTime(out, NULL, NULL, &at) && FlushFileBuffers(out);
+    e = ok ? 0 : GetLastError();
+    if (!CloseHandle(out) && ok) {
+        e = GetLastError();
+        ok = 0;
+    }
+    CloseHandle(in);
+    if (ok && attrs != INVALID_FILE_ATTRIBUTES &&
+        (attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                  FILE_ATTRIBUTE_SYSTEM)) != 0) {
+        SetFileAttributesA(to, attrs);
+    }
+    if (!ok) {
+        DeleteFileA(to);
+        SetLastError(e != 0 ? e : ERROR_WRITE_FAULT);
+    }
+    return ok;
+}
+
+int inst_jrnw_flush_name(const char *path, int nt)
+{
+    FILETIME at;
+    HANDLE h;
+    DWORD attrs = nt ? INVALID_FILE_ATTRIBUTES : GetFileAttributesA(path);
+    int only = attrs != INVALID_FILE_ATTRIBUTES &&
+               (attrs & FILE_ATTRIBUTE_READONLY) != 0;
+    int ok = 1;
+
+    if (only) {
+        SetFileAttributesA(path, attrs & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+    }
+    h = CreateFileA(path, nt ? GENERIC_WRITE : GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    if (!nt) {
+        ok = GetFileTime(h, NULL, NULL, &at) && through(h, h) &&
+             SetFileTime(h, NULL, NULL, &at);
+    }
+    ok = FlushFileBuffers(h) && ok;
+    ok = CloseHandle(h) && ok;
+    if (only) {
+        SetFileAttributesA(path, attrs);
+    }
+    return ok;
+}
+
 /* ---- the store ------------------------------------------------------------ */
 
 static int w_exists(void *ctx)
@@ -410,7 +520,7 @@ static int ini_recover(void (*log)(const char *))
         return 0;
     }
     w_say(log, "upgrade journal: WININIT.INI put back from WININIT.RDN", NULL);
-    return MoveFileA(rdn, ini) != 0;
+    return MoveFileA(rdn, ini) != 0 && inst_jrnw_flush_name(ini, 0);
 }
 
 /* add 1: the NUL= line for path added; 0: taken out. */
@@ -485,11 +595,15 @@ static int ini_edit(const char *path, int add, int uas,
         DeleteFileA(rdt);
         return 0;
     }
+    if (!inst_jrnw_flush_name(rdn, 0)) {
+        DeleteFileA(rdn);
+        return 0;
+    }
     if (have && !DeleteFileA(ini)) {
         DeleteFileA(rdn);
         return 0;
     }
-    return MoveFileA(rdn, ini) != 0;
+    return MoveFileA(rdn, ini) != 0 && inst_jrnw_flush_name(ini, 0);
 }
 
 int inst_jrnw_delete_9x(const char *path, void (*log)(const char *))
@@ -716,20 +830,6 @@ static int same_path(const char *a, const char *b)
 
 static int unj_queued_delete(const char *path);
 
-static int flush_file(const char *path)
-{
-    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    int ok;
-
-    if (h == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-    ok = FlushFileBuffers(h);
-    CloseHandle(h);
-    return ok;
-}
-
 static int trigger_set(const JRNW *w, int compare)
 {
     char cmd[JRNW_PATH + 32];
@@ -748,14 +848,14 @@ static int trigger_set(const JRNW *w, int compare)
         return 0;
     }
     if (!same_path(w->Source, w->Start) &&
-        !CopyFileA(w->Source, w->Start, FALSE)) {
+        !inst_jrnw_copy(w->Source, w->Start, 0, w->Nt)) {
         w_say(w->Log, "upgrade journal: the finishing program not copied: ",
               w->Start);
         return 0;
     }
     if (compare &&
         (unj_queued_delete(w->Seen) != UNJ_ABSENT ||
-         (!same_path(w->Source, w->Start) && !flush_file(w->Start)) ||
+         (!same_path(w->Source, w->Start) && !inst_jrnw_flush_name(w->Start, w->Nt)) ||
          !inst_unjw_same_file(w->Source, w->Start))) {
         return 0;
     }

@@ -49,6 +49,10 @@ SERIAL_9X = {f"usbdrv/serial/98-me/{name}"
              for name in ("rdcuser9.inf", "rdcuser.sys", "rdcusrpd.vxd")}
 SERIAL_NT_X86 = {f"usbdrv/serial/nt-x86/{name}"
                  for name in ("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf")}
+# The 64-bit set, whole or absent at every version: a download made on a
+# function-driver release before it has none of it.
+SERIAL_NT_X64 = {f"usbdrv/serial/nt-x64/{name}"
+                 for name in ("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat")}
 SERIAL_95 = {f"usbdrv/serial/95/{name}"
              for name in ("rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd")}
 SERIAL_PORTS_PLACEHOLDER = b"RDCU_SERIAL_PORTS_PLACEHOLDER"
@@ -315,7 +319,7 @@ def inf_lines(data):
 def extract(archive, target=None, deny=None, published=False, require_fe=True, uas_family=True,
             integrate=False, cm_folder=True, older=False, storage_family=True, hosted_net=False,
             f6=False, source_root=None, *, settings=False, serial_sets=False, allow_unsigned=False, scope=None,
-            integrate_guide=None, settings_source=None):
+            integrate_guide=None, settings_source=None, version=None):
     scope = scope or SCOPE
     # Callers checking a ZIP before publication share the open archive and
     # can verify its payload hashes without extracting them.
@@ -358,6 +362,9 @@ def extract(archive, target=None, deny=None, published=False, require_fe=True, u
             pair = members - {f"usbdrv/serial/{family}/{companion}"}
             if present != members and (serial_sets or present not in (set(), pair)):
                 raise ValueError(f"serial/{family}: incomplete serial set: {sorted(members - present)}")
+        present = SERIAL_NT_X64 & entries.keys()
+        if present and present != SERIAL_NT_X64:
+            raise ValueError(f"serial/nt-x64: incomplete serial set: {sorted(SERIAL_NT_X64 - present)}")
         if serial_sets and older:
             required |= SERIAL_95
         if not required <= entries.keys():
@@ -420,7 +427,7 @@ def extract(archive, target=None, deny=None, published=False, require_fe=True, u
             if f6:
                 faults, notes = checker["check_package_files"](
                     sizes, z.read, sizes.__getitem__, source_root, full=deny is None,
-                    allow_unsigned=allow_unsigned)
+                    allow_unsigned=allow_unsigned, version=version)
             else:
                 faults, notes = checker["archive_media_faults"](sizes.items(), z.read), []
             if faults:
@@ -474,7 +481,7 @@ def verify_versioned_archive(archive, version, scope, root=None, *, target=None,
                    storage_family=True if parts >= STORAGE_FAMILY_FROM else None,
                    hosted_net=parts < HOSTED_NET_DROP,
                    older=scope in ("full", "noboot") and parts >= OLDER_FROM,
-                   allow_unsigned=allow_unsigned)
+                   allow_unsigned=allow_unsigned, version=version)
 
 
 def check_tree(root, expected, deny=None):
@@ -547,7 +554,7 @@ def main():
         # filename is the original 0.1.1.0 download.
         payload, manifest = extract(
             archive_path, target, deny=deny, scope=scope, published=published, f6=f6, source_root=root,
-            allow_unsigned=a.allow_unsigned, require_fe=not published, uas_family=not published,
+            allow_unsigned=a.allow_unsigned, version=version, require_fe=not published, uas_family=not published,
             cm_folder=not published, storage_family=not published,
             serial_sets=version_parts >= SERIAL_SETS_FROM,
             older=scope in ("full", "noboot") and not published)
@@ -556,7 +563,7 @@ def main():
     check_tree(target, payload, deny)
     if f6:
         pack["F6"]["check_download_images"](image_dir, target, root, images,
-                                            allow_unsigned=a.allow_unsigned)
+                                            allow_unsigned=a.allow_unsigned, version=version)
 
 
 if __name__ == "__main__":

@@ -185,6 +185,7 @@ static void hcdRearmPeek(PHCD_CONTROLLER hc)
 
 static RDCU_STATUS StartStatus;
 static RDCU_SETTING ExtendedTbcRow;
+static RDCU_SETTING PacketAlignRow, DoorbellReadbackRow;
 
 /* Host fixture, no kernel IRQL or lock. Model the core's coarse delivery. */
 RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
@@ -192,9 +193,11 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
 {
     (void)ctl;
     (void)started;
-    CHECK_EQ(start->SettingCount, 10, "contract table count");
-    CHECK_EQ(start->SettingsVersion, 5, "contract table version");
+    CHECK_EQ(start->SettingCount, 12, "contract table count");
+    CHECK_EQ(start->SettingsVersion, 6, "contract table version");
     ExtendedTbcRow = start->Settings[RDCU_SET_XHCI_EXTENDED_TBC];
+    PacketAlignRow = start->Settings[RDCU_SET_XHCI_PACKET_ALIGN];
+    DoorbellReadbackRow = start->Settings[RDCU_SET_XHCI_DOORBELL_READBACK];
     if (start->SettingCount > RDCU_SET_ISO_QUEUE_MS) {
         const RDCU_SETTING *queue = &start->Settings[RDCU_SET_ISO_QUEUE_MS];
 
@@ -226,14 +229,25 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
 #define HcdBmeNotes(hc) ((void)(hc))
 typedef LONG NTSTATUS;
 #define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
+#define HCD_VALUE_PACKET_ALIGN L"RdcUsbXhciPacketAlign"
+#define HCD_VALUE_DOORBELL_READBACK L"RdcUsbXhciDoorbellReadback"
 #define STATUS_OBJECT_TYPE_MISMATCH ((long)-2)
 static long ExtendedTbcStatus = -1;
 static ULONG ExtendedTbcValue;
+static long AlignStatus = -1, ReadbackStatus = -1;
+static ULONG AlignValue, ReadbackValue;
 
 static long hcdReadDword(PHCD_CONTROLLER hc, const wchar_t *name, ULONG *value)
 {
     (void)hc;
-    (void)name;
+    if (wcscmp(name, HCD_VALUE_PACKET_ALIGN) == 0) {
+        *value = AlignValue;
+        return AlignStatus;
+    }
+    if (wcscmp(name, HCD_VALUE_DOORBELL_READBACK) == 0) {
+        *value = ReadbackValue;
+        return ReadbackStatus;
+    }
     *value = ExtendedTbcValue;
     return ExtendedTbcStatus;
 }
@@ -447,6 +461,53 @@ static void test_start_settings(void)
     hcdStartContract(&hc);
     CHECK_EQ(ExtendedTbcRow.State, RDCU_SET_INVALID, "invalid registry type");
     CHECK_EQ(ExtendedTbcRow.Value, 0, "no value for invalid registry type");
+
+    /* The core fixture testPacketAndDoorbellSettings checks the enabled defaults. */
+    CHECK_EQ(PacketAlignRow.Id, 10, "packet alignment row index");
+    CHECK_EQ(DoorbellReadbackRow.Id, 11, "doorbell read-back row index");
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_ABSENT, "unset packet alignment");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_ABSENT, "unset doorbell read-back");
+
+    AlignStatus = ReadbackStatus = 0;
+    AlignValue = 0;
+    ReadbackValue = 1;
+    hcdStartContract(&hc);
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_FOUND, "packet alignment DWORD");
+    CHECK_EQ(PacketAlignRow.Value, 0, "packet alignment disabled");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_FOUND, "doorbell read-back DWORD");
+    CHECK_EQ(DoorbellReadbackRow.Value, 1, "doorbell read-back enabled");
+
+    AlignValue = 1;
+    ReadbackValue = 0;
+    hcdStartContract(&hc);
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_FOUND, "packet alignment DWORD");
+    CHECK_EQ(PacketAlignRow.Value, 1, "packet alignment enabled");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_FOUND, "doorbell read-back DWORD");
+    CHECK_EQ(DoorbellReadbackRow.Value, 0, "doorbell read-back disabled");
+
+    /* 2 (every controller) and an out-of-range value pass through as
+     * found; the core interprets them. */
+    AlignValue = 2;
+    ReadbackValue = 2;
+    hcdStartContract(&hc);
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_FOUND, "packet alignment DWORD 2");
+    CHECK_EQ(PacketAlignRow.Value, 2, "packet alignment every controller");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_FOUND, "doorbell read-back DWORD 2");
+    CHECK_EQ(DoorbellReadbackRow.Value, 2, "doorbell read-back every controller");
+    AlignValue = 7;
+    ReadbackValue = 0xFFFFFFFFUL;
+    hcdStartContract(&hc);
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_FOUND, "packet alignment DWORD 7");
+    CHECK_EQ(PacketAlignRow.Value, 7, "packet alignment value passed through");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_FOUND, "doorbell read-back all ones");
+    CHECK_EQ(DoorbellReadbackRow.Value, 0xFFFFFFFFUL, "doorbell read-back value passed through");
+
+    AlignStatus = ReadbackStatus = STATUS_OBJECT_TYPE_MISMATCH;
+    hcdStartContract(&hc);
+    CHECK_EQ(PacketAlignRow.State, RDCU_SET_INVALID, "invalid packet alignment type");
+    CHECK_EQ(PacketAlignRow.Value, 0, "no packet alignment value for invalid type");
+    CHECK_EQ(DoorbellReadbackRow.State, RDCU_SET_INVALID, "invalid doorbell read-back type");
+    CHECK_EQ(DoorbellReadbackRow.Value, 0, "no doorbell read-back value for invalid type");
 }
 
 int main(void)

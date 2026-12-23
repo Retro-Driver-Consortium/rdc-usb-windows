@@ -20,7 +20,7 @@ For firmware requirements, see [Installing with the Setup window](install.md#thu
 
 ## Changing a value
 
-The connection manager's values are `DWORD`s in the Thunderbolt or USB4 controller's driver key, unless their rows say otherwise; `RdcUsbCmTunnelBridge` is a string. They may also be set for every controller at once in `HKLM\System\CurrentControlSet\Services\RdcUsb`; a value there wins. The INF writes each value at its default only where it is missing, so a value you changed stays as you set it.
+The connection manager's values are `DWORD`s in the Thunderbolt or USB4 controller's driver key, unless their rows say otherwise; `RdcUsbCmTunnelBridge` is a string. They may also be set for every controller at once in `HKLM\System\CurrentControlSet\Services\RdcUsb`; a value there wins. The INF writes each value at its default only where it is missing, so a value you changed stays as you set it; on NT 3.1 to 4.0 rdc-winwdm's host puts the defaults back in the controller's key at every start, so there set a value in `RdcUsb`.
 
 1. Open the controller's driver key, or `HKLM\System\CurrentControlSet\Services\RdcUsb`, and set the value.
 2. Restart Windows, or disable and enable the controller in Device Manager. The values are read at each start of that controller.

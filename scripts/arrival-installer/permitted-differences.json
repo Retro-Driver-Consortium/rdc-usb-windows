@@ -32779,8 +32779,8 @@
         2700
       ],
       "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
-      "arrived": "    { \"RdcUsbXhciExtendedTbc\", INST_INF_XHCI, INST_APPLY_ANY_XHCI,\n      0x0UL, 0x3UL,\n      \"use extended encoding for all isochronous transfers on supported \"\n      \"controllers (read at controller start)\",\n      NULL, 0,\n      { \"off\", \"on\", NULL, NULL, NULL },\n      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,\n      INST_G_CHK, INST_VK_DWORD, 0 },",
-      "reason": "Core record 0063, section 14.6: expose the default-off ETE opt-in in setup."
+      "arrived": "    { \"RdcUsbXhciExtendedTbc\", INST_INF_XHCI, INST_APPLY_ANY_XHCI,\n      0x0UL, 0x3UL,\n      \"use extended encoding for all isochronous transfers on supported \"\n      \"controllers (read at controller start)\",\n      NULL, 0,\n      { \"off\", \"on\", NULL, NULL, NULL },\n      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,\n      INST_G_CHK, INST_VK_DWORD, 0 },\n    { \"RdcUsbXhciPacketAlign\", INST_INF_XHCI, INST_APPLY_ANY_XHCI,\n      0x0UL, 0x7UL,\n      \"a bulk or interrupt transfer that reaches the end of an xHCI ring \"\n      \"segment ends on a whole packet burst before it: 1 (default) on the \"\n      \"listed Renesas uPD720201 and uPD720202 controllers only, 2 on every \"\n      \"controller, 0 off, the ring filled as in earlier versions\",\n      NULL, 0,\n      {\n        \"off\",\n        \"on the listed uPD controllers\",\n        \"on every controller\",\n        NULL,\n        NULL\n      },\n      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,\n      INST_G_CHK, INST_VK_DWORD, 0 },\n    { \"RdcUsbXhciDoorbellReadback\", INST_INF_XHCI, INST_APPLY_ANY_XHCI,\n      0x0UL, 0x7UL,\n      \"after each endpoint doorbell write the register is read back once: \"\n      \"1 (default) on the listed Renesas uPD720201 and uPD720202 \"\n      \"controllers only, 2 on every controller, 0 off, no read-back as in \"\n      \"earlier versions\",\n      NULL, 0,\n      {\n        \"off\",\n        \"on the listed uPD controllers\",\n        \"on every controller\",\n        NULL,\n        NULL\n      },\n      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,\n      INST_G_CHK, INST_VK_DWORD, 0 },",
+      "reason": "Core record 0063, section 14.6: expose the default-off ETE opt-in in setup. Core task 4.18 (record 0121) adds the two xHCI start settings: 0 off, 1 the listed uPD controllers (the default), 2 every controller."
     },
     {
       "file": "xhcitr/tr_set.c",
@@ -32789,8 +32789,8 @@
         138
       ],
       "source_sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
-      "arrived": "    { \"RdcUsbXhciExtendedTbc\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_LIST, 0x3UL, 0UL, 0UL, NULL },",
-      "reason": "Core record 0063, section 14.6: display the ETE registry opt-in in USB Tree."
+      "arrived": "    { \"RdcUsbXhciExtendedTbc\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_LIST, 0x3UL, 0UL, 0UL, NULL },\n    { \"RdcUsbXhciPacketAlign\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },\n    { \"RdcUsbXhciDoorbellReadback\", TRS_TAB_USB, A, TRS_AP_CTRL, 0,\n      TRS_EFF_LIST, 0x7UL, 1UL, 1UL, NULL },",
+      "reason": "Core record 0063, section 14.6: display the ETE registry opt-in in USB Tree. Core task 4.18 (record 0121) adds the two xHCI start settings: 0 off, 1 the listed uPD controllers (the default), 2 every controller."
     }
   ],
   "line_rules": [
@@ -32829,8 +32829,8 @@
         "xhcitr/tr_set.c"
       ],
       "source": "^    \"RdcUsbCancelStatus\",$",
-      "arrived": "    \"RdcUsbXhciExtendedTbc\",\n    \"RdcUsbCancelStatus\",",
-      "reason": "The USB Tree settings inventory includes the new row."
+      "arrived": "    \"RdcUsbXhciExtendedTbc\",\n    \"RdcUsbXhciPacketAlign\",\n    \"RdcUsbXhciDoorbellReadback\",\n    \"RdcUsbCancelStatus\",",
+      "reason": "The USB Tree settings inventory includes the new row. Core task 4.18 (record 0121) adds the two xHCI start settings: 0 off, 1 the listed uPD controllers (the default), 2 every controller."
     }
   ]
 }
