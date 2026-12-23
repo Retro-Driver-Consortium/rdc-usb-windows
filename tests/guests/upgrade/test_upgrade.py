@@ -1,5 +1,6 @@
 """Host-only upgrade gate evidence and mutation tests."""
 import base64
+from functools import partial
 import contextlib
 import importlib.util
 import io
@@ -997,6 +998,29 @@ class UpgradeTest(unittest.TestCase):
                       f"EBX={ebx} CS =0028 CR0=00000001 CPL=0 HLT=0 EIP={ip}")
             self.assertEqual(judge.flake_proved(root, flake), expected)
 
+    def test_issue_0074_baseline_stall_with_two_marks(self):
+        # A real ME upgrade leg's evidence: the baseline power-off stalled
+        # with issue 0074's register in two of three samples.
+        def stage(phase, regs, serial="me-0074-serial-baseline.txt"):
+            root = Path(tempfile.mkdtemp(prefix=phase + "-", dir=self.root))
+            shutil.copyfile(FIXTURES / serial, root / f"serial-{phase}.log")
+            shutil.copyfile(FIXTURES / "me-0074-baseline-shutdown.txt", root / f"{phase}-shutdown.txt")
+            (root / f"{phase}-shutdown.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            for i, text in enumerate(regs):
+                write(root / f"{phase}-regs-{i}.txt", text)
+            return root
+
+        regs = [(FIXTURES / f"me-0074-baseline-regs-{i}.txt").read_text(encoding="ascii") for i in range(3)]
+        self.assertTrue(judge.flake_proved(stage("baseline", regs), "FLAKE-0031 baseline shutdown stall"))
+        # The mark in one sample only stays outside the flake.
+        one = [regs[0], regs[1], regs[2].replace("EBX=c2920074", "EBX=00000000")]
+        self.assertFalse(judge.flake_proved(stage("baseline", one), "FLAKE-0031 baseline shutdown stall"))
+        # Two marks in any other phase stay outside it too.
+        for phase in ("candidate", "previous", "final"):
+            with self.subTest(phase=phase):
+                root = stage(phase, regs)
+                self.assertFalse(judge.flake_proved(root, f"FLAKE-0031 {phase} shutdown stall"))
+
     def test_first_edition_controller_inf_from_the_install_folder(self):
         class Pkg:
             inventory = {"98-me/fe/rdcuxhci.inf": "x"}
@@ -1191,6 +1215,49 @@ class UpgradeTest(unittest.TestCase):
                             run_leg.Reading.close_fixture(helper, "final", "midi")
                 finally:
                     helper.close()
+
+    def test_fixture_reset_after_the_guest_switched_itself_off(self):
+        # A real ME upgrade leg's final phase: the probe ended, the guest switched
+        # itself off, and QEMU's exit reset the serial fixture's connection.
+        from types import SimpleNamespace
+        root = self.root
+        shutil.copyfile(FIXTURES / "me-teardown-serial-final.txt", root / "serial-final.log")
+        receipt = (FIXTURES / "me-teardown-final-qmp-shutdown.json").read_text(encoding="ascii")
+        reading = SimpleNamespace(result={"steps": {"final": "complete"}}, work=root)
+        guest_off = partial(run_leg.Reading.guest_switched_off, reading, "final")
+
+        stamp = json.loads(receipt)["event"]["timestamp"]
+        after = stamp["seconds"] + stamp["microseconds"] / 1e6 + 0.5
+
+        def close(error, error_at=after):
+            helper = type("Fixture", (), dict(close=lambda self: None, error=error, error_at=error_at))()
+            run_leg.Reading.close_fixture(helper, "final", "serial", guest_off)
+
+        write(root / "final-qmp-shutdown.json", receipt)
+        close(ConnectionResetError(10054, "reset"))
+        # A reset before the guest's switch-off event, or with no time, still fails.
+        for early in (after - 1.0, None):
+            with self.subTest(error_at=early), self.assertRaisesRegex(RuntimeError, "final: serial fixture failed"):
+                close(ConnectionResetError(10054, "reset"), early)
+        # Any other error, or the same reset without the guest's own switch-off, still fails.
+        with self.assertRaisesRegex(RuntimeError, "final: serial fixture failed"):
+            close(OSError("fixture failed"))
+        for altered in (receipt.replace('"guest": true', '"guest": false'),
+                        receipt.replace("guest-shutdown", "host-qmp-quit"),
+                        receipt.replace('"exit": 0', '"exit": 1')):
+            with self.subTest(receipt=altered):
+                self.assertNotEqual(altered, receipt)
+                write(root / "final-qmp-shutdown.json", altered)
+                with self.assertRaisesRegex(RuntimeError, "final: serial fixture failed"):
+                    close(ConnectionResetError(10054, "reset"))
+        write(root / "final-qmp-shutdown.json", receipt)
+        reading.result["steps"] = {}
+        with self.assertRaisesRegex(RuntimeError, "final: serial fixture failed"):
+            close(ConnectionResetError(10054, "reset"))
+        reading.result["steps"] = {"final": "complete"}
+        write(root / "serial-final.log", "UPG probe 2\nUPG done c736bfe629593c0b-final\n")
+        with self.assertRaisesRegex(RuntimeError, "final: serial fixture failed"):
+            close(ConnectionResetError(10054, "reset"))
 
     def test_redirect_idle_reset_needs_phase_end_evidence(self):
         import struct
@@ -2335,6 +2402,20 @@ class UpgradeTest(unittest.TestCase):
             send.assert_not_called()
             watcher.lookxp(live_page)
             send.assert_called_once_with(47000, "ret", "dvorak")
+
+    def test_xp_wizard_content_ignores_the_resting_pointer(self):
+        from wizard import xp_fnh_content
+        width, height, x, y = 1024, 768, 113, 174
+        rgb = bytearray(range(256)) * (width * height * 3 // 256)
+        base = xp_fnh_content(run_leg.q.Screen(width, height, bytes(rgb)), x, y)
+        pointer = bytearray(rgb)
+        for row in range(384, 404):
+            for col in range(512, 528):
+                pointer[(row * width + col) * 3:(row * width + col) * 3 + 3] = b"\x00\x00\x00"
+        self.assertEqual(base, xp_fnh_content(run_leg.q.Screen(width, height, bytes(pointer)), x, y))
+        moved = bytearray(rgb)
+        moved[(300 * width + 400) * 3] ^= 0xFF
+        self.assertNotEqual(base, xp_fnh_content(run_leg.q.Screen(width, height, bytes(moved)), x, y))
 
     def test_xp_wizard_searches_past_unaligned_panel(self):
         from wizard import XP_FNH_PANEL_ROWS, xp_fnh_panel

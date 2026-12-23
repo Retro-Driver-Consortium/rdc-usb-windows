@@ -1208,7 +1208,7 @@ def record_cut(out, meta, snapshot, downloads, log, folder="record"):
     if version_has_f6(version):
         require_files(*(downloads / name for name in PACK["download_files"](version)))
         PACK["F6"]["check_download_images"](downloads, snapshot, root, PACK["f6_image_names"](version),
-                                          allow_unsigned=meta["sign"] == "None")
+                                          allow_unsigned=meta["sign"] == "None", version=version)
     release = record / "releases" / version
     shutil.copytree(snapshot, release)
     readme = record / "releases/README.md"

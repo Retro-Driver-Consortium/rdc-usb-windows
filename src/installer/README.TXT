@@ -38,9 +38,9 @@ Windows 95 installation, including use of RDCUDI.EXE on Windows 95, is
 planned for a later release.
 
 On Windows 95 the drivers run under rdc-winwdm, which you install first;
-Setup looks for it and installs nothing where it is missing. Run INSTALL
-/console from the top of the package (the window says so and changes
-nothing). Setup stops, changing nothing, where Windows 95's USB supplement
+Setup looks for it and installs nothing where it is missing. The Setup
+window installs there; INSTALL /console from the top of the package does
+the same. Setup stops, changing nothing, where Windows 95's USB supplement
 is installed. Otherwise it puts the INFs of the package's 95 folder in
 the INF\OTHER folder of Windows, copies usbd.sys where Windows has none,
 and installs each USB controller whose box is ticked through Windows' own
@@ -55,6 +55,13 @@ RDCUW95.REC in the Windows folder.
 On Windows 95 OSR2, choose Next and Finish if the Update Device Driver
 Wizard opens for the USB controller before Setup, since cancelling it
 leaves Setup with no controller to install.
+
+On the first release of Windows 95, after the restart, Windows asks for
+the driver of the USB root hub, and later of each new USB device. In the
+New Hardware Found box, leave "Driver from disk provided by hardware
+manufacturer" selected and choose OK. Then type C:\WINDOWS\INF\OTHER
+(the INF\OTHER folder of this Windows) and choose OK. USB does not work
+until the root hub's box is answered.
 
 USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0
 through its own NDIS.

@@ -73,6 +73,8 @@
 # What is documented is taken from docs\using\: the name written out whole,
 # with its case, in any .md or .txt file there. The native NT QEMU
 # startup outputs are checked against their named docs/testing/ page.
+# Setup rows with numeric Minimum and Maximum in docs/using/settings.md
+# must have those bounds, including the first and last values in a list.
 #
 # Not covered yet: settings kept in INI files or in an options string, as the
 # WINusb code keeps them (roadmap task 1.4); that reader arrives with it.
@@ -2578,6 +2580,62 @@ function Test-FlavourSources {
     return $null
 }
 
+function Get-SettingBound([string]$Text) {
+    if ($Text -match '^0x([0-9a-f]+)u?l?$') { return [Convert]::ToInt64($Matches[1], 16) }
+    if ($Text -match '^(0|[1-9][0-9]*)u?l?$') { return [long]$Matches[1] }
+    throw "Cannot read setting bound '$Text'."
+}
+
+function Compare-SetupRanges([string]$Source, [string]$Doc) {
+    # Only tables with Minimum and Maximum columns describe numeric bounds.
+    $bounds = @{}
+    $inRangeTable = $false
+    foreach ($line in ($Doc -split '\r?\n')) {
+        if ($line -notmatch '^\|' -or $line -match '^\| Value \|') {
+            $inRangeTable = $line -match '^\| Value \| What it sets \| Minimum \| Maximum \|'
+        }
+        if ($inRangeTable -and $line -match '^\| \x60(RdcUsb\w+)\x60 \| [^|]*\| \x60(\d+|0x[0-9a-f]+)\x60 \| \x60(\d+|0x[0-9a-f]+)\x60 \|') {
+            $name, $min, $max = $Matches[1], $Matches[2], $Matches[3]
+            $bounds[$name] = @((Get-SettingBound $min), (Get-SettingBound $max))
+        }
+    }
+
+    $table = [regex]::Match($Source, '(?ms)^const INST_VALUE instValues\[\] = \{.*?^\};')
+    if (-not $table.Success) { return 'src/installer/rdcu_inst_core.c: cannot read the instValues table.' }
+    $tokens = Get-CTokens $table.Value
+    $open = 0
+    while ($tokens[$open].T -ne '{') { $open++ }
+    $close = Find-Close $tokens $open
+    foreach ($row in (Split-TopLevel $tokens ($open + 1) ($close - 1))) {
+        if ($row.Count -lt 3 -or $row[0].T -ne '{' -or $row[1].K -ne 'str') { continue }
+        $name = $row[1].V
+        if (-not $bounds.ContainsKey($name)) { continue }
+        # INST_VALUE starts with Name through Choice, then optional Lo and Hi.
+        # A zero Hi uses the extrema of Settable, the list mask.
+        $fields = Split-TopLevel $row 1 ($row.Count - 2)
+        $lo = 0
+        $hi = 0
+        if ($fields.Count -gt 10) {
+            $lo = Get-SettingBound ($fields[9].T -join '')
+            $hi = Get-SettingBound ($fields[10].T -join '')
+        }
+        if ($hi -eq 0) {
+            $mask = Get-SettingBound ($fields[4].T -join '')
+            $choices = @(0..31 | Where-Object { $mask -band (1L -shl $_) })
+            if ($choices.Count -eq 0) {
+                "src/installer/rdcu_inst_core.c: $name has no choices for its documented range."
+                continue
+            }
+            $lo = $choices[0]
+            $hi = $choices[-1]
+        }
+        $min, $max = $bounds[$name]
+        if ($lo -ne $min -or $hi -ne $max) {
+            "src/installer/rdcu_inst_core.c: $name has range $lo..$hi, docs/using/settings.md has $min..$max."
+        }
+    }
+}
+
 $files = Get-SourceFiles $Root
 $failures = New-Object System.Collections.Generic.List[string]
 $docText = New-Object System.Text.StringBuilder
@@ -2648,6 +2706,13 @@ foreach ($rel in $files) {
         [void]$docText.Append($text).Append("`n")
     }
 }
+$setupPath = 'src/installer/rdcu_inst_core.c'
+$settingsPath = 'docs/using/settings.md'
+if ($files -contains $setupPath -and $docFiles.ContainsKey($settingsPath)) {
+    $setup = [System.IO.File]::ReadAllText((Join-Path $Root $setupPath))
+    foreach ($e in (Compare-SetupRanges $setup $docFiles[$settingsPath])) { $failures.Add($e) }
+}
+
 # rdc-usb-core's headers, for their macros: a folder with a core.commit
 # builds against the core's files at that commit, src/wdm against its
 # src/xhci (scripts\build-wdm.ps1), and a name its source spells through one of the

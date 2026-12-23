@@ -105,6 +105,13 @@
 #   USBDRV\audio\<family>\  the pinned function drivers' released Have Disk set:
 #             rdcuaud.inf and rdcuaud.sys, with rdcuaud.cat on nt-x64.
 #             Copy its signed release bytes unchanged.
+#   USBDRV\serial\<family>\  the pinned function drivers' released serial
+#             set (design record 0280): rdcuser9.inf, rdcuser.sys and
+#             rdcusrpd.vxd on 98-me; rdcuser2.inf, rdcuser.sys and
+#             rdcuserc.inf on nt-x86; the same three with rdcuser.cat on
+#             nt-x64, whole or absent by the pinned release's own content (a
+#             release before it has none), its signed bytes unchanged as
+#             audio's. A partial set stops the packaging.
 #   USBDRV\video\98-me\, USBDRV\video\nt-x86\  rdcuvdu.inf and rdcuvdu.sys, the webcam
 #             driver of rdc-usb-function-drivers' design record 0044 (this
 #             repository's design record 0062, section 9.1), from
@@ -889,6 +896,7 @@ function Get-ClassSerialPaths([string]$Family) {
         "95" { "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd" }
         "98-me" { "rdcuser9.inf", "rdcuser.sys", "rdcusrpd.vxd" }
         "nt-x86" { "rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf" }
+        "nt-x64" { "rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat" }
     }
     $names | ForEach-Object { "USBDRV/serial/$Family/$_" }
 }
@@ -897,6 +905,11 @@ function Test-ClassSerialSet([hashtable]$Files, [version]$WindowsVersion, [strin
     $members = @(Get-ClassSerialPaths $Family)
     $count = @($members | Where-Object { $Files.ContainsKey($_) }).Count
     if ($count -eq $members.Count) { return $true }
+    # The 64-bit set came with a later function-driver release than the
+    # version rule below: the pinned release's own content decides, as for
+    # the audio catalog, so a release before it carries none of the four and
+    # a release with it carries all four, at every Windows version.
+    if ($Family -eq "nt-x64") { return ($count -eq 0) }
     if ($WindowsVersion -ge [version]"0.2.0.0") { return $false }
     # Earlier packages carried a pair when the serial row was present.
     return ($count -eq 0 -or ($count -eq 2 -and
@@ -926,7 +939,7 @@ if ($ClassCommit -ne "") {
 
     $classReleaseFiles = Get-ClassReleaseFiles $expectedClass
     $windowsVersion = [version](Get-WindowsVersion $Root)
-    foreach ($family in @("98-me", "nt-x86")) {
+    foreach ($family in @("98-me", "nt-x86", "nt-x64")) {
         if (-not (Test-ClassSerialSet $classReleaseFiles $windowsVersion $family)) {
             $names = (Get-ClassSerialPaths $family | ForEach-Object { Split-Path $_ -Leaf }) -join ", "
             Write-Err "serial/${family}: invalid serial set ($names)"
@@ -1255,7 +1268,7 @@ function Test-DownloadTree {
     $boot = Join-Path $Dir "BOOT"
     try {
         $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
-        $f6Args = @("--package", $Dir, "--root", $Root, "--allow-unsigned")
+        $f6Args = @("--package", $Dir, "--root", $Root, "--allow-unsigned", "--version", (Get-WindowsVersion $Root))
         if ($ReleaseScope -eq "full" -and -not $NoFloppy) { $f6Args += @("--release-scope", "full") }
         & $python -I (Join-Path $PSScriptRoot "check-f6-oem.py") @f6Args | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) { throw "ordinary F6 package check failed" }
@@ -1479,9 +1492,12 @@ function Test-OfferTree([string]$Pkg) {
         }
     }
 
-    # The source table declares the serial set even when the package omits it.
+    # The source table declares the serial set even when the package omits it,
+    # the 64-bit set included, which a function-driver release before it
+    # does not supply.
     foreach ($rel in @((Get-ClassSerialPaths "98-me")
-                       (Get-ClassSerialPaths "nt-x86"))) {
+                       (Get-ClassSerialPaths "nt-x86")
+                       (Get-ClassSerialPaths "nt-x64"))) {
         $declared[$rel] = $true
     }
 
@@ -2313,7 +2329,7 @@ foreach ($fl in $Flavour) {
             Write-Host ("  {0}\{1}  {2} bytes  {3}{4}" -f $fam, $f.Name, $f.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLowerInvariant(), $note)
         }
     }
-    # UAS, gamepad, MIDI and audio retain their pinned x64 signatures.
+    # UAS, gamepad, MIDI, audio and serial retain their pinned x64 signatures.
     # Their shared certificate belongs to USBDRV, outside the family folders;
     # the UAS catalog is in nt-x64\ beside rdcuas.inf.
     $releaseExtras = @(Get-ClassReleaseCertificatePath $classReleaseFiles)

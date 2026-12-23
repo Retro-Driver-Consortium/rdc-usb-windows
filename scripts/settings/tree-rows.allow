@@ -1,0 +1,16 @@
+# What the USB Tree's settings table (src/tree/rdcu_tr_set.c) may differ in from
+# docs/using/settings-download.txt and from what the INF files write
+# (tests/host/stage_tree_settings.py, test_trset). One row per line:
+#   NAME | TAB of the heading, or INF | row, range or default | reason
+RdcUsbResumeKeepBot | TRS_TAB_USB | default | the default differs by Windows version; test_trset checks each (test_keepbot_defaults)
+RdcUsbResumeKeepBot | INF | default | the INFs write each Windows version's own value; test_trset checks each (test_keepbot_inf)
+RdcUsbDisableControllers | TRS_TAB_EHCI | range | a mask of controller types, not a range
+RdcUsbCmTunnelBridge | TRS_TAB_CM | range | text, not a number
+RdcUsbCmTunnelBridge | TRS_TAB_CM | default | text, not a number
+RdcUsbNetWaitSeconds | TRS_TAB_NET | range | the range differs by Windows version (trs_hi)
+RdcUsbNetWaitSeconds | TRS_TAB_NET | default | the default differs by Windows version (trs_legacy_wait)
+RdcUsbEhciSystemOwn | TRS_TAB_EHCI | row | written by the installer, not set by hand; the Tree's reports show it
+RdcUsbXhciUasMapPump | TRS_TAB_USB | row | a test-only input: the Tree's saved report lists it (set_report_inputs), the window and /set do not offer it
+RdcUsbXhciUasMapPump | INF | row | the same
+RdcUsbUasMaxCommands | TRS_TAB_USB | range | the heading gives no range: any positive number caps the commands
+RdcUsbAudioUac3 | INF | default | the Windows 95 and NT 3.1 to 4.0 INFs write 0, later ones 1 (trs_install_def)

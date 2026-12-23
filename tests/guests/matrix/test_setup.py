@@ -59,13 +59,14 @@ class Setup(unittest.TestCase):
     def test_setup_continuation_preserves_overlay_and_uses_separate_logs(self):
         self.rig.cur_leg, self.rig.cold_hub = None, False
         self.rig.disk, self.rig.medium = 'disk.qcow2', 'medium'
-        self.rig.vnc, self.rig.uac1 = 100, None
+        self.rig.vnc, self.rig.capture_port, self.rig.uac1 = 100, 1238, None
         for guest, tag in (('98se', 'setup'), ('98se', 'setup-r1'),
                            ('98se', 'o0'), ('xp', 'setup')):
             with self.subTest(guest=guest, tag=tag):
                 self.rig.a = Mock(guest=guest, cdrom=None)
                 self.rig.p = matrix.run_e0.PROFILES[guest]
                 args = self.rig.qemu_args(tag)
+                self.assertIn('tcp:127.0.0.1:1238,server=on,wait=off', args)
                 self.assertEqual(args[args.index('-action') + 1], 'reboot=shutdown')
                 self.assertIn('if=none,id=hd0,format=qcow2,file=disk.qcow2', args)
                 self.assertIn('if=none,id=md0,format=raw,snapshot=on,file=fat:16:medium', args)
@@ -658,6 +659,8 @@ class CorepinSetup(unittest.TestCase):
         rig = self.rig('2000', Power)
         rig.plan = []
         rig.start = Mock(return_value=Mock(**{'poll.return_value': 0}))
+        rig._stall_proc = rig.start.return_value
+        rig._stall_dumps = 0
         rig.ended = Mock(return_value=True)
         return rig
 

@@ -26,6 +26,7 @@
 #include "rdcu_inst_regstr.h"
 
 #include "rdcu_inst_eng.h"
+#include "rdcu_inst_jrnw.h"
 #include "rdcu_inst_una.h"
 #include "rdcu_inst_w95w.h"
 #include "rdcu_inst_wwdm.h"
@@ -2179,7 +2180,7 @@ static int put_file_checked(const char *from, const char *to, const char *expect
     }
     SetFileAttributesA(tmp, FILE_ATTRIBUTE_NORMAL);   /* read-only from a CD */
     DeleteFileA(tmp);
-    if (!CopyFileA(from, tmp, FALSE)) {
+    if (!inst_jrnw_copy(from, tmp, 0, 0)) {
         DWORD error = GetLastError();
 
         if (expected != NULL) DeleteFileA(tmp);
@@ -3419,6 +3420,7 @@ int inst_w95_run(void)
     int steps = 0;
     int verdict;
     int allOk = 1;
+    int newHub = 0;     /* a USB controller installed that was not ours */
     int i;
     int k;
     DWORD size;
@@ -3742,6 +3744,8 @@ int inst_w95_run(void)
         if (verdict == INST_DI_V_INSTALLED ||
             verdict == INST_DI_V_INSTALLED_RESTART) {
             ops->Changed();
+            newHub |= ctls[i].Ctrl.Type != W95_T_CM &&
+                      ctls[i].Ctrl.Owner != STK_O_OURS;
         } else {
             allOk = 0;
         }
@@ -3849,6 +3853,19 @@ int inst_w95_run(void)
         sums_prune();
         if (!record_write()) {
             return record_failed();
+        }
+        /* A new controller is a change, so the run's end asks for the
+         * restart where this code is plain success as well
+         * (inst_final). */
+        if ((code == INST_EXIT_RESTART || code == INST_EXIT_DONE) &&
+            newHub && ops->FirstRelease) {
+            join(dir, sizeof(dir), winDir, "INF\\OTHER");
+            say("\nAfter the restart, Windows asks for the driver of the USB "
+                "root hub, and later\nof each new USB device. In the New "
+                "Hardware Found box, leave \"Driver from disk\nprovided by "
+                "hardware manufacturer\" selected and choose OK. Then type\n"
+                "%s and choose OK. USB does not work until the root\n"
+                "hub's box is answered.\n", dir);
         }
         return code;
     }

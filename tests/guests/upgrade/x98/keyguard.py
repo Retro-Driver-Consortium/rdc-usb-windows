@@ -87,14 +87,14 @@ FIXTURE = re.compile(
     r"storage device)|x98(?:uas|bot)01)\b", re.I)
 
 
-def ocr(screen, scratch):
+def ocr(screen, scratch, *, timeout=8):
     path = Path(scratch).with_suffix(".ocr.png")
     q.write_png(str(path), without_xp_clock(screen))
     try:
         result = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-File",
              str(Path(__file__).with_name("screen_ocr.ps1")), str(path)],
-            capture_output=True, text=True, encoding="utf-8", timeout=8, check=True)
+            capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=True)
         rows = json.loads(result.stdout)
         return "\n".join(row["text"] for row in rows)
     except (OSError, subprocess.SubprocessError, ValueError):

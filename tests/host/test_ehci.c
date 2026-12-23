@@ -4089,8 +4089,8 @@ static void test_contract_host(void)
     out[RDCU_EHCI_SET_ISO_QUEUE_MS] = 0xA5A5A5A5UL;
     st[RDCU_EHCI_SET_ISO_QUEUE_MS] = RDCU_EHCI_SET_FOUND;
     RdcuEhciStartSettings(values, present, 0x13UL, out, st);
-    CHECK_EQ(RDCU_EHCI_SET_COUNT, 10, "ten contract settings");
-    CHECK_EQ(RDCU_EHCI_SET_VERSION, 5, "contract table version");
+    CHECK_EQ(RDCU_EHCI_SET_COUNT, 12, "twelve contract settings");
+    CHECK_EQ(RDCU_EHCI_SET_VERSION, 6, "contract table version");
     CHECK_EQ(RDCU_EHCI_SET_ISO_QUEUE_MS, 9, "isochronous queue row index");
     CHECK_EQ(out[RDCU_EHCI_SET_ISO_QUEUE_MS], 0, "isochronous queue default");
     CHECK_EQ(st[RDCU_EHCI_SET_ISO_QUEUE_MS], RDCU_EHCI_SET_ABSENT, "isochronous queue absent");
@@ -4107,6 +4107,11 @@ static void test_contract_host(void)
     CHECK_EQ(out[RDCU_EHCI_SET_MAX_BUS], 255UL, "RdcUsbMaxPciBus: no row");
     CHECK_EQ(out[RDCU_EHCI_SET_EXTENDED_TBC], 0, "ETE unused by companions");
     CHECK_EQ(st[RDCU_EHCI_SET_EXTENDED_TBC], RDCU_EHCI_SET_ABSENT, "ETE absent");
+    /* 1 is the listed uPD controllers only (0 off, 2 every controller). */
+    CHECK_EQ(out[RDCU_EHCI_SET_PACKET_ALIGN], 1, "PacketAlign default");
+    CHECK_EQ(st[RDCU_EHCI_SET_PACKET_ALIGN], RDCU_EHCI_SET_ABSENT, "PacketAlign absent");
+    CHECK_EQ(out[RDCU_EHCI_SET_DOORBELL_READBACK], 1, "DoorbellReadback default");
+    CHECK_EQ(st[RDCU_EHCI_SET_DOORBELL_READBACK], RDCU_EHCI_SET_ABSENT, "DoorbellReadback absent");
     CHECK_EQ(out[RDCU_EHCI_SET_SMBUS], 0x13UL, "the SMBus answer given");
     CHECK_EQ(st[RDCU_EHCI_SET_SMBUS], RDCU_EHCI_SET_FOUND, "an answer: found");
     RdcuEhciStartSettings(values, present, 0xFFUL, out, st);

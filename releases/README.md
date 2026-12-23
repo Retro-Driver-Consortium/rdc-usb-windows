@@ -1892,3 +1892,225 @@ Compared with snapshot 0.1.9.0: 14 unchanged, 3 added, 0 removed, 171 changed.
 | `tools/rdcutree/RDCUTR32.EXE` | 856064 | `5059f286d9342c125d2e40fe7aab693e2340a9162f137332905ce81317985722` |
 | `tools/rdcutree/RDCUTR64.EXE` | 1163776 | `937b6a4dbfbed0882ecfb1ab5a69b72f9ae78bb7b3bedc6dc78fed0a22f4a87e` |
 | `tools/rdcutree/README.TXT` | 39517 | `88dd3e1bf06cec37dd2999de1a2e7a93a1ea03f735378a7cde4d9713bd1d6769` |
+
+## Release 0.2.1.0
+
+[releases/0.2.1.0/](0.2.1.0/) holds the exact files from the base download.
+
+- Release source (rdc-usb-windows) is commit `bac588f91215486d120b1ce9c231df546e00a64f`.
+- Release scope is `noboot`.
+- rdc-usb-core (xHCI) is pinned at `384fe29857b0481a8c11cacc806fd5dfe1df81b3`.
+- rdc-usb-core (EHCI) is pinned at `384fe29857b0481a8c11cacc806fd5dfe1df81b3`.
+- rdc-usb-function-drivers is pinned at `db1a4ad4148dc651d31402dedc5dcb33316259f4`.
+
+GATES ACCEPTED WITH EXCEPTIONS.
+
+The guest gates ran on the signed download (SHA-256 `2d5a04aff19da561b5ea1873958719b2061878ac086a9c145063ec5e524d72ea`). The Windows ME leg `me-uas` did not pass on it, and the maintainers released without that pass. Several other legs passed only on a rerun. Windows 95 OSR2 with a USB serial adapter can stop during start-up (issue 0115), as with 0.2.0.0.
+
+Install legs of the download, with every exception and rerun: [docs/testing/release-install-0.2.1.0.md](../docs/testing/release-install-0.2.1.0.md).
+
+Windows x64 signing certificate thumbprint `72631CD4C2BBFE8D2B9DC2128ED4F7147C363C55`.
+
+| Download | Bytes | SHA-256 |
+|---|---:|---|
+| `rdc-usb-windows-0.2.1.0.zip` | 14760065 | `2d5a04aff19da561b5ea1873958719b2061878ac086a9c145063ec5e524d72ea` |
+| `rdc-usb-f6-2kxp-x86-0.2.1.0.img` | 1474560 | `09338d1665a16da3d3728f06bbd65fbcfbc80c66d2b0374af8b4d090ca64a2cf` |
+| `rdc-usb-f6-xp-x64-0.2.1.0.img` | 1474560 | `76df2ddb5fef2e7a3ca72130e446a8d8d172cd716b0e1106882cc466f8e008ea` |
+
+Compared with snapshot 0.2.0.0: 14 unchanged, 4 added, 0 removed, 174 changed.
+
+| Path | Bytes | SHA-256 |
+|---|---:|---|
+| `95/RDCUPFW.VXD` | 13469 | `5699c789e733146cbb41aa23923eb657e01c01ee1357686d1453e70fa2733971` |
+| `95/cm/rdcucm.sys` | 705499 | `413fd56b7c24058bcf4bc8d3f7715f6c74475377f543bd1c0a68ec5d80d5b1a2` |
+| `95/cm/rdcucmw.inf` | 9812 | `1645418de9e50613e9d059c85f371df823b8fb08acce4c3fa2ef81056424e104` |
+| `95/cm/tbnet/rdcun95.inf` | 1107 | `46e2f97aafa91f08519d56c513a521b8965670aadd73f1869d8903d05b57eb62` |
+| `95/cm/tbnet/rdcun95.sys` | 16896 | `4cb9f5db6b50ad280b07c4c2e136c45782f9e75bfb6ab17f5d313fe0d3b11159` |
+| `95/rdcuehci.sys` | 281101 | `39a537d4564cbccdf31ba490b7199763c4e25a509b32ef70c28692a728f7a210` |
+| `95/rdcuehcw.inf` | 7620 | `9e14d320e586540d3b596c538416d9c25ae573e325745820b3d3029f9370706c` |
+| `95/rdcumsc.sys` | 260224 | `91ad9bba19ef0bad22d7ec96aabc058949885ec11101e932266fadce1d77db47` |
+| `95/rdcumscw.inf` | 4744 | `4ee8a79ca7c8c555093bcfeb837699b7449bd07d45e7801df004539078ae3c63` |
+| `95/rdcumsio.pdr` | 15251 | `b63fece66f1a679bddb8c5ec62981489a9ae853df675c491d012de61491d8d18` |
+| `95/rdcumsiw.inf` | 1114 | `d891c82ee9ec338fade15161e5ad4df9080b5887de2b79d4aeebe025bf9ca153` |
+| `95/rdcupg.dll` | 8544 | `f87bc68fa3e044ce7a84229ee189c327a8ff30c81e0770b26274ff82e3689f3f` |
+| `95/rdcuusbd.sys` | 7168 | `6c0c751ca72f2a000e511bab6fe3f6e98545863787a27500b1e62848be52bd71` |
+| `95/rdcuxhci.sys` | 644253 | `3351d463feea6affceac69f8b48da37004f04284ed7e0ac147ce29168444be9b` |
+| `95/rdcuxhcw.inf` | 26924 | `e2053023bdfc17998214bc305481e323318470fbd9ebf6d1317dee7d4789eac1` |
+| `98-me/RDCUMSBT.TXT` | 392 | `6dddb96a80c71cbd374778e11dfbc1a888f1f894d1810d8a6e87e2d7feebe676` |
+| `98-me/cm/RDCUPFW.VXD` | 13469 | `5699c789e733146cbb41aa23923eb657e01c01ee1357686d1453e70fa2733971` |
+| `98-me/cm/rdcucm.inf` | 17593 | `f80c481839901b71207aef062748806b2c6097334bd68e1224ea2289eb2c202e` |
+| `98-me/cm/rdcucm.sys` | 705499 | `413fd56b7c24058bcf4bc8d3f7715f6c74475377f543bd1c0a68ec5d80d5b1a2` |
+| `98-me/cm/tbnet/rdcunet.inf` | 5624 | `78887fe871a5c784bd7deb14216fda7b847b4784c1c962e8006fa3b7468dfbc8` |
+| `98-me/cm/tbnet/rdcunet.sys` | 23212 | `a6cc120b6a2fc70354b9deae92acb34deaf1fa99e40bc8a18c0a604e17b4aec0` |
+| `98-me/fe/rdcuxhci.inf` | 49132 | `cd45ef4e7d73722b8690417c7315cbbcf648653572915c0d297c7d0ddc3f570c` |
+| `98-me/rdcuas.inf` | 5968 | `07b13fe261b77b285594d27bee76261c45a9fe3ee34463a30504677824e4b912` |
+| `98-me/rdcuas.sys` | 195296 | `d6b6fc71059ae9b139c06eedcc3896af8be1a3c4247144b2ba89abf0b5dfc670` |
+| `98-me/rdcuasio.inf` | 2089 | `252603a0b753c4ad2fff2dc3e5471b9a3c093b88aac8f6f27d8bc0c995f28284` |
+| `98-me/rdcuasio.pdr` | 7849 | `ede839b20987085aa4e397c69b8e5697a60f59e7ab4a7462bf0834b1beecc222` |
+| `98-me/rdcuehci.inf` | 7527 | `26769245dc5a74033be3efa6a140426e63de2a2bc0b1a7595ad97748f5b2696c` |
+| `98-me/rdcuehci.sys` | 281101 | `39a537d4564cbccdf31ba490b7199763c4e25a509b32ef70c28692a728f7a210` |
+| `98-me/rdcumsc.inf` | 3899 | `0fe152b4362a11cdb8ebba2b8348e7d8ca80cb40667156b51c5ab7e6781920cb` |
+| `98-me/rdcumsc.sys` | 260224 | `19e0a3d629fb1a96ca6af310b6bbf737352cccb82923d037a513e3aed293fdf3` |
+| `98-me/rdcumsio.inf` | 2004 | `e3dceed218c0387ad7a00a565a0f08663f288dc6012501fb44f5451448a66fae` |
+| `98-me/rdcumsio.pdr` | 15251 | `b63fece66f1a679bddb8c5ec62981489a9ae853df675c491d012de61491d8d18` |
+| `98-me/rdcuxhci.inf` | 49617 | `e25a10cf4a84546603976d51e337188424810aab756fd05321c272abf34f1b96` |
+| `98-me/rdcuxhci.sys` | 644253 | `3351d463feea6affceac69f8b48da37004f04284ed7e0ac147ce29168444be9b` |
+| `INSTALL.BAT` | 5077 | `19c99f898903497b43707fc8ef01c0107eaf6d86f8143acb486a83fe45525e61` |
+| `INTEGRATE.TXT` | 11675 | `c7a9564ad4f59bae08cd54356431b418a27c413400e017ab53cb6001dd0fcfe3` |
+| `LICENSE` | 18431 | `189b1af95d661151e054cea10c91b3d754e4de4d3fecfb074c1fb29476f7167b` |
+| `LICENSE-docs.md` | 2752 | `0d80b1bc69363ea26a544b8f0b0d46539b90ffbd50894b098358381ee59968a1` |
+| `SETTINGS.TXT` | 38639 | `7002122427aa402ef95da103a1a44357d65641067a1a8654d82f084187895406` |
+| `SETUP.EXE` | 78336 | `25c0e76a1887ad5441c98d1b930d4b7834d418049b9c59f050ee04986f279fbf` |
+| `SHA256.TXT` | 17827 | `945da873e7ca727c44c346907efb1c0fd611098ab1b453862c01cd7eac707f4f` |
+| `USBDRV/audio/95/rdcuau95.inf` | 1085 | `5f19758070bd5cb4220cbae80eb1047d8a35934dc8b2e6c1d81ac5a264e0178f` |
+| `USBDRV/audio/95/rdcuaud.sys` | 134848 | `e398ee5f982b96ff4189a4c62d4387c0f15c3c6eaa50e7c64e973b44a0fc4e8f` |
+| `USBDRV/audio/98-me/rdcuaud.inf` | 11763 | `ca78bceb30299bf1d225e9254579c138e20156b6846d023f4d8630d61a576b4c` |
+| `USBDRV/audio/98-me/rdcuaud.sys` | 134848 | `af7d8069806af515e4c06d35078dd68e9c70dc6c7797f3f174f36b29f6e4757a` |
+| `USBDRV/audio/nt-x64/rdcuaud.cat` | 2377 | `787fbd1e2b3bf9ef8243a852b2d9aaa4e469b2a24e849ae8725429faa72a7d3b` |
+| `USBDRV/audio/nt-x64/rdcuaud.inf` | 11763 | `ca78bceb30299bf1d225e9254579c138e20156b6846d023f4d8630d61a576b4c` |
+| `USBDRV/audio/nt-x64/rdcuaud.sys` | 173128 | `50b24c67fcf50903565fa250ffd5ddae847cc08242cf2e482ab872b9d52e28fe` |
+| `USBDRV/audio/nt-x86/rdcuaud.inf` | 11763 | `ca78bceb30299bf1d225e9254579c138e20156b6846d023f4d8630d61a576b4c` |
+| `USBDRV/audio/nt-x86/rdcuaud.sys` | 134848 | `af7d8069806af515e4c06d35078dd68e9c70dc6c7797f3f174f36b29f6e4757a` |
+| `USBDRV/audio/nt3-4/rdcuaud.sys` | 134848 | `e398ee5f982b96ff4189a4c62d4387c0f15c3c6eaa50e7c64e973b44a0fc4e8f` |
+| `USBDRV/audio/nt3-4/rdcuauwn.inf` | 1074 | `49220ce7b8d6fad64791c72ee2eb0eed4730febf46e19d13304fa6a407cf44f7` |
+| `USBDRV/cdc/nt-x64/rdcucdc.inf` | 9625 | `5377dc0946afa48590dcc6ddab2c76ca4d243f3646e0f2a1e459b1871272066f` |
+| `USBDRV/cdc/nt-x86/rdcucdc.inf` | 9625 | `5377dc0946afa48590dcc6ddab2c76ca4d243f3646e0f2a1e459b1871272066f` |
+| `USBDRV/cdc/nt-x86/rdcucdcm.inf` | 8450 | `6c2018d0a285b45536bf73f304ee7e3d186e3496c80d426416031752a59c469a` |
+| `USBDRV/floppy/98-me/rdcuflp9.inf` | 1332 | `37872c8afe32607ce0a760128c9fbc4bbb8906b1c7f59f2f2a2ab67ff549b390` |
+| `USBDRV/floppy/98-me/rdcuflpm.inf` | 1240 | `9a4392b6769dc0dd0b268b11f84cab59e46530894bfaf8d0c7969f93209cd7d8` |
+| `USBDRV/gamepad/98-me/rdcupad.sys` | 27136 | `16d41b68695854cfb10d14193e4f04fb98323a384584bc94a933ab1db1363c9a` |
+| `USBDRV/gamepad/98-me/rdcupad9.inf` | 11079 | `0ce7bfa7b6ce8ca5b37a46b822c6523dc1e1195783666c8c357b38b54c3e10d1` |
+| `USBDRV/gamepad/nt-x64/rdcupad.cat` | 2379 | `71fbdf2e1227ce3e1531d4c7396be64d02591e3dee863c8a63afa8671b18a8e7` |
+| `USBDRV/gamepad/nt-x64/rdcupad.sys` | 36936 | `2061e184d781c5886ffb0d48a96b351e45b59f3a0aa4a338f27aea49a2fb3663` |
+| `USBDRV/gamepad/nt-x64/rdcupadx.inf` | 7889 | `3432ae4a92dc0170750b4a390411f29ac2bfd46143b50585ef7bf685cafa33d9` |
+| `USBDRV/gamepad/nt-x86/rdcupad.sys` | 27136 | `16d41b68695854cfb10d14193e4f04fb98323a384584bc94a933ab1db1363c9a` |
+| `USBDRV/gamepad/nt-x86/rdcupad2.inf` | 11063 | `f3ac6452a08f251c3f79cdebedd81abcb59fdcced6e91b2a653a34da8b0a62bd` |
+| `USBDRV/gamepad/nt-x86/rdcupadx.inf` | 7889 | `3432ae4a92dc0170750b4a390411f29ac2bfd46143b50585ef7bf685cafa33d9` |
+| `USBDRV/hid/95/hidclass.sys` | 58912 | `b2a6b8647fd4feb3f042e2077a40377e4406bcb9fdeddfc1fbbc58229052932f` |
+| `USBDRV/hid/95/rdcuhdu.inf` | 3624 | `b8994fa47839cccddcd255015d7dd77e151cb2d44ae554c8657ba0f1e760d07c` |
+| `USBDRV/hid/95/rdcuhdu.sys` | 57088 | `4fe42a47bff68f05043fbc01ebe5b71885cc25b3f0cb1050625b53147371b387` |
+| `USBDRV/hid/nt3-4/hidclass.sys` | 58912 | `b2a6b8647fd4feb3f042e2077a40377e4406bcb9fdeddfc1fbbc58229052932f` |
+| `USBDRV/hid/nt3-4/rdcuhdu.inf` | 3624 | `b8994fa47839cccddcd255015d7dd77e151cb2d44ae554c8657ba0f1e760d07c` |
+| `USBDRV/hid/nt3-4/rdcuhdu.sys` | 57088 | `4fe42a47bff68f05043fbc01ebe5b71885cc25b3f0cb1050625b53147371b387` |
+| `USBDRV/midi/95/rdcumd95.inf` | 642 | `54207cae3cbd0572b23a01f011e53524a5db3a2f268a9b9eae193d6bfaeb9f45` |
+| `USBDRV/midi/95/rdcumidi.sys` | 58944 | `fd06842c242300db0e4d0dc1ec1ed37c3c03a0afba96bcecefccb43a6f3bf157` |
+| `USBDRV/midi/98-me/rdcumidi.inf` | 5356 | `129da5885eea442c868ef7d3f4d1f8cca100555da7ad58299f23381a8d3e42f2` |
+| `USBDRV/midi/98-me/rdcumidi.sys` | 58944 | `ac049ecfe14504582a9f034b9a3e86e10dd526179b93396dd993d3d068b667f0` |
+| `USBDRV/midi/nt-x64/rdcumidi.cat` | 2381 | `36feec8437af8b2ff8cc976ac9586e1c28a6ec087b268a3a44be8c7bd7864604` |
+| `USBDRV/midi/nt-x64/rdcumidi.inf` | 5356 | `129da5885eea442c868ef7d3f4d1f8cca100555da7ad58299f23381a8d3e42f2` |
+| `USBDRV/midi/nt-x64/rdcumidi.sys` | 71752 | `6f35fb542ee73ba3467d3102e410ffb613afe273c1bc2f4239b9bf3b600d221c` |
+| `USBDRV/midi/nt-x86/rdcumidi.inf` | 5356 | `129da5885eea442c868ef7d3f4d1f8cca100555da7ad58299f23381a8d3e42f2` |
+| `USBDRV/midi/nt-x86/rdcumidi.sys` | 58944 | `ac049ecfe14504582a9f034b9a3e86e10dd526179b93396dd993d3d068b667f0` |
+| `USBDRV/midi/nt3-4/rdcumdwn.inf` | 686 | `89d2d9e6285fba213c5dc549143980a0ebfe2c83772dca2bc43f3e25868cb2e4` |
+| `USBDRV/midi/nt3-4/rdcumidi.sys` | 58944 | `fd06842c242300db0e4d0dc1ec1ed37c3c03a0afba96bcecefccb43a6f3bf157` |
+| `USBDRV/network/nt-x64/rdcurnds.inf` | 2873 | `008b534ae8d061587b26e9d201d0352dcfdac2c6426828f3b1d12e8d605357bc` |
+| `USBDRV/network/nt-x86/rdcurnds.inf` | 2873 | `008b534ae8d061587b26e9d201d0352dcfdac2c6426828f3b1d12e8d605357bc` |
+| `USBDRV/printer/95/rdcuprmn.dll` | 28672 | `02ca2b07118aa451d7c9e018ace5dbc6648b486bfe778b02bdee470cfe86437d` |
+| `USBDRV/printer/95/rdcuprn.sys` | 48000 | `ebe4910b482f6dd1793034d196f564441c8d5d5a3c713efa9df50833ff6bb02c` |
+| `USBDRV/printer/95/rdcuprnw.inf` | 1348 | `1e55233bfc94d2fc06931d0da85d946f7f4d6212ba31a278306afcb6fac27d91` |
+| `USBDRV/printer/98-me/rdcuprmn.dll` | 28672 | `fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1` |
+| `USBDRV/printer/98-me/rdcuprn.inf` | 2655 | `b1df8c358ec6a14bfe2e2dd1d15b24bda96b7ee1e78ab9fdcc19a85a603cc060` |
+| `USBDRV/printer/98-me/rdcuprn.sys` | 48000 | `066d19388b72aa6542a40c398f9a96cd348d8667d98fedaa83d9f19acfef33c3` |
+| `USBDRV/printer/98-me/rdcuprnm.inf` | 1114 | `40d9fc1f1b254fc4de87e060032b46942e8b94a38c5ee29e3738f344337cb83b` |
+| `USBDRV/printer/nt3-4/rdcuprmn.dll` | 28672 | `02ca2b07118aa451d7c9e018ace5dbc6648b486bfe778b02bdee470cfe86437d` |
+| `USBDRV/printer/nt3-4/rdcuprn.sys` | 48000 | `ebe4910b482f6dd1793034d196f564441c8d5d5a3c713efa9df50833ff6bb02c` |
+| `USBDRV/printer/nt3-4/rdcuprnw.inf` | 1348 | `1e55233bfc94d2fc06931d0da85d946f7f4d6212ba31a278306afcb6fac27d91` |
+| `USBDRV/ptp/98-me/rdcuptpm.inf` | 1965 | `056c68efa6e560486690058d03faed49eae2abe40d07d8234d001ff8d145c08f` |
+| `USBDRV/rdc-usb-function-drivers.cer` | 936 | `f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904` |
+| `USBDRV/serial/95/rdcuser.sys` | 127840 | `6d0f62ef0dee02c362d636cb7a7f0974eca840e0b239b39d62d25d3703641559` |
+| `USBDRV/serial/95/rdcuserw.inf` | 10152 | `70a37cb0b4fd7453ed8d9483aed663012e9601e1ab168d472a132fcf8646445b` |
+| `USBDRV/serial/95/rdcusrpd.vxd` | 6821 | `56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127` |
+| `USBDRV/serial/98-me/rdcuser.sys` | 127840 | `2cbd081f5d6ab7fff6c6a8861110422114239c7d347e34eab37607ec9dae89b9` |
+| `USBDRV/serial/98-me/rdcuser9.inf` | 15072 | `405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a` |
+| `USBDRV/serial/98-me/rdcusrpd.vxd` | 6821 | `56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127` |
+| `USBDRV/serial/nt-x64/rdcuser.cat` | 2703 | `ad0bfcc8a468b34e1e1fa4160266ed28102827833d2230853f88ca22bfb9a202` |
+| `USBDRV/serial/nt-x64/rdcuser.sys` | 142920 | `7df0137ce3529c1154b17fd576035c08e6743c6d7af32dd6b8070c425bc5c1d1` |
+| `USBDRV/serial/nt-x64/rdcuser2.inf` | 3404 | `8ac59dc1d5cdffe07623d06d7dc476cd2f91dd8877a727e8e476629d5458d55e` |
+| `USBDRV/serial/nt-x64/rdcuserc.inf` | 1602 | `6b7277074f8b5cf64ad6b148402f8cc83744a9ddb1a1583d738acaf18a15429b` |
+| `USBDRV/serial/nt-x86/rdcuser.sys` | 127840 | `2cbd081f5d6ab7fff6c6a8861110422114239c7d347e34eab37607ec9dae89b9` |
+| `USBDRV/serial/nt-x86/rdcuser2.inf` | 3404 | `8ac59dc1d5cdffe07623d06d7dc476cd2f91dd8877a727e8e476629d5458d55e` |
+| `USBDRV/serial/nt-x86/rdcuserc.inf` | 1602 | `6b7277074f8b5cf64ad6b148402f8cc83744a9ddb1a1583d738acaf18a15429b` |
+| `USBDRV/serial/nt3-4/rdcuser.sys` | 127840 | `6d0f62ef0dee02c362d636cb7a7f0974eca840e0b239b39d62d25d3703641559` |
+| `USBDRV/serial/nt3-4/rdcuserw.inf` | 10200 | `0897ac350396ecf2d69da32f79ad4f83914800b431c825adaeb619d64d772e25` |
+| `USBDRV/storage/98-me/rdcumsc.sys` | 260224 | `19e0a3d629fb1a96ca6af310b6bbf737352cccb82923d037a513e3aed293fdf3` |
+| `USBDRV/storage/98-me/rdcurtsm.inf` | 2692 | `2f1676055a247c5cc7ab545031dbc9378577bac34cae25a4f5d1dfb55f8160a7` |
+| `USBDRV/test/uac1/98-me/README.TXT` | 1330 | `7a6ee9402a5f10010a28c92a88599a5fd7bb9ec3bf2fbb9151b38134553f006c` |
+| `USBDRV/test/uac1/98-me/rdcuuac1.inf` | 4085 | `315ba8502235b3f652427b11f76ce81a6fc254256ba3ce3740d478744d2f3dd0` |
+| `USBDRV/test/uac1/98-me/rdcuuac1.sys` | 68928 | `57c6b2f855ce4af976bcf11c34d747d5b4052cde9600eab7e3550a629bb9f439` |
+| `USBDRV/video/98-me/rdcucam.exe` | 28672 | `d219a314059d7942003bd05bd742b754369490408fe28498f1cb36212d7050b8` |
+| `USBDRV/video/98-me/rdcuvdu.inf` | 4464 | `84c6f7bfbcd056928e9c4ac2d23f11622c8f088fda47f88c612fa1f69cef9b19` |
+| `USBDRV/video/98-me/rdcuvdu.sys` | 66016 | `39f156348d79a62682d32d65e1f035151f8374ab6d2b48fe05d04b40d4d5a4c9` |
+| `USBDRV/video/nt-x86/rdcucam.exe` | 28672 | `d219a314059d7942003bd05bd742b754369490408fe28498f1cb36212d7050b8` |
+| `USBDRV/video/nt-x86/rdcuvdu.inf` | 4464 | `84c6f7bfbcd056928e9c4ac2d23f11622c8f088fda47f88c612fa1f69cef9b19` |
+| `USBDRV/video/nt-x86/rdcuvdu.sys` | 66016 | `39f156348d79a62682d32d65e1f035151f8374ab6d2b48fe05d04b40d4d5a4c9` |
+| `nt-x64/cm/rdcucm.cat` | 2358 | `48a6a5a3ae84a813fd825e470fb0f62f1f82af25987c91b0928a898cc00fc375` |
+| `nt-x64/cm/rdcucm.inf` | 13286 | `2fd3e3293475527be82b14cc3fc7bbb31bc0ee20e9bb42101806352078966816` |
+| `nt-x64/cm/rdcucm.sys` | 727096 | `f87400386a8d0e421954f8c15c47d6633ff0f1201ceaf3b5490bc52078ef380e` |
+| `nt-x64/cm/rdcucmf.cat` | 2360 | `d7d7dce3a0d32277ef244dd6c92918035b5f432c7f8e4461cc628c525f49508e` |
+| `nt-x64/cm/rdcucmf.inx` | 10499 | `7ab7ca8d612ca66c4e758f75a6ac9e2b284c8959329309e7420cb2942c9ed03e` |
+| `nt-x64/cm/tbnet/rdcunet.cat` | 2694 | `5a6f54e913023e042da87e7e63fcf49e33749fad23817a80b1e92af3324564a4` |
+| `nt-x64/cm/tbnet/rdcunet.inf` | 3679 | `72db76e3ece87812e19ec28c4fa7a1bc234564f9093b7672cb85a52ad033eae7` |
+| `nt-x64/cm/tbnet/rdcunet.sys` | 25144 | `d984bcd929706f373cae4196e095f969aeff060aa7c34b8de57311094e28d962` |
+| `nt-x64/cm/tbnet/rdcunet6.sys` | 25144 | `ac250fa0443ddcdc3fea054328f596bef8f315ec5d9b1b42cdd5c323a84fd6e3` |
+| `nt-x64/rdcuas.cat` | 2373 | `8d5ae3aa665517e2dcc7b1dca83d36439d420f648fcd2cdf690b2bdfdf8237ed` |
+| `nt-x64/rdcuas.inf` | 5968 | `07b13fe261b77b285594d27bee76261c45a9fe3ee34463a30504677824e4b912` |
+| `nt-x64/rdcuas.sys` | 144968 | `4258f5c6fa29bd5a4954aad9a86119d5c8c1f5dc86f952de5467ef67963da382` |
+| `nt-x64/rdcuflpn.inf` | 1291 | `4498f0e6c29e5ce926a66338e7900e3f9d040f3f485a8a8ce997c14ed8ed49dc` |
+| `nt-x64/rdcutest.cer` | 926 | `c7b3709529cb8defea354bed49969bb1df6928ad1e128662eb40e70c262b0fff` |
+| `nt-x64/rdcuxhci.cat` | 2366 | `f14dd5405d928c52e126e1121323f29c37ec17a3c239ab86099c48e6ea16fb33` |
+| `nt-x64/rdcuxhci.inf` | 12698 | `99869b44a31a4077344e041c9e442661377602e290518dbd32454946c91d996e` |
+| `nt-x64/rdcuxhci.sys` | 727096 | `ce165441d5b8097fb61d637c35fb7bbabb62c86a80cefadcd189546a75f2eb5d` |
+| `nt-x64/txtsetup.oem` | 2646 | `1b222a7e42a6a9a5c25e9b7b293b66701c14f06957a32de4c76333bac1bac8d0` |
+| `nt-x86/cm/RDCUPFW.SYS` | 13564 | `422591aea09089ffbb94455bdd97f7eb11835ab7013062a2c61a394aa2de15ba` |
+| `nt-x86/cm/rdcucm.inf` | 17593 | `f80c481839901b71207aef062748806b2c6097334bd68e1224ea2289eb2c202e` |
+| `nt-x86/cm/rdcucm.sys` | 705499 | `413fd56b7c24058bcf4bc8d3f7715f6c74475377f543bd1c0a68ec5d80d5b1a2` |
+| `nt-x86/cm/rdcucmf.inx` | 11569 | `0c66b28431921d072c54352c89fe43df66dde1b99869f8f6270493d18dd43932` |
+| `nt-x86/cm/rdcuhlpr.sys` | 6912 | `ec4f08834f9093a0fb2b944a54e47ca466ea0f0c143be62480dfe7096058bd67` |
+| `nt-x86/cm/tbnet/rdcunet.inf` | 5624 | `78887fe871a5c784bd7deb14216fda7b847b4784c1c962e8006fa3b7468dfbc8` |
+| `nt-x86/cm/tbnet/rdcunet.sys` | 23212 | `a6cc120b6a2fc70354b9deae92acb34deaf1fa99e40bc8a18c0a604e17b4aec0` |
+| `nt-x86/cm/tbnet/rdcunet6.sys` | 18432 | `a4fd58f19abaa1870e3d7f02c9d9d5901f7cb7a15b5795879e281060fb732f0d` |
+| `nt-x86/rdcuas.inf` | 5968 | `07b13fe261b77b285594d27bee76261c45a9fe3ee34463a30504677824e4b912` |
+| `nt-x86/rdcuas.sys` | 195296 | `d6b6fc71059ae9b139c06eedcc3896af8be1a3c4247144b2ba89abf0b5dfc670` |
+| `nt-x86/rdcuehci.inf` | 7527 | `26769245dc5a74033be3efa6a140426e63de2a2bc0b1a7595ad97748f5b2696c` |
+| `nt-x86/rdcuehci.sys` | 281101 | `39a537d4564cbccdf31ba490b7199763c4e25a509b32ef70c28692a728f7a210` |
+| `nt-x86/rdcuflpn.inf` | 1291 | `4498f0e6c29e5ce926a66338e7900e3f9d040f3f485a8a8ce997c14ed8ed49dc` |
+| `nt-x86/rdcuhlpr.sys` | 6912 | `ec4f08834f9093a0fb2b944a54e47ca466ea0f0c143be62480dfe7096058bd67` |
+| `nt-x86/rdcuxhci.inf` | 49617 | `e25a10cf4a84546603976d51e337188424810aab756fd05321c272abf34f1b96` |
+| `nt-x86/rdcuxhci.sys` | 644253 | `3351d463feea6affceac69f8b48da37004f04284ed7e0ac147ce29168444be9b` |
+| `nt-x86/txtsetup.oem` | 7275 | `1a67558cb5bd44270f57dfbe8ab084340251e6e94d19346bc276000757eea410` |
+| `nt3-4/cm/rdcucm.sys` | 705499 | `413fd56b7c24058bcf4bc8d3f7715f6c74475377f543bd1c0a68ec5d80d5b1a2` |
+| `nt3-4/cm/rdcucmf.inx` | 11569 | `0c66b28431921d072c54352c89fe43df66dde1b99869f8f6270493d18dd43932` |
+| `nt3-4/cm/rdcucmw.inf` | 9812 | `1645418de9e50613e9d059c85f371df823b8fb08acce4c3fa2ef81056424e104` |
+| `nt3-4/cm/tbnet/nt31/oemsetup.inf` | 15025 | `3f16dc43e83e979167933b2c9a43cf4d65949fb220a44e993b6d27350bb479b9` |
+| `nt3-4/cm/tbnet/nt31/rdcun31.sys` | 19580 | `a81be88e4424e0b43352809292ea482b1a21a46e07e9abfa8e614fc633c7d47f` |
+| `nt3-4/cm/tbnet/oemsetup.inf` | 12957 | `1682c5a68c0a65c1de49901ea85af0586dc2eafc21264fd10c07b9c1ac8c4230` |
+| `nt3-4/cm/tbnet/rdcunet.sys` | 17920 | `951142dd7b09252ab41e383f6989981b6936a47f795cbe88e50c5648541c8e23` |
+| `nt3-4/rdcuehci.sys` | 281101 | `39a537d4564cbccdf31ba490b7199763c4e25a509b32ef70c28692a728f7a210` |
+| `nt3-4/rdcuehcw.inf` | 7620 | `9e14d320e586540d3b596c538416d9c25ae573e325745820b3d3029f9370706c` |
+| `nt3-4/rdcumsc.sys` | 260224 | `91ad9bba19ef0bad22d7ec96aabc058949885ec11101e932266fadce1d77db47` |
+| `nt3-4/rdcumscw.inf` | 4744 | `4ee8a79ca7c8c555093bcfeb837699b7449bd07d45e7801df004539078ae3c63` |
+| `nt3-4/rdcuusbd.sys` | 7168 | `6c0c751ca72f2a000e511bab6fe3f6e98545863787a27500b1e62848be52bd71` |
+| `nt3-4/rdcuxhci.sys` | 644253 | `3351d463feea6affceac69f8b48da37004f04284ed7e0ac147ce29168444be9b` |
+| `nt3-4/rdcuxhcw.inf` | 26924 | `e2053023bdfc17998214bc305481e323318470fbd9ebf6d1317dee7d4789eac1` |
+| `readme.txt` | 29798 | `7ccb878d1bf921631683e4c4162632536d2bb6838f6f4e2fefb02899644df537` |
+| `tools/rdcuinst/RDCUDI.EXE` | 19574 | `d929cd5fa1b303011766c29824e0e9a8457b2babd2707f8ad6916fd8db6342cc` |
+| `tools/rdcuinst/RDCUFIN.EXE` | 708608 | `2a83f3d7e63251b7b049985b52f664b8ca42441ab9ce5ecd4f907d1eb82b2dc5` |
+| `tools/rdcuinst/RDCUFN64.EXE` | 1081344 | `ebaa40a034270dab9ccb2cb75058000b4c0b4542bbbbb3f81d24a3586d9ee0b5` |
+| `tools/rdcuinst/RDCUIN64.EXE` | 1831936 | `4da37a89480a8ba8593195b505be8a3faa3e8fac2ba0e3a11d9a88aacc1bf71b` |
+| `tools/rdcuinst/RDCUINST.EXE` | 1166848 | `4d01d94fe78ff5d2475ff1b7e4b43181293b4031ad9d3b1ba58d79dec6b9ad46` |
+| `tools/rdcuinst/RDCUSC64.EXE` | 1800192 | `5ba0374c7b7ecd4c7b1403c0164561f002cf1fa3ab5c765862f05ad928112509` |
+| `tools/rdcuinst/RDCUSCR.EXE` | 1145344 | `9f3bbe612d318172f6c8ee6f564987e9d21bec64b98df0aaf660d0fc037de6d3` |
+| `tools/rdcuinst/RDCUWIZ.EXE` | 1286144 | `4018adf9615dc2ac444d1a9b6e79d53145d3b0d049239d93e8bebc9d02b85eee` |
+| `tools/rdcuinst/RDCUWZ31.EXE` | 1287168 | `8cdfab980f05bfc74a639ca9e11c702eede4de4142f2f050f58a7b75c12c4d9c` |
+| `tools/rdcuinst/RDCUWZ64.EXE` | 1973248 | `2a1f69301e12cce1080e6a590a172b5f46a63ed1829da03034f80a08166704ab` |
+| `tools/rdcuinst/README.TXT` | 50486 | `16d40f05c63642984553b70fbb204f0126a60012a26f99aff5ca38a1b89ff902` |
+| `tools/rdcumark/RDCUMARK.EXE` | 188416 | `1cae0925362222bf7b16dc20bfaa2cd53aa90172e72214b333d4b8a4e1a3ed51` |
+| `tools/rdcumark/RDCUMK64.EXE` | 219648 | `d5d30d8c1235932d0c6c5ceee1e34d24df998db4db7e909b7a349857cec38992` |
+| `tools/rdcumark/README.TXT` | 4609 | `88af6632957108941890b8e4fb89ed287a105f9d45aae0fc85e85c63bcb7ddc9` |
+| `tools/rdcuqual/QUALREP.BAT` | 3017 | `8494302d3c1076805ea84cdc2302e50826c3627eebdeb9c21753a8da2133bf32` |
+| `tools/rdcuqual/RDCUQUAL.EXE` | 178494 | `121eb242f935a3a526d909d44e670736fe030f160f0c86ff79142223ec5da068` |
+| `tools/rdcuqual/RDCUQUAL.TXT` | 41112 | `f49ac0a22994797068b9c54aedfcc251393f74ecc0416aa52b5b6da08ca150c7` |
+| `tools/rdcutree/RDCUTR31.EXE` | 850944 | `d84206c2da1e644409a1a46c514904939ce95bbe1178d1d5324d3e2710229571` |
+| `tools/rdcutree/RDCUTR32.EXE` | 860160 | `9f6a90c9d799c56b8d85206090ff58930848e6397ace115ec10216ff43e2c418` |
+| `tools/rdcutree/RDCUTR64.EXE` | 1166336 | `26084cbaf6646cede5263633092fbf9d231ab2ff00097f307b7be9bbe240f5e9` |
+| `tools/rdcutree/README.TXT` | 39517 | `88dd3e1bf06cec37dd2999de1a2e7a93a1ea03f735378a7cde4d9713bd1d6769` |

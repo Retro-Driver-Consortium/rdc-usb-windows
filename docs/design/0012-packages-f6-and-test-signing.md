@@ -186,6 +186,7 @@ Basic drivers stay flat in `98-me\`, `nt-x86\` or `nt-x64\`, beside `rdcuxhci.in
 | `USBDRV\midi\nt-x64\` | `rdcumidi.inf`, `rdcumidi.sys`, `rdcumidi.cat` |
 | `USBDRV\serial\98-me\` | `rdcuser9.inf`, `rdcuser.sys`, and from 0.2.0.0 `rdcusrpd.vxd` |
 | `USBDRV\serial\nt-x86\` | `rdcuser2.inf`, `rdcuser.sys`, and from 0.2.0.0 `rdcuserc.inf` |
+| `USBDRV\serial\nt-x64\` | `rdcuser2.inf`, amd64 `rdcuser.sys`, `rdcuserc.inf` and `rdcuser.cat`, all four or none as the pinned function-driver release has them (design record 0280, section "Setup on 64-bit Windows") |
 | `USBDRV\ptp\98-me\` | `rdcuptpm.inf` |
 | `USBDRV\cdc\nt-x86\` | `rdcucdc.inf`, manufacturer's `rdcucdcm.inf` |
 | `USBDRV\cdc\nt-x64\` | `rdcucdc.inf` |
@@ -194,7 +195,7 @@ Basic drivers stay flat in `98-me\`, `nt-x86\` or `nt-x64\`, beside `rdcuxhci.in
 | `USBDRV\video\98-me\`, `USBDRV\video\nt-x86\` | `rdcuvdu.inf`, `rdcuvdu.sys` and the standalone viewer when carried (`rdcucam.exe`) |
 | `USBDRV\test\uac1\98-me\` | `rdcuuac1.inf`, `rdcuuac1.sys`, `README.TXT` |
 
-The x64 UAS, gamepad, MIDI and audio Have Disk sets keep the
+The x64 UAS, gamepad, MIDI, audio and serial Have Disk sets keep the
 function-driver release signatures and all their pinned bytes. The shared certificate for the signed
 offers is at `USBDRV\rdc-usb-function-drivers.cer`. The package and its base
 download carry exactly one copy, byte-identical to the function-driver
@@ -528,7 +529,9 @@ in release 2 (the `BOOT` tree, the NT 3.1 to 4.0 driver disk, ready
 BOOT floppy images, installing onto a USB disk). Each release also has
 two ready images of section 4 as separate files beside the zip, not in it:
 `rdc-usb-f6-2kxp-x86-<version>.img` (from `nt-x86`, for Windows 2000 and 32-bit XP
-and Server 2003) and `rdc-usb-f6-2kxp-x64-<version>.img` (from `nt-x64`), which
+and Server 2003) and `rdc-usb-f6-xp-x64-<version>.img` (from `nt-x64`; named
+`rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0, renamed from 0.2.1.0
+because Windows 2000 has no 64-bit version), which
 replace section 3's `rdcu-f6-x86.img` and `rdcu-f6-x64.img`. They are made
 after signing from the signed folder files. The 32-bit image is made with
 `make-f6-floppy.ps1 -NoCdFiles`: it leaves out the four files of the
@@ -536,3 +539,9 @@ user's CD and leaves room for them, and the user copies them to the
 written floppy, so the default option `RDCUXW2K` finds its disk `d2` on
 the same floppy (record 0110's amendment says why this way). The work is task 8.14
 and its readings task 8.14-R.
+
+Known limit of rehearsals (maintainers' decision): a rehearsal of a cut at
+0.2.0.0 or earlier made from a later tree packs that tree's `INTEGRATE.TXT`,
+which names `rdc-usb-f6-xp-x64-<version>.img` beside the `2kxp-x64` images
+that version carries. A real cut packs the guide of its own tree and is
+consistent; nothing ships from a rehearsal.

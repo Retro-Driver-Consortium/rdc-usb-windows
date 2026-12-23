@@ -116,7 +116,7 @@ ntoskrnl.exe,IoCreateDevice,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys
 ntoskrnl.exe,IoCreateDriver,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
 ntoskrnl.exe,IoCreateDriverObject,98 SE,missing,missing,missing,missing,missing,missing,missing,ntkern.vxd
 ntoskrnl.exe,IoCreateFile,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,IoCreateSymbolicLink,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,IoCreateSymbolicLink,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,IoCreateUnprotectedSymbolicLink,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,IoDeleteDevice,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcuwtst.sys; hidclass.sys; rdcumsc.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntkern.vxd
 ntoskrnl.exe,IoDeleteSymbolicLink,rdcuxhci.sys; rdcucm.sys; rdcuwtst.sys; shim; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
@@ -301,7 +301,7 @@ ntoskrnl.exe,RtlInitializeBitMap,98 SE,missing,missing,missing,ntoskrnl.exe,ntos
 ntoskrnl.exe,RtlInt64ToUnicodeString,98 SE,missing,missing,missing,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,missing
 ntoskrnl.exe,RtlIntegerToUnicodeString,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlMoveMemory,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
-ntoskrnl.exe,RtlQueryRegistryValues,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcumsc.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
+ntoskrnl.exe,RtlQueryRegistryValues,rdcuxhci.sys; rdcuehci.sys; rdcucm.sys; rdcumsc.sys; rdcuser.sys; 98 SE,WINWDM.386,WINWDM.386,WINWDM.386,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd
 ntoskrnl.exe,RtlRaiseException,98 SE,WINWDM.386,WINWDM.386,WINWDM.386,WDMHOST.SYS,WDMHOST.SYS,WDMHOST.SYS,ntoskrnl.exe,vmm32.vxd(VMM)
 ntoskrnl.exe,RtlRaiseStatus,98 SE,missing,missing,missing,missing,missing,missing,missing,vmm32.vxd(VMM)
 ntoskrnl.exe,RtlSetAllBits,98 SE,missing,missing,missing,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntoskrnl.exe,ntkern.vxd

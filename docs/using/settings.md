@@ -3,7 +3,7 @@
 <!-- The shipped SETTINGS.TXT comes from settings-download.txt.
 settings.txt is the generated plain-text form of settings.md and settings-ehci.md. -->
 
-Every registry setting the USB 3 controller driver, `rdcuxhci.sys`, reads: where it is, its range and default, and what it does. The USB 2.0 controller driver, `rdcuehci.sys`, reads seven of its own, listed in "The USB 2.0 controller driver's settings" below; the connection manager's, the PCI port filter's, the safe-removal mark service's, the UAS driver's and USB4 networking's follow it.
+Every registry setting the USB 3 controller driver, `rdcuxhci.sys`, reads: where it is, its range and default, and what it does. The USB 2.0 controller driver, `rdcuehci.sys`, reads nine of its own, listed in "The USB 2.0 controller driver's settings" below; the connection manager's, the PCI port filter's, the safe-removal mark service's, the UAS driver's and USB4 networking's follow it.
 
 This page comes from xHCI98's documentation: the tuning guide in the xHCI98 3.6.0.0 snapshot, with the settings under this project's names; the settings of xHCI98's other drivers are given in short in their own sections. xHCI98 by Yeo Kheng Meng, https://github.com/yeokm1/xhci98, licensed under CC BY 4.0. What comes from it keeps those terms and xHCI98's copyright line (see "Documents that come from xHCI98" in the documentation license, [LICENSE-docs.md](../../LICENSE-docs.md)). <!-- xHCI98 snapshot path: docs/using/tuning.md -->
 
@@ -37,7 +37,7 @@ A value there wins over the same value in a controller's own key, for every cont
 
 To give one controller a different value, delete the value here and set it in that controller's key. Windows 2000 and later may not have this key; regedit can create it (Edit > New > Key under `Services`). `RdcUsbIntelPortSwitchReady` is the exception: it is read only from each controller's own key.
 
-The INF writes every value in the tables below at the number in the last column, so each one is already in the key, ready to change; a value marked with systems is written there alone. The INF writes a value only where it is missing, so a value you changed stays as you set it. To go back to the table's value, set it again, or delete the value and install the driver again.
+The INF writes every value in the tables below at the number in the last column, so each one is already in the key, ready to change; a value marked with systems is written there alone. The INF writes a value only where it is missing, so a value you changed stays as you set it; on NT 3.1 to 4.0 rdc-winwdm's host puts the installation values back in each controller's key at every start, so there change a value in the machine-wide key (below). To go back to the table's value, set it again, or delete the value and install the driver again.
 
 Each value is read when the controller starts: restart Windows, or disable and enable the controller in Device Manager, after changing one. A few are read when a device is found; their rows say so.
 
@@ -54,7 +54,7 @@ On Windows NT 3.1 to 4.0 the drivers run under rdc-winwdm's `WDMHOST.SYS`, and o
 
 The drivers read no setting from the registry path rdc-winwdm gives `DriverEntry` (`Drivers\<NAME>` on NT) and none from `Services\<NAME>`: the machine-wide key is the shared `RdcUsb`, not each driver's own service key. `rdcuehci.sys` reads `RdcUsbLogVerbosity` and its other eight values. `RdcUsbMaxPciBus` and `RdcUsbAmdSmbusRev` are answered for the embedded core, not read from the registry.
 
-`rdcucm.sys` is installed on NT 3.1 to 4.0 and not on Windows 95, so no connection-manager value is read there. A value the drivers read only on 2000 and later does nothing on these systems.
+`rdcucm.sys` is installed on NT 3.1 to 4.0 and on Windows 95. A value the drivers read only on 2000 and later does nothing on these systems.
 
 The INFs write each driver's per-device values as on 98 SE. The installer's `/set` writes machine-wide into `Services\RdcUsb`, as on 98 SE to 10, and `/set /show` lists the values that apply; a value the drivers do not read on a system is refused there.
 
@@ -62,10 +62,9 @@ An update re-applies the recorded `/set` values (the machine-wide key is not tou
 
 Change a value with `/set`, then restart the driver (on NT, start rdc-winwdm's host again, or restart Windows; on Windows 95, restart Windows).
 
-On NT 3.1 to 4.0 the USB Tree Settings window and `/set` create the
-machine-wide `Services\RdcUsb` key for applicable xHCI and CM rows,
-even if the host has no discoverable driver key. See the
-[USB 2.0 controller settings](settings-ehci.md) for EHCI precedence.
+The keys each route writes on NT 3.1 to 4.0 are listed in [Which key
+each route writes on NT 3.1 to 4.0](usb-tree.md#which-key-each-route-writes-on-nt-31-to-40).
+See the [USB 2.0 controller settings](settings-ehci.md) for EHCI precedence.
 
 ## The driver's own settings
 
@@ -110,6 +109,8 @@ even if the host has no discoverable driver key. See the
 | `RdcUsbXhciCommandCheck` | The command-state checker, which reads a device's state before each command the driver gives the controller, and counts and logs what a controller that follows the xHCI specification to the letter would refuse. It changes nothing the driver does; the USB Tree's snapshot shows its counters (`StrictChecked`, `StrictViolations`, `StrictUndefined`, `StrictRefusals`) and log lines (`strict.*`). `0` turns it off, any other value is on | `0` | `1` | `1` | `1` |
 | `RdcUsbXhciCommandTimeoutMs` | How long, in milliseconds, the driver lets the controller take over one command before it aborts it and, if the abort does not end it, resets the controller. A value outside the range, or not a number, is the default. Read at each start of the controller | `1000` | `60000` | `5000` | `5000` |
 | `RdcUsbXhciExtendedTbc` | At controller start, 1 enables extended encoding for all isochronous transfers on supported controllers, allowing more bursts per interval. The default is 0 (off). | `0` | `1` | `0` | `0` |
+| `RdcUsbXhciPacketAlign` | A bulk or interrupt transfer that reaches the end of an xHCI ring segment ends on a whole packet burst before it. `0` off: the ring is filled as in earlier versions; `1` (default) on the listed Renesas uPD720201 and uPD720202 controllers (`1912:0014`, `1912:0015`) only; `2` on every xHCI controller. Read at controller start. The Windows 9x boot driver RDCUMSBV cannot change it and uses the default `1`. Do not use `2` in a QEMU virtual machine that has a UAS disk (usb-uas): QEMU mishandles the empty entries this setting adds, so the disk stalls or QEMU itself stops. The default `1` does not use them on QEMU's own controller. | `0` | `2` | `1` | `1` |
+| `RdcUsbXhciDoorbellReadback` | After each endpoint doorbell write the register is read back once. `0` off: no read-back, as in earlier versions; `1` (default) on the listed Renesas uPD720201 and uPD720202 controllers (`1912:0014`, `1912:0015`) only; `2` on every xHCI controller. Read at controller start. The Windows 9x boot driver RDCUMSBV cannot change it and uses the default `1`. | `0` | `2` | `1` | `1` |
 | `RdcUsbCancelStatus` | The status a cancelled USB transfer reports to its device's driver: `1` as each Windows' own USB stack reports it (`0x00010000` on Windows 98 SE and ME, `0xC0010000` on Windows 2000 and later); `0` `0x00010000` on every Windows; `2` `0xC0010000` on every Windows. The transfer ends as cancelled at every value; any other value is `1` | `0` | `2` | `1` | `1` |
 | `RdcUsbUnplugComplete` | What happens to the transfers a USB device still has outstanding when it is unplugged: `1` on Windows 2000 and later they are ended once Windows has been told the device is gone, so that a drive's removal need not wait for its driver's time-out, and on Windows 98 SE and ME they are held until the device's driver cancels them or Windows removes the device; `0` they are held on every Windows. Any other value is `1` | `0` | `1` | `1` | `1` |
 | `RdcUsbFailedRetrySec` | When a controller has stopped after repeated failures, the seconds before the driver tries it again by itself; later waits double up to ten minutes; `0` never tries again; `1`, a value above `600` or one of another type is read as `5` | `0` | `600` | `5` | `5` |
@@ -126,7 +127,7 @@ Windows keeps `RdcUsbIsoQueueMs` at 0 and always uses the standard queue size fo
 |---|---|---|---|---|---|
 | `RdcUsbIntelPortSwitch` | The Intel 7/8/9-series port switchover (see below): `0` off; `1` on for the listed Intel controllers; `2` on any Intel xHCI controller **at your own risk**; another number is `1` | `0` | `2` | `0` | `1` |
 | `RdcUsbIntelPortSwitchSetup` | Whether the port switchover waits while Windows Setup runs (2000 and later): `0` automatic; `1` bypass, the connectors moved whatever Windows says; `2` never moved while the switchover is on, at shutdown included; another number is `0` | `0` | `2` | `0` | `0` |
-| `RdcUsbIntelPortSwitchReady` | 2000 and later: the port switchover's first-session check's own note, set by the driver; read only from each controller's own key, never machine-wide (see below) | `0` | `1` | `0` | `0` (2000 and later) |
+| `RdcUsbIntelPortSwitchReady` | 2000 and later: the port switchover's first-session check's own note, set by the driver; read only from each controller's own key, never machine-wide (see below) | `0` | `1` | `0` | `0` (2000 and later, and NT 3.1 to 4.0) |
 | `RdcUsbIntelIrqRoute` | The Intel 7/8/9-series interrupt routing repair (see below): `1` the Dell Latitude E7250 only, `2` any of the listed Intel chipsets, `0` report only | `0` | `2` | `1` | `1` |
 | `RdcUsbIntelNoRouteIrq` | 2000, XP and XP x64: the chipset's interrupt line offered for a USB 3 controller the firmware gives none (see below): `1` the listed computers, `2` any of the listed Intel chipsets, `0` never (the controller is polled). Read when Windows first finds the controller | `0` | `2` | `1` | `1` |
 | `RdcUsbIntervalCap` | Interrupt endpoints polled at least every 32 ms: `1` on AMD controllers and the ATI Navi10's USB-C controller (`1002:7316`), `2` on every controller, `0` off | `0` | `2` | `1` | `1` |
@@ -323,7 +324,7 @@ None of these is a setting, and the INF writes none of them.
 
 ## The USB 2.0 controller driver's settings
 
-`rdcuehci.sys` (Windows 98 SE, ME, 2000 and 32-bit XP; `rdcuehci.inf`) reads these nine, each a `DWORD` (the eight in the driver key, on Windows 95, four bytes of binary, as the [USB 2.0 section](settings-ehci.md) explains), and no other; `RdcUsbEhciSystemOwn` is written by the installer into the service key, not by the installation.
+`rdcuehci.sys` (Windows 98 SE, ME, 2000 and 32-bit XP; `rdcuehci.inf`) reads these nine and the installer's record `RdcUsbEhciSystemOwn`, each a `DWORD` (the eight in the driver key, on Windows 95, four bytes of binary, as the [USB 2.0 section](settings-ehci.md) explains), and no other; `RdcUsbEhciSystemOwn` is written by the installer into the service key, not by the installation, on Windows 98 SE to 10.
 
 The [USB 2.0 section](settings-ehci.md) gives the full details; this is its table, so that every setting of every driver here is on this page.
 
@@ -511,7 +512,7 @@ up to 3600 seconds before the driver caps the startup wait at 60.
 
 Read by rdc-usb-function-drivers' UAS driver `rdcuas.sys` on Windows 98, ME, 2000 and later, and by the UAS path of `rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0, in each drive's own key (its hardware key for `rdcuas.sys`, its driver key for `rdcumsc.sys`), never machine-wide; the USB Tree sets them, for one drive or every drive at once, and shows them only while a UAS drive is attached ([USB Tree](usb-tree.md)).
 
-On Windows 95 and NT 3.1 to 4.0, `rdcumscw.inf` also writes both defaults without replacing existing values. It writes four-byte `REG_BINARY` on Windows 95 and `REG_DWORD` on NT 3.1 to 4.0. The driver accepts either form, uses the defaults for missing values or other forms, and reads the values at each start of the UAS drive.
+On Windows 95, `rdcumscw.inf` also writes both defaults without replacing existing values; on NT 3.1 to 4.0 it writes them and rdc-winwdm's host puts them back at every start. It writes four-byte `REG_BINARY` on Windows 95 and `REG_DWORD` on NT 3.1 to 4.0. The driver accepts either form, uses the defaults for missing values or other forms, and reads the values at each start of the UAS drive.
 
 Unplug the drive and plug it in again after changing either value. On Windows 95 the Tree uses the hosted storage driver key when it identifies a UAS device and can resolve that key. On NT 3.1 through 4.0 the Tree does not resolve the hosted storage key. The installer's settings page shows neither. Listed here because the USB Tree sets them, and the names are this project's: the class driver reads them under them.
 
@@ -590,7 +591,7 @@ paths, stored types and device readings.
 | RDC game pad (`rdcupad`) | `RdcUsbPadLayout`, `RdcUsbPadGuideButton`, `RdcUsbPadDeadzone`, `RdcUsbPadTriggerButtons`, `RdcUsbPadTriggerThreshold`, `RdcUsbPadTopUsage` | Device key where it holds a number, otherwise driver key |
 | RDC HID stand-in with `rdcuhdu` | `RdcUsbHidTouchHoldTime`, `RdcUsbHidMouseInterval` | Device Parameters key where it holds a number, otherwise driver key |
 | RDC UAS (`rdcuas`) on Windows 98, ME and Windows 2000 and later | `MaximumTransferLength` | `HKLM\System\CurrentControlSet\Control\usbstor\VVVVPPPP`, shared by all devices with that VID/PID |
-| RDC printer port monitor | `RdcUsbPrinterResetOnCancel` | `HKLM\System\CurrentControlSet\Control\Print\Monitors\USB Printer Port (RDC)` |
+| RDC printer port monitor | `RdcUsbPrinterResetOnCancel` | `HKLM\System\CurrentControlSet\Control\Print\Monitors\USB Printer Port (RDC)`; not installed there on NT 3.1 to 4.0 |
 
 On Windows 95, 98 and ME the driver key is under
 `HKLM\System\CurrentControlSet\Services\Class` and the device key under
@@ -620,8 +621,8 @@ pair, including devices using another storage driver. Default removes
 the override. Replug affected drives after a change.
 
 The optional 98 SE UAC1 test binding reports its audio settings and
-saved levels. The volatile `RdcUsbDiskClassAlias` subkey is an internal
-storage class record. The reports include `RdcUsbAudioLevel` for the first
+saved levels. The volatile `RdcUsbDiskClassAlias` and `RdcUsbCdClassAlias`
+subkeys are internal storage class records. The reports include `RdcUsbAudioLevel` for the first
 pair and stored `RdcUsbAudioLevelPnn` for later pairs, where nn is two
 hexadecimal digits. These records belong to the test driver.
 

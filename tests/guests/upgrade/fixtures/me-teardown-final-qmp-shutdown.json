@@ -1,0 +1,1 @@
+{"exit": 0, "event": {"timestamp": {"seconds": 1797852240, "microseconds": 874667}, "event": "SHUTDOWN", "data": {"guest": true, "reason": "guest-shutdown"}}}

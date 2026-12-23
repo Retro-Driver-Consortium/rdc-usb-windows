@@ -32,8 +32,8 @@
 #
 # The kept list (-Kept, default scripts\names\kept.allow): one row a line,
 #   <file name> | <the whole string> | <reason>
-# A string that begins or ends with a space is written in single quotes,
-# which are not part of it.
+# A string in single quotes is read without them: use it for a string with
+# a space at either end.
 # '#' starts a comment line. A row whose string holds none of the names, or
 # with no reason, is refused. In a full scan (no -Path) a row that matches
 # nothing read is refused too, whether or not a file of its name was found,
@@ -139,6 +139,15 @@ function Get-TextHits {
     return $hits.ToArray()
 }
 
+# A kept row's string field: trimmed, and read without single quotes around it,
+# so a string with a space at either end can be written.
+function ConvertFrom-KeptText {
+    param([string]$Field)
+    $text = $Field.Trim()
+    if ($text.Length -gt 2 -and $text.StartsWith("'") -and $text.EndsWith("'")) { $text = $text.Substring(1, $text.Length - 2) }
+    return $text
+}
+
 function Assert-SelfTest {
     param([string]$What, [bool]$Condition)
     if (-not $Condition) {
@@ -165,6 +174,9 @@ Assert-SelfTest "an INF comment line naming xhci98.inf is found, by its line" `
     (@(Get-TextHits ($a.GetBytes("[Version]`r`n; as xhci98.inf does`r`n"))) | Where-Object { $_.Where -eq "line 2" }).Count -eq 1
 Assert-SelfTest "an INF without the names holds nothing" `
     (@(Get-TextHits ($a.GetBytes("[Version]`r`nSignature=`"`$Windows NT`$`"`r`n"))).Count -eq 0)
+Assert-SelfTest "a quoted kept string keeps its end space" ((ConvertFrom-KeptText " 'xHCI98 ' ") -ceq "xHCI98 ")
+Assert-SelfTest "an unquoted kept string is read as written, trimmed" ((ConvertFrom-KeptText " xHCI98 USB 3 Controller ( ") -ceq "xHCI98 USB 3 Controller (")
+Assert-SelfTest "two quotes alone are left as written" ((ConvertFrom-KeptText "''") -ceq "''")
 
 # ---- the kept list ---------------------------------------------------------------
 $failed = 0
@@ -181,10 +193,7 @@ if (Test-Path -LiteralPath $Kept -PathType Leaf) {
             Fail "names check: $Kept line ${n}: not <file name> | <string> | <reason>"
             continue
         }
-        $text = $f[1].Trim()
-        # A string with a space at either end is written in single quotes.
-        if ($text.Length -gt 2 -and $text.StartsWith("'") -and $text.EndsWith("'")) { $text = $text.Substring(1, $text.Length - 2) }
-        $row = @{ File = $f[0].Trim().ToLowerInvariant(); Text = $text; Reason = $f[2].Trim(); Line = $n; Seen = $false }
+        $row = @{ File = $f[0].Trim().ToLowerInvariant(); Text = (ConvertFrom-KeptText $f[1]); Reason = $f[2].Trim(); Line = $n; Seen = $false }
         if (-not $names.IsMatch($row.Text)) {
             Fail "names check: $Kept line ${n}: the string '$($row.Text)' holds none of the names, so the row keeps nothing"
             continue

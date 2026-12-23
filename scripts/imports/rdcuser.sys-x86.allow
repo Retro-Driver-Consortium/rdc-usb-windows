@@ -61,6 +61,7 @@ ntoskrnl.exe!PsCreateSystemThread           all
 ntoskrnl.exe!PsTerminateSystemThread        all
 ntoskrnl.exe!RtlDeleteRegistryValue         all
 ntoskrnl.exe!RtlInitUnicodeString           all
+ntoskrnl.exe!RtlQueryRegistryValues         all
 ntoskrnl.exe!RtlWriteRegistryValue          all
 ntoskrnl.exe!ZwCreateKey                    all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the device map key HARDWARE\DEVICEMAP\SERIALCOMM it creates
 ntoskrnl.exe!ZwEnumerateKey                 all  Added by the 0.2.0.0 function drivers (FD release 0.2.0.0): src/class/serial/rdcusrvw.c, the walk of Enum subkeys for the parent's device instance

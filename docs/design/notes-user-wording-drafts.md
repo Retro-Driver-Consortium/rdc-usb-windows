@@ -828,3 +828,115 @@ Approved by the maintainers as drafted. Setup shows it when a staged INF in the 
 | Place | Approved wording |
 |---|---|
 | Setup, a staged INF whose date cannot be renewed (`%s` is the INF's name, then its store name such as oem3.inf) | "%s (%s) could not be prepared for Windows' driver search." then "Run Setup again." |
+
+## The 64-bit F6 image name from 0.2.1.0
+
+Approved by the maintainers as drafted; the inline `DRAFT` marker is removed. The new name is the maintainers' (Windows 2000 has no 64-bit version).
+
+| Place | Approved wording |
+|---|---|
+| docs/using/release-notes.md, "Changes in 0.2.1.0" | "**Text-mode Setup (F6), 64-bit floppy image.** The 64-bit floppy image is renamed from `rdc-usb-f6-2kxp-x64-<version>.img` to `rdc-usb-f6-xp-x64-<version>.img`, because Windows 2000 has no 64-bit version. The 32-bit image keeps its name, `rdc-usb-f6-2kxp-x86-<version>.img`." |
+| README.md, the F6 image list; docs/using/integration.md, the F6 floppy, step 1 | "`rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0", in parentheses after the new name. |
+
+## xHCI start settings (rdc-usb-core task 4.18, record 0121)
+
+Approved by the maintainers. Each setting takes 0 (off), 1 (on the listed uPD
+controllers only, the default) or 2 (on every xHCI controller). The wording
+below is used in Setup, the USB Tree and the three settings references in
+docs/using. The controllers named are those the core lists for the rule.
+
+Setup descriptions:
+
+- `RdcUsbXhciPacketAlign`: "a bulk or interrupt transfer that reaches the end of an xHCI ring segment ends on a whole packet burst before it: 1 (default) on the listed Renesas uPD720201 and uPD720202 controllers only, 2 on every controller, 0 off, the ring filled as in earlier versions"
+- `RdcUsbXhciDoorbellReadback`: "after each endpoint doorbell write the register is read back once: 1 (default) on the listed Renesas uPD720201 and uPD720202 controllers only, 2 on every controller, 0 off, no read-back as in earlier versions"
+
+Setup and USB Tree choices, for both: "off", "on the listed uPD controllers", "on every controller". The one caution, for QEMU virtual machines, is in its own section below.
+
+Settings references (settings.md writes the values and the IDs in code
+spans):
+
+- `RdcUsbXhciPacketAlign`: "A bulk or interrupt transfer that reaches the end of an xHCI ring segment ends on a whole packet burst before it. 0 off: the ring is filled as in earlier versions; 1 (default) on the listed Renesas uPD720201 and uPD720202 controllers (1912:0014, 1912:0015) only; 2 on every xHCI controller. Read at controller start. The Windows 9x boot driver RDCUMSBV cannot change it and uses the default 1."
+- `RdcUsbXhciDoorbellReadback`: "After each endpoint doorbell write the register is read back once. 0 off: no read-back, as in earlier versions; 1 (default) on the listed Renesas uPD720201 and uPD720202 controllers (1912:0014, 1912:0015) only; 2 on every xHCI controller. Read at controller start. The Windows 9x boot driver RDCUMSBV cannot change it and uses the default 1."
+
+## The 64-bit serial set (record 0280, task 8.16)
+
+Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| Setup, the serial row's description on the function drivers page | "USB serial ports for supported USB-to-serial adapters. For Windows 98 SE, ME, 2000 and XP, and 64-bit Vista and 7." |
+| docs/using/serial-ports.md, new section before Settings | "## Windows XP x64 and 64-bit Windows Vista and 7" then "The Have Disk folder is `USBDRV\serial\nt-x64`. Keep `rdcuser2.inf`, `rdcuserc.inf`, `rdcuser.sys` and `rdcuser.cat` together in that folder. Setup offers and stages the set as on 32-bit Windows XP, and the steps to install an adapter are the same. On 64-bit Windows Vista and 7 the driver needs Test Mode, and Setup trusts its certificate as for the other signed drivers (see Installing). If the Windows Security message appears, choose **Install this driver software anyway**." |
+| docs/using/serial-ports.md, Settings | "On Windows 2000 and later, `rdcuser2.inf` writes the three port number and receive settings, preserving existing values." (was "On Windows 2000 and 32-bit Windows XP") |
+| docs/using/install.md, new subsection after "Windows 2000 and 32-bit Windows XP" | "### Windows XP x64 and 64-bit Windows Vista and 7" then "Keep `rdcuser2.inf`, `rdcuserc.inf`, `rdcuser.sys` and `rdcuser.cat` together in `USBDRV\serial\nt-x64`. Setup offers and stages them as on 32-bit Windows XP, and the adapter is installed the same way." |
+| docs/using/install.md, Secure Boot | "the signed UAS, gamepad, MIDI, audio and serial drivers require Test Mode" (serial added) |
+| docs/using/integration.md, class INFs | "...; on XP x64 and 64-bit Vista and 7, keep them with `rdcuser.cat` in `USBDRV\serial\nt-x64`." and "the pinned UAS, gamepad, MIDI, audio and serial drivers require Test Mode" (serial added) |
+
+## The drivers of function-driver pin 42b1e0e0
+
+Approved by the maintainers as drafted. The package carries function-driver 0.2.1.0, so the two serial settings rows are true of it.
+
+| Place | Approved wording |
+|---|---|
+| docs/using/install-winwdm.md, NT 3.5 and 3.51 boot loader stop | "On these two systems this package's hosted storage driver `rdcumsc.sys` puts its volatile keys, `RdcUsbDiskClassAlias` and `RdcUsbCdClassAlias`, under `HKLM\HARDWARE`, which the loader never reads. A fresh install therefore does not trigger the stop. On Windows NT 4.0 the same keys are under `Services`, where that system needs them and starts with them." |
+| docs/using/storage.md, Windows NT 3.1 to 4.0 | "Four disks and four CD or DVD drives at most." (the function drivers' approved sentence) and "`RdcUsbStorageMaxDisks`, the number of disks NT 3.1 to 4.0 can show (4 by default; CD and DVD drives take the places left of 8)" |
+| docs/using/settings.md, class drivers | "The volatile `RdcUsbDiskClassAlias` and `RdcUsbCdClassAlias` subkeys are internal storage class records." |
+| docs/using/settings-download.txt (SETTINGS.TXT of the download) | "RdcUsbDiskClassAlias and RdcUsbCdClassAlias are internal volatile storage class subkeys." |
+| docs/using/serial-ports.md, the Windows NT 3.1 to 4.0 paragraph, first sentence | "On Windows NT 3.1 to 4.0 an adapter the driver can recognize again keeps its COM number while that number is free. Any other port gets the lowest free COM number starting at `RdcUsbSerialMinPort`; a number kept for an absent adapter is not free." |
+| docs/using/serial-ports.md, Settings, `RdcUsbSerialRxTransfers` | "Reads from the adapter kept in flight for each port. OTi6858 and MCT U232 adapters always have one read of one USB packet and ignore this value." |
+| docs/using/serial-ports.md, Settings, `RdcUsbSerialRxSize` | "The bytes of each, and the memory set aside for each, rounded down to whole USB packets and at least one. A CDC-ACM device's reads are always one USB packet long, and on Windows 95, 98 and ME so are those of every adapter except an FTDI one; those ports set aside one USB packet a read and ignore this value. OTi6858 and MCT U232 adapters always have one read of one USB packet and ignore this value." |
+
+## The serial driver's kept COM numbers at uninstall (record 0280)
+
+Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| Setup on Windows 2000 and later, uninstall or unticking USB serial ports | "HKLM\SYSTEM\CurrentControlSet\Services\rdcuser\RdcUsbSerialPorts: removed.", "...: could not be removed (error %ld)." and, with /list, "(/list) HKLM\...\RdcUsbSerialPorts would be removed." Where a device keeps the driver from another copy: "HKLM\...\RdcUsbSerialPorts: kept; %s still uses the driver." |
+| Setup on Windows NT 3.1 to 4.0, uninstall without its install record | "HKLM\SYSTEM\CurrentControlSet\Services\WDMHOST\RdcUsbSerialPorts: kept (no install record)" |
+| docs/using/serial-ports.md, before the Windows NT 3.1 to 4.0 paragraph | "On Windows NT 3.1 to 4.0 the driver keeps each adapter's COM number in the registry key `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WDMHOST\RdcUsbSerialPorts`. Setup's uninstall removes the key with the serial driver. It keeps the key when its install record is missing, and on a system installed from the RDC USB driver disk. On Windows 2000 and later Windows keeps the numbers with the ports. When Setup withdraws the serial driver it installed, at uninstall or after you untick USB serial ports, it also removes the key `Services\rdcuser\RdcUsbSerialPorts`, if there is one. The key stays while a device is still installed with the serial driver, while Setup keeps its record of the driver, and where Setup did not install the driver." |
+| docs/using/uninstall.md, Windows 2000 to 10 | "When it withdraws the serial driver, it also removes the key `Services\rdcuser\RdcUsbSerialPorts`, if there is one, as [USB serial ports](serial-ports.md) says. The service key `Services\rdcuser` and its other values stay." |
+
+## Windows 95 first release: the box after the restart
+
+Approved by the maintainers. Setup prints it at the end of an install on
+Windows 95 4.00.950 that gave a USB controller this project's driver for the
+first time and asks for the restart; README.TXT has the same with
+`C:\WINDOWS\INF\OTHER`.
+
+"After the restart, Windows asks for the driver of the USB root hub, and later of each new USB device. In the New Hardware Found box, leave "Driver from disk provided by hardware manufacturer" selected and choose OK. Then type %s and choose OK. USB does not work until the root hub's box is answered."
+
+## RdcUsbXhciPacketAlign 2 in a virtual machine
+
+Approved by the maintainers, for the three settings references in
+docs/using.
+
+"Do not use 2 in a QEMU virtual machine that has a UAS disk (usb-uas): QEMU mishandles the empty entries this setting adds, so the disk stalls or QEMU itself stops. The default 1 does not use them on QEMU's own controller."
+
+## A copy an earlier Setup left unfinished on 98 SE and ME (record 0002)
+
+Approved by the maintainers, for the known limits of the 0.2.1.0 release notes and download readme, under Windows 98 SE and Me:
+
+"If the power went off while Setup 0.2.0.0 or earlier was copying files, a later Setup can stop with "... is in the install folder, and Setup did not put it there: cannot continue." Move the file it names out of the install folder (`C:\RDCUSB` unless you chose another) and run Setup again; it can name another file each time. Or choose another folder in Setup."
+
+## Release 0.2.1.0
+
+Approved by the maintainers: the "Changes" of `release-notes-0.2.1.0.md`,
+as they stand in that file and in `readme-0.2.1.0.txt` (the first four are
+the function drivers' approved "What's new" entries, the serial folder
+written `USBDRV\serial\nt-x64\`); the links in the two READMEs and in
+`release-notes.md`; and, for the Setup window on Windows 95:
+
+| Place | Approved wording |
+|---|---|
+| docs/using/install-winwdm.md, Installing on Windows 95 | "With rdc-winwdm found, the Setup window installs on Windows 95: it shows the plan and its choices, then installs. The console and the script installer do the same." |
+| docs/using/install-winwdm.md, the systems table, Windows 95 | "shows the plan; installs" |
+| src/installer/README.TXT | "The Setup window installs there; INSTALL /console from the top of the package does the same." |
+
+Approved by the maintainers afterwards: in `readme-0.2.1.0.txt`, the known
+issue on pulling a stick during a copy on Windows ME ("or end in a blue
+screen", the same words in `troubleshooting.md` and issue 0076), and in
+section 3 the paragraph on removing a device on 64-bit Windows, on the
+condition that its steps are tried in a guest first.
+
+64-bit Windows 7 is named as a serial system on the condition that its
+guest test passes. If it fails, only XP x64 is named.

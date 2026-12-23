@@ -13,6 +13,7 @@ guest's lines on COM1 read only up to the last complete line. The code
 is written for this repository.
 """
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -42,40 +43,55 @@ def qmp(port, command, arguments=None, timeout=30.0, allow_error=False, *, trans
     """One QMP command on a fresh connection; returns its 'return'."""
     deadline = None if transaction_timeout is None else time.monotonic() + transaction_timeout
 
-    def remaining(limit):
-        if deadline is None:
+    with qmp_session(port, timeout=timeout, deadline=deadline) as execute:
+        return execute(command, arguments, timeout=timeout, deadline=deadline, allow_error=allow_error)
+
+
+@contextmanager
+def qmp_session(port, *, timeout=30.0, deadline=None, proc=None):
+    """Keep one connection, optionally to a monitor owned by a live boot."""
+    def check_process():
+        if proc is not None and proc.poll() is not None:
+            raise QmpError('QMP process exited')
+
+    def remaining(limit, end):
+        if end is None:
             return limit
-        left = deadline - time.monotonic()
+        left = end - time.monotonic()
         if left <= 0:
             raise TimeoutError('QMP transaction timed out')
         return min(limit, left)
 
-    with socket.create_connection(('127.0.0.1', port), timeout=remaining(5.0)) as s:
+    check_process()
+    with socket.create_connection(('127.0.0.1', port), timeout=remaining(5.0, deadline)) as s:
+        # If the old process exited during connect, the port may have a new owner.
+        check_process()
         buffer = bytearray()
 
-        def readline():
-            while (end := buffer.find(b'\n')) < 0:
-                s.settimeout(remaining(timeout))
+        def readline(limit, end):
+            remaining(limit, end)
+            while (newline := buffer.find(b'\n')) < 0:
+                s.settimeout(remaining(limit, end))
                 chunk = s.recv(65536)
                 if not chunk:
                     return b''
                 buffer.extend(chunk)
-            line = bytes(buffer[:end + 1])
-            del buffer[:end + 1]
+            line = bytes(buffer[:newline + 1])
+            del buffer[:newline + 1]
             return line
 
-        def send(message):
-            s.settimeout(remaining(timeout))
+        def execute(command, arguments=None, *, timeout=30.0, deadline=None, allow_error=False):
+            check_process()
+            message = {'execute': command}
+            if arguments is not None:
+                message['arguments'] = arguments
+            s.settimeout(remaining(timeout, deadline))
             s.sendall(json.dumps(message).encode('ascii') + b'\r\n')
+            return _read_answer(lambda: readline(timeout, deadline), command, allow_error)
 
-        readline()
-        send({'execute': 'qmp_capabilities'})
-        _read_answer(readline, 'qmp_capabilities', False)
-        o = {'execute': command}
-        if arguments is not None:
-            o['arguments'] = arguments
-        send(o)
-        return _read_answer(readline, command, allow_error)
+        readline(timeout, deadline)
+        execute('qmp_capabilities', timeout=timeout, deadline=deadline)
+        yield execute
 
 
 def _answer(f, command, allow_error):
@@ -97,8 +113,8 @@ def _read_answer(readline, command, allow_error):
         return r.get('return')
 
 
-def hmp(port, line, timeout=30.0):
-    return qmp(port, 'human-monitor-command', {'command-line': line}, timeout=timeout)
+def hmp(port, line, timeout=30.0, **kwargs):
+    return qmp(port, 'human-monitor-command', {'command-line': line}, timeout=timeout, **kwargs)
 
 
 _plain_qmp = qmp
@@ -107,6 +123,8 @@ _plain_qmp = qmp
 def _patient_qmp(*args, **kwargs):
     """qmp() that retries a socket timeout for up to 150 s, while QEMU's main loop waits for a
     request it cannot cancel (the stalled-disk leg)."""
+    if kwargs.get("transaction_timeout") is not None:
+        return _plain_qmp(*args, **kwargs)
     end = time.monotonic() + 150
     while True:
         try:
@@ -357,32 +375,50 @@ def decode_rig_png(data):
     return Screen(w, h, rgb)
 
 
-def grab(port, path_ppm, *, timeout=30.0):
+def grab(port, path_ppm, *, timeout=30.0, deadline=None):
     """The guest's screen now, as a Screen; the PPM is left at path_ppm."""
-    qmp(port, 'screendump', {'filename': str(path_ppm)}, timeout=timeout)
+    options = {}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('screendump deadline exceeded')
+        options['transaction_timeout'] = left
+    qmp(port, 'screendump', {'filename': str(path_ppm)}, timeout=timeout, **options)
     for _ in range(20):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError('screendump deadline exceeded')
         try:
             return read_ppm(path_ppm)
         except (OSError, ValueError, IndexError):
-            time.sleep(0.2)
+            delay = 0.2 if deadline is None else min(0.2, deadline - time.monotonic())
+            if delay <= 0:
+                raise TimeoutError('screendump deadline exceeded')
+            time.sleep(delay)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError('screendump deadline exceeded')
     return read_ppm(path_ppm)
 
 
-def shot(port, path_png, scratch):
+def shot(port, path_png, scratch, *, deadline=None):
     """A screendump kept as evidence, as PNG; returns the Screen or None."""
     try:
-        s = grab(port, scratch)
+        s = grab(port, scratch) if deadline is None else grab(port, scratch, deadline=deadline)
         write_png(path_png, s)
         return s
     except Exception:
         return None
 
 
-def settled(port, scratch, gap=5.0):
+def settled(port, scratch, gap=5.0, *, deadline=None):
+    options = {} if deadline is None else {'deadline': deadline}
     try:
-        a = grab(port, scratch).digest()
+        a = grab(port, scratch, **options).digest()
+        if deadline is not None and time.monotonic() + gap >= deadline:
+            return False
         time.sleep(gap)
-        b = grab(port, scratch).digest()
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        b = grab(port, scratch, **options).digest()
         return a == b
     except Exception:
         return False

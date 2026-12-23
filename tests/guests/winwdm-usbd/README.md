@@ -95,6 +95,7 @@ disposable system overlay and deletes its floppy copy, after a byte comparison o
 tests\guests\winwdm-usbd\build-oldtree.cmd <MSVC 6.0 folder> <output folder>
 python tests\guests\winwdm-usbd\run_oldtree.py selftest
 python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt40 --leg ich9 --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
+python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt40 --leg ich9 --settings --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
 python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt351 --leg ohci --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
 python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt35-report --leg ich9 --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
 python tests\guests\winwdm-usbd\run_oldtree.py nt --system nt31-report --leg ohci --base <disk> --pkg <package> --runner <output folder>\RDCUTRUN.EXE --run <empty folder>
@@ -102,7 +103,12 @@ python tests\guests\winwdm-usbd\run_oldtree.py w95 --system osr2 --leg ich9 --ba
 ```
 
 The NT 4.0, NT 3.51 and OSR2 legs run `/report A:\REPORT.TXT`,
-`/devices` and `/set /show`, saving their text and exit codes. On OSR2
+`/devices` and `/set /show`, saving their text and exit codes. On NT
+the list holds the machine-wide rows and rdcuehci's (design record
+0278), each by the key the Tree prints for it (`ehci:` and `cm:` for a
+twin of a USB tab row); the check "settings list" holds it to that form
+and wants at least one row. On OSR2
+
 the runner then sets two of `rdcuehci`'s values with
 `/set RdcUsbVendorConfig=0 RdcUsbForceBulkOnly=1` (`SETEHCI.TXT`), lists
 the settings again (`TSET2.TXT`), puts both back (`SETBACK.TXT`)
@@ -176,6 +182,20 @@ and the other engines need no changes.
 Drive probes run with the system's error boxes off. With two sticks of one make no removal is asked. `--sticks 2` gives the OHCI machine a second stick of the same make (one VID:PID, no serial number of its own). The checks (`oldtree.py`, `disk=True`) read the stick as hosted by `rdcumsc` in the host's tree, the disk it made in the debug console, its report block (the driver key the Tree read, the driver, and the `Safely Remove` line with its reason), the driver log lines under each controller, the second report, the offer itself (a finished run that does not offer the stick fails), and then the refusal, the removal, the list after it and the replug.
 
 `--readonly` (one stick, OHCI) attaches the stick write-protected (QEMU `readonly=on`, also when it is put back) and gives the runner `disk ro`: the runner tries to create its file on the stick and keeps the error (`WPROT` in `HANDLES.TXT`, 19 = write-protected), then holds the stick's own `STICK.TAG` open for reading with no sharing for the refusal and reads it back after it. The checks (`readonly=True`) also want that error, the stick put back write-protected and one stick in the list. The removal's open may be the write-access one (NT 4.0's FAT grants it on a write-protected stick) or, after one refused with `c00000a2` or `c0000022`, the read-only open of the same partition (FD record 0097, section 3.2); the row's detail says which.
+
+**The settings leg** (`run_oldtree.py nt --system nt40 --leg ich9 --settings ...`, task 12.12, design record 0278) reads what the Tree's `/set` and its Settings window write on NT 4.0 under rdc-winwdm, from the registry apart from the Tree. The Tree (about 860 KB) with rdc-winwdm 1.5's host and `rdcuehci.sys` (about 1 MB) do not fit one 1.44 MB medium, so the leg uses disk mode's two media and swap, with no disk class driver: `RUN2.CMD` installs `rdcuehci` alone and gives the runner the `ntset` argument. `--timeout` is 3000 s by default there. After the list (`SETTINGS.TXT`) the runner reads the registry (`NTREG1.TXT`): the machine-wide key `HKLM\System\CurrentControlSet\Services\RdcUsb` and every subkey of the host's `HKLM\SYSTEM\CurrentControlSet\Services\WDMHOST\Devices`, each with `RdcUsbDmaStaging`, `RdcUsbCmApprove`, `RdcUsbInterruptMode`, `RdcUsbLogVerbosity`, `RdcUsbCmLogVerbosity`, `RdcUsbVendorConfig` and `RdcUsbForceBulkOnly` as type and number, `absent`, or `nokey` for a key that is not there. The rdcuehci controller keys are the `Devices` subkeys that hold the INF's `RdcUsbVendorConfig`. The steps, each with its exit in `EXITS.TXT` and its text:
+- `/set RdcUsbDmaStaging=1` (`NSDMA.TXT`), an xHCI machine row: exit 3, `DWORD` 1 in `Services\RdcUsb`, the key created if absent.
+- `/set cm:RdcUsbInterruptMode=1` (`NSCMIRQ.TXT`), the CM machine input, offered on NT 3.1 to 4.0 without a hosted NHI: exit 3, `DWORD` 1 in `Services\RdcUsb`.
+- `/set RdcUsbCmApprove=0` (`NSCMAP.TXT`), a CM row the legacy machine route takes: exit 3, `DWORD` 0 in `Services\RdcUsb`.
+- `/set ehci:RdcUsbVendorConfig=0` (`NSVEND.TXT`): exit 1, either of the Tree's two route limits for an ordinary rdcuehci row with hosted controllers present, the row named `RdcUsbVendorConfig` (it has no USB tab twin); the check says which.
+- `/setlevel rdcuxhci=2 rdcuehci=2` (`NSLEVEL.TXT`): exit 0, the shared `RdcUsbLogVerbosity` `DWORD` 2 in `Services\RdcUsb` with or without a hosted device, one "... machine-wide (Services\RdcUsb)." line for each driver asked.
+- A registry reading (`NTREG2.TXT`) and the list (`NSSHOW.TXT`). The list must show the two written driver rows as `... (machine-wide)` and `cm:RdcUsbInterruptMode` as 1, and must not list `ehci:RdcUsbLogVerbosity`, which `/set` does not change.
+- The window route: the plain window. The runner posts `IDM_SETTINGS` to the main window after selecting the tree's first item. It narrows the list with Find (`WM_SETTEXT` on the Find box) to `RdcUsbDmaStaging`, which the list then selects, and reads the note that names the selected row. It picks the choice whose item data is 0 (`CB_SETCURSEL`, then `CBN_SELCHANGE` to the dialog) and presses Apply. It answers the restart question No and closes the window, then the main window. `NSW1.TXT` to `NSW5.TXT` hold the window's captions at each stage, `NSWLOG.TXT` what the runner found, and the step is `ntwin`. The runner holds each stage 15 s under the `PHASE.TXT` names `ntwin-open`, `ntwin-found`, `ntwin-picked`, `ntwin-box` and `ntwin-after`, and the harness keeps the screen at each of them. Before closing the Settings window the runner presses its Logging level button, checks rdcucm's level 2 (`BM_SETCHECK`, read back), presses Set, answers the restart question No and closes that window (`NSW6.TXT`, `NSW7.TXT`, phases `ntwin-level` and `ntwin-levelbox`). Then a registry reading (`NTREG3.TXT`), which must hold `RdcUsbDmaStaging` `DWORD` 0 and `RdcUsbCmLogVerbosity` `DWORD` 2.
+- `/set RdcUsbDmaStaging=default RdcUsbCmApprove=default cm:RdcUsbInterruptMode=default` (`NSBACK.TXT`): exit 3. A default is the row's installation value, written, never deleted: `RdcUsbDmaStaging` stays 0, `RdcUsbCmApprove` is written back as 1 and `cm:RdcUsbInterruptMode` as 0.
+- `/setlevel rdcuxhci=1 rdcuehci=1` (`NSLVBACK.TXT`): exit 0, `RdcUsbLogVerbosity` `DWORD` 1 machine-wide.
+- `/setlevel rdcucm=1` (`NSCMRST.TXT`), a reading (`NTREG4.TXT`), `/setlevel rdcucm=2` (`NSCMLV.TXT`), a reading (`NTREG5.TXT`), `/setlevel rdcucm=1` (`NSCMLVB.TXT`) and a last reading (`NTREG6.TXT`): each exit 0, `RdcUsbCmLogVerbosity` machine-wide 1, 2 and 1.
+
+The checks (`oldtree.py`, `settings=True`) hold each exit and the whole text of each step (white space folded). They hold each registry reading to the values above. `RdcUsbVendorConfig` and `RdcUsbForceBulkOnly`, which no step writes, must stay as before the first step in the machine-wide key. Every `Devices` subkey must be unchanged in all six readings, a value the runner could not read (`errN`) fails them, and the leg's controller count of rdcuehci keys must hold the INF's `DWORD`. They also hold the lists and each window stage's captions and screen. A reading that is not whole fails.
 
 The host-only self-test uses synthetic readings and media, with each
 controller omitted, wrong services and root hubs, wrong exits, broken

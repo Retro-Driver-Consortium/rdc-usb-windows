@@ -1939,6 +1939,21 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             with self.subTest(build_version=version):
                 result = run(version, with_f6, "build-" + version, build=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # A build archive of an earlier release holds that release's own 64-bit txtsetup.oem.
+        preserved = {**with_f6,
+                     "nt-x64/TXTSETUP.OEM": SCRIPTS.parent / "releases/0.1.9.0/nt-x64/txtsetup.oem"}
+        serial = dict.fromkeys(verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"], payload)
+        serial["usbdrv/serial/95/rdcuserw.inf"] = self.serial_95_inf()
+        for version, files, accepted in (("0.1.9.0", preserved, True), ("0.2.0.0", {**preserved, **serial}, True),
+                                         ("0.2.1.0", {**preserved, **serial}, False),
+                                         ("0.2.1.0", {**with_f6, **serial}, True)):
+            label = "build-preserved" if files["nt-x64/TXTSETUP.OEM"] != with_f6["nt-x64/TXTSETUP.OEM"] else "build-current"
+            with self.subTest(earlier_build=version, label=label):
+                result = run(version, files, f"{label}-{version}", build=True)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode == 0, accepted, output)
+                if not accepted:
+                    self.assertIn("nt-x64/txtsetup.oem differs from its source template", output)
         full = {**signed, "boot/readme.txt": payload, "boot/images/rdcuxp.img": payload}
         result = run("0.1.8.0", full, "full-build", build=True, scope="full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2012,6 +2027,29 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                 output_dir = self.work / ("downloads-" + label)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"Unexpected floppy image in {output_dir}: f6/release/{stray_image}", result.stderr)
+        # The x64 image name follows the release: 2kxp-x64 up to 0.2.0.0, xp-x64 from 0.2.1.0.
+        result = run("0.1.9.0", signed, "x64-name-0.1.9.0", stray_image="rdc-usb-f6-xp-x64-0.1.9.0.img")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Unexpected floppy image in {self.work / 'downloads-x64-name-0.1.9.0'}:"
+                      " rdc-usb-f6-xp-x64-0.1.9.0.img", result.stderr)
+        inventory = PACK["F6"]["check_image_inventory"]
+        for version, old_name, new_name in (
+                ("0.2.0.0", "rdc-usb-f6-xp-x64-0.2.0.0.img", "rdc-usb-f6-2kxp-x64-0.2.0.0.img"),
+                ("0.2.1.0", "rdc-usb-f6-2kxp-x64-0.2.1.0.img", "rdc-usb-f6-xp-x64-0.2.1.0.img")):
+            with self.subTest(x64_name=version):
+                images = PACK["f6_image_names"](version)
+                self.assertEqual(images["nt-x64"], new_name)
+                folder = self.work / ("x64-inventory-" + version)
+                folder.mkdir()
+                for name in images.values():
+                    data = FLOPPY({"txtsetup.oem": b"fixture"})
+                    (folder / name).write_bytes(data)
+                    (folder / (name + ".sha256")).write_bytes(PACK["manifest"]({name: sha256(data).hexdigest()}))
+                inventory(folder, images)
+                (folder / old_name).write_bytes(FLOPPY({"txtsetup.oem": b"fixture"}))
+                with self.assertRaises(ValueError) as caught:
+                    inventory(folder, images)
+                self.assertIn(f"Unexpected floppy image in {folder}: {old_name}", str(caught.exception))
         renamed = self.work / "renamed"
         renamed.write_bytes(FLOPPY({"txtsetup.oem": b"fixture"}))
         for name in ("tools/unexpected.ima", "tools/unexpected.dat"):
@@ -2344,6 +2382,33 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                     if not accepted:
                         self.assertIn("unexpected catalog", result.stdout + result.stderr)
 
+    def test_verify_takes_the_64_bit_serial_set_whole_or_not_at_all(self):
+        verify = PACK["VERIFY"]
+        payload = self.work / "payload"
+        payload.write_bytes(b"fixture")
+        names = (verify["REQUIRED"] | verify["TREE_REQUIRED"] | verify["PUBLISHED_ROOT"]
+                 | verify["OLDER_REQUIRED"] |
+                 {"98-me/fe/rdcuxhci.inf", "boot/readme.txt", "integrate.txt", "settings.txt"})
+        serial = verify["SERIAL_9X"] | verify["SERIAL_NT_X86"] | verify["SERIAL_95"]
+        x64 = verify["SERIAL_NT_X64"]
+        self.assertEqual(len(x64), 4)
+        files = self.with_f6(self.with_guide(dict.fromkeys(names, payload)))
+
+        def verify_with(present):
+            archive = self.work / "base.zip"
+            archive.unlink(missing_ok=True)
+            members = {**files, **dict.fromkeys(present, payload),
+                       "usbdrv/serial/95/rdcuserw.inf": self.serial_95_inf(),
+                       "integrate.txt": SCRIPTS.parent / "releases/0.2.0.0/INTEGRATE.TXT"}
+            PACK["write_zip"](archive, members, date(2024, 1, 2))
+            return verify["verify_versioned_archive"](archive, "0.2.0.0", "full")
+
+        verify_with(serial)
+        verify_with(serial | x64)
+        for missing in sorted(x64):
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "serial/nt-x64: incomplete"):
+                verify_with(serial | (x64 - {missing}))
+
     def test_verify_requires_serial_triplet_from_0_2_0_0(self):
         verify = PACK["VERIFY"]
         payload = self.work / "payload"
@@ -2360,8 +2425,8 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
             members = {**files, **dict.fromkeys(present, payload)}
             if "usbdrv/serial/95/rdcuserw.inf" in present:
                 members["usbdrv/serial/95/rdcuserw.inf"] = self.serial_95_inf()
-            if version == "0.1.9.0":
-                members["integrate.txt"] = SCRIPTS.parent / "releases/0.1.9.0/INTEGRATE.TXT"
+            if version in ("0.1.9.0", "0.2.0.0"):
+                members["integrate.txt"] = SCRIPTS.parent / f"releases/{version}/INTEGRATE.TXT"
             PACK["write_zip"](archive, members, date(2024, 1, 2))
             return verify["verify_versioned_archive"](archive, version, "full")
 
@@ -2892,6 +2957,110 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         self.assertEqual(PACK["downloads"]("0.1.9.0"), [
             "rdc-usb-windows-0.1.9.0.zip", "rdc-usb-f6-2kxp-x86-0.1.9.0.img",
             "rdc-usb-f6-2kxp-x64-0.1.9.0.img"])
+        # Windows 2000 has no 64-bit version: from 0.2.1.0 the x64 image is named for XP alone.
+        self.assertEqual(PACK["downloads"]("0.2.0.0")[1:], [
+            "rdc-usb-f6-2kxp-x86-0.2.0.0.img", "rdc-usb-f6-2kxp-x64-0.2.0.0.img"])
+        for version in ("0.2.1.0", "0.2.10.0", "0.3.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(PACK["downloads"](version)[1:], [
+                    f"rdc-usb-f6-2kxp-x86-{version}.img", f"rdc-usb-f6-xp-x64-{version}.img"])
+
+    def test_preserved_x64_txtsetup_by_version(self):
+        # 0.1.9.0 and 0.2.0.0 shipped nt-x64\txtsetup.oem naming rdc-usb-f6-2kxp-x64; such a
+        # copy still verifies at its own version, and from 0.2.1.0 the source's own form is needed.
+        repo = SCRIPTS.parent
+        current = (repo / "src/wdm/txtsetup-amd64.oem").read_bytes()
+
+        def template_faults(data, version):
+            files = {"nt-x64/txtsetup.oem": "oem"}
+            faults = PACK["F6"]["family_members"]("nt-x64/txtsetup.oem", files, lambda _: data, repo,
+                                                  require_catalogs=False, version=version)[2]
+            return [fault for fault in faults if "differs from its source template" in fault]
+
+        for version in ("0.1.9.0", "0.2.0.0"):
+            preserved = (repo / f"releases/{version}/nt-x64/txtsetup.oem").read_bytes()
+            with self.subTest(preserved=version):
+                self.assertIn(b"rdc-usb-f6-2kxp-x64-<version>.img", preserved)
+                self.assertNotEqual(preserved, current)
+                self.assertEqual(template_faults(preserved, version), [])
+                self.assertEqual(template_faults(current, version), [])
+                self.assertNotEqual(template_faults(preserved, "0.2.1.0"), [])
+                self.assertNotEqual(template_faults(preserved, None), [])
+        self.assertIn(b"rdc-usb-f6-xp-x64-<version>.img", current)
+        self.assertEqual(template_faults(current, "0.2.1.0"), [])
+        self.assertEqual(template_faults(current, None), [])
+        # A published 0.2.0.0 guide names the earlier image; the source guide names the new one.
+        self.assertIn(b"rdc-usb-f6-2kxp-x64-<version>.img",
+                      (repo / "releases/0.2.0.0/INTEGRATE.TXT").read_bytes())
+        self.assertIn(b"rdc-usb-f6-xp-x64-<version>.img",
+                      (repo / PACK["VERIFY"]["INTEGRATE_SOURCE"]).read_bytes())
+
+    def test_f6_checker_takes_the_release_version(self):
+        # The checker's own command line: a release before 0.2.1.0 keeps its 64-bit txtsetup.oem.
+        repo = SCRIPTS.parent
+        files = {"nt-x86/txtsetup.oem": (repo / "src/wdm/txtsetup.oem").read_bytes(),
+                 "nt-x64/txtsetup.oem": (repo / "releases/0.2.0.0/nt-x64/txtsetup.oem").read_bytes(),
+                 "nt-x86/rdcuxhci.sys": b"driver", "nt-x64/rdcuxhci.sys": b"driver",
+                 "nt-x86/rdcuhlpr.sys": b"helper", "nt-x86/rdcuxhci.inf": b"[Version]\r\n",
+                 "nt-x64/rdcuxhci.inf": b"[Version]\r\nCatalogFile=rdcuxhci.cat\r\n",
+                 "nt-x64/rdcuxhci.cat": b"catalog", "nt-x64/rdcutest.cer": b"certificate"}
+        package = self.work / "package"
+        archive = self.work / "package.zip"
+        with ZipFile(archive, "w") as z:
+            for name, data in files.items():
+                path = package / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                z.writestr(name, data)
+        fault = "nt-x64/txtsetup.oem differs from its source template"
+
+        def run(expected, *options):
+            result = subprocess.run([sys.executable, "-I", SCRIPTS / "check-f6-oem.py", *options],
+                                    capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            with self.subTest(options=[str(option) for option in options]):
+                self.assertEqual(result.returncode, expected, output)
+                if expected == 1:
+                    self.assertIn(fault, output)
+
+        for source in (package, archive):
+            run(0, "--package", source, "--version", "0.2.0.0")
+            run(1, "--package", source, "--version", "0.2.1.0")
+            run(1, "--package", source)
+        for version, expected in (("0.2.0.0", 0), ("0.2.1.0", 1)):
+            images = self.work / ("images-" + version)
+            images.mkdir()
+            for name, data in floppy_members(files, version).items():
+                (images / name).write_bytes(data)
+                (images / (name + ".sha256")).write_bytes(PACK["manifest"]({name: sha256(data).hexdigest()}))
+            run(expected, "--package", package, "--kit-images", images, "--version", version)
+            run(expected, "--package", package, "--kit-images", self.work / ("made-" + version),
+                "--version", version, "--make-images")
+            image = images / PACK["f6_image_names"](version)["nt-x64"]
+            plain = self.work / f"plain-{version}.img"
+            shutil.copyfile(image, plain)
+            for folder in (package / "nt-x64", archive):
+                run(expected, "--image", image, "--folder", folder)
+                run(expected, "--image", plain, "--folder", folder, "--family", "nt-x64", "--version", version)
+                run(1, "--image", plain, "--folder", folder, "--family", "nt-x64")
+        # A versioned file name must be the one its release gave the image.
+        fault = "names this image"
+        for wrong, version in (("rdc-usb-f6-xp-x64-0.2.0.0.img", "0.2.0.0"),
+                               ("rdc-usb-f6-2kxp-x64-0.2.1.0.img", "0.2.1.0")):
+            image = self.work / wrong
+            shutil.copyfile(self.work / f"plain-{version}.img", image)
+            run(1, "--image", image, "--folder", package / "nt-x64")
+        image = self.work / "rdc-usb-f6-xp-x86-0.2.1.0.img"
+        shutil.copyfile(self.work / "images-0.2.1.0/rdc-usb-f6-2kxp-x86-0.2.1.0.img", image)
+        run(1, "--image", image, "--folder", package / "nt-x86")
+        # Options that contradict a versioned file name are refused before any check.
+        named = self.work / "images-0.2.1.0/rdc-usb-f6-xp-x64-0.2.1.0.img"
+        run(2, "--image", named, "--folder", package / "nt-x64", "--version", "0.2.0.0")
+        named = self.work / "rdc-usb-f6-2kxp-x86-0.2.0.0.img"
+        shutil.copyfile(self.work / "plain-0.2.0.0.img", named)
+        run(2, "--image", named, "--folder", package / "nt-x64", "--family", "nt-x64")
+        run(2, "--version", "0.2.0.0")
+        run(2, "--package", package, "--version", "0.2")
 
     def test_repack_is_deterministic(self):
         date = CUT["release_day"]("2024-01-02")
@@ -3553,7 +3722,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                     ("x64 TXTSETUP.OEM path", r"nt-x64\\TXTSETUP\.OEM"),
                     ("F6 key", r"\bpress F6\b"),
                     ("x86 floppy image", r"\brdc-usb-f6-2kxp-x86-<version>\.img\b"),
-                    ("x64 floppy image", r"\brdc-usb-f6-2kxp-x64-<version>\.img\b"),
+                    ("x64 floppy image", r"\brdc-usb-f6-xp-x64-<version>\.img\b"),
                     ("separate release files", r"as separate files on its release page, beside this download"),
                     ("sidecar hash", r"its SHA-256 is in the \.sha256 file beside it"),
                     ("copy the four CD files", r"copy USBD\.SY_, HIDCLASS\.SY_, HIDPARSE\.SY_ and "
@@ -3566,7 +3735,7 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
         self.assertEqual(problems(source), [])
         cuts = (("F8 step", "press F8"), ("EHCI restriction", "Service Pack 4"),
                 ("x86 floppy image", "rdc-usb-f6-2kxp-x86-<version>.img"),
-                ("x64 floppy image", "rdc-usb-f6-2kxp-x64-<version>.img"),
+                ("x64 floppy image", "rdc-usb-f6-xp-x64-<version>.img"),
                 ("separate release files", "as separate files on its release page, beside this download"),
                 ("sidecar hash", "its SHA-256 is in the .sha256 file beside it"),
                 ("copy the four CD files", "USBSTOR.SY_"), ("copy to the floppy root", "root of the floppy"),

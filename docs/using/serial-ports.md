@@ -33,7 +33,20 @@ it. For a new assignment the driver uses the lowest available number from
 `RdcUsbSerialMinPort`, skipping names already assigned to the computer's
 own ports and other devices.
 
-On Windows NT 3.1 to 4.0 the driver gives each arriving port the lowest free COM number starting at `RdcUsbSerialMinPort`. The port is the device `\Device\RdcuSerial<n>` named `COM<m>`. It has a value under `HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\SERIALCOMM`, where terminal programs look for ports.
+On Windows NT 3.1 to 4.0 the driver keeps each adapter's COM number in
+the registry key
+`HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WDMHOST\RdcUsbSerialPorts`.
+Setup's uninstall removes the key with the serial driver. It keeps the
+key when its install record is missing, and on a system installed from
+the RDC USB driver disk. On Windows 2000 and later Windows keeps the
+numbers with the ports. When Setup withdraws the serial driver it installed, at
+uninstall or after you untick USB serial ports, it also removes the key
+`Services\rdcuser\RdcUsbSerialPorts`, if there is one. The
+key stays while a device is still installed with the serial driver, while
+Setup keeps its record of the driver, and where Setup did not install the
+driver.
+
+On Windows NT 3.1 to 4.0 an adapter the driver can recognize again keeps its COM number while that number is free. Any other port gets the lowest free COM number starting at `RdcUsbSerialMinPort`; a number kept for an absent adapter is not free. The port is the device `\Device\RdcuSerial<n>` named `COM<m>`. It has a value under `HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\SERIALCOMM`, where terminal programs look for ports.
 
 On Windows 95, with `RdcUsbSerialVcomm` 1, each port is a COM port of VCOMM, `COM<m>`, opened by name. With any other value or with the setting absent, nothing is given to the system and the ports are named in the debugger's log alone.
 
@@ -83,16 +96,26 @@ and saves it for the adapter. Check the COM number in Device Manager.
 
 CDC-ACM devices use Windows' own `usbser.sys` through `rdcucdc.inf`.
 
+## Windows XP x64 and 64-bit Windows Vista and 7
+
+The Have Disk folder is `USBDRV\serial\nt-x64`. Keep `rdcuser2.inf`,
+`rdcuserc.inf`, `rdcuser.sys` and `rdcuser.cat` together in that folder.
+Setup offers and stages the set as on 32-bit Windows XP, and the steps to
+install an adapter are the same. On 64-bit Windows Vista and 7 the driver
+needs Test Mode, and Setup trusts its certificate as for the other signed
+drivers (see [Installing](install.md#secure-boot)). If the Windows Security
+message appears, choose **Install this driver software anyway**.
+
 ## Settings
 
 `rdcuserw.inf` writes them at their defaults, never over a value already there, and writes `RdcUsbSerialVcomm` 1 on Windows 95. On Windows 98 first edition, Windows 98 Second Edition and ME, `rdcuser9.inf` writes the same defaults and sets `RdcUsbSerialVcomm` to 1; a value that is not there reads as its default. Each is read from the adapter's driver key when the device starts. A value is a `REG_DWORD`, or its four bytes as a binary value; a value outside its range reads as its default.
 
-On Windows 2000 and 32-bit Windows XP, `rdcuser2.inf` writes the three
-port number and receive settings, preserving existing values.
+On Windows 2000 and later, `rdcuser2.inf` writes the three port number and
+receive settings, preserving existing values.
 
 | Value | Default | Range | What it does |
 |---|---|---|---|
 | `RdcUsbSerialMinPort` | 3 | 1 to 255 | The lowest COM number a port is given |
-| `RdcUsbSerialRxTransfers` | 8 | 1 to 16 | Reads from the adapter kept in flight for each port |
-| `RdcUsbSerialRxSize` | 4096 | 64 to 16384 | The bytes of each |
+| `RdcUsbSerialRxTransfers` | 8 | 1 to 16 | Reads from the adapter kept in flight for each port. OTi6858 and MCT U232 adapters always have one read of one USB packet and ignore this value. |
+| `RdcUsbSerialRxSize` | 4096 | 64 to 16384 | The bytes of each, and the memory set aside for each, rounded down to whole USB packets and at least one. A CDC-ACM device's reads are always one USB packet long, and on Windows 95, 98 and ME so are those of every adapter except an FTDI one; those ports set aside one USB packet a read and ignore this value. OTi6858 and MCT U232 adapters always have one read of one USB packet and ignore this value. |
 | `RdcUsbSerialVcomm` | none | 1 | On Windows 95, Windows 98 first edition, Windows 98 Second Edition and ME, 1 gives the ports to VCOMM as COM ports; absent or any other value, they are not. Windows NT ignores it, whatever it holds |

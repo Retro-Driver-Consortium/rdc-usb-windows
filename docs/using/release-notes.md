@@ -6,7 +6,24 @@ Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/releas
 
 See the [0.1.2.0 release notes](release-notes-0.1.2.0.md) for the first public download.
 
-Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md).
+Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md).
+
+## Changes in 0.2.1.0
+
+See also the [0.2.1.0 release notes](release-notes-0.2.1.0.md).
+
+- Windows NT 3.1 to 4.0: a USB CD or DVD drive gets a drive letter when the USB driver starts after Windows, also when the PC has no other CD drive.
+- **64-bit Windows, USB serial adapters.** They now also work on Windows XP x64 and 64-bit Windows Vista and 7. The files are in `USBDRV\serial\nt-x64\`. Vista and 7 need Test Mode.
+- **Windows NT 3.1 to 4.0 (with rdc-winwdm), USB serial ports keep their COM numbers.** An adapter that is unplugged and plugged in again gets the same COM number, and the number stays reserved for it while it is away.
+- **USB serial ports use less memory.** CDC-ACM ports, and on Windows 95, 98 and ME all ports except FTDI ones, now set aside only one USB packet for each read. `RdcUsbSerialRxSize` has no effect on them.
+- **Setup and a power cut.** If the power goes off while Setup is copying files, run Setup again: it mends or replaces what was left and finishes.
+- **Windows 98 and Me, a stopped first installation.** Running Setup again keeps the choices of the stopped run, so the USB storage driver is not left out.
+- **Cancelled transfers.** In rare cases a USB 1.1 or 2.0 driver could hang when a transfer was cancelled, for example when a device was unplugged. This is fixed.
+- **Renesas uPD720201 and uPD720202 USB 3 controllers.** Two new settings, `RdcUsbXhciPacketAlign` and `RdcUsbXhciDoorbellReadback`, are on for these controllers by default and off for all others.
+- **Windows 95 first release.** Setup now says how to answer the New Hardware Found box for the root hub after the restart.
+- **Text-mode Setup (F6), 64-bit floppy image.** The 64-bit floppy image is renamed from `rdc-usb-f6-2kxp-x64-<version>.img` to `rdc-usb-f6-xp-x64-<version>.img`, because Windows 2000 has no 64-bit version. The 32-bit image keeps its name, `rdc-usb-f6-2kxp-x86-<version>.img`.
+- **Core.** The drivers build against rdc-usb-core 0.2.2.0.
+- **Function drivers.** The download carries rdc-usb-function-drivers 0.2.1.0.
 
 ## Changes in 0.2.0.0
 

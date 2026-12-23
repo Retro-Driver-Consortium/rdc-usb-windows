@@ -2862,3 +2862,70 @@ packages and media states, exact read diagnostics, and a completed UAS
 restage using the retained transaction token. On 98 SE and ME the binding
 diagnostic names the device that blocks the shared SYS update. Guest readings check SetupAPI and the applied
 package on XP and x64, and WININIT and the applied SYS on 98 SE.
+
+### A run after a stopped first install
+
+Setup writes the install folder's record early and the Add/Remove
+Programs entry at its end. A run that finds the folder recorded and no
+entry takes the earlier run for a first install that stopped: it starts
+from the first install's choices and ticks what that run had finished or
+begun, so the USB storage driver is not left out. A finished install,
+with its entry, keeps its choices as before. This holds on Windows 98 and
+ME and on 2000 and later (fn_read, arp_listed in rdcu_inst_eng.c;
+test_ext_eng.c).
+
+The copies Setup makes are safe to stop as well. A copy's file list
+(RDCUINST.LST, RDCUHD.LST) is on the disk, line by line, before the file
+each line names is copied, and on 2000 and later each copied file is on
+the disk before the list's END line. Otherwise a power cut could leave
+files with a list that was lost: the next runs took them for the user's,
+kept them and could not finish, as 0.2.0.0 did.
+
+A run also repairs what such a cut left on 2000 and later. The local
+copy's folder (%windir%\RDCUSB\<hash>) is named by the package's content,
+so each file in it is held against this package's: the same bytes, or
+their beginning followed by nothing or by zeros. A folder whose list has
+no END is emptied and copied again when every entry is accounted for that
+way; otherwise only what the list still names is deleted, and the run
+stops as before. In a finished folder, which Windows' own copies of the
+INFs may name, only a file that is missing or cut short is copied again.
+The Have Disk copy, on every system, gives up the same files from its
+staging folder, and from the install folder when its list there has no
+END; any other file stays. On 98 SE and ME the staging folder also gives
+up a serial INF cut short while Setup wrote it (cut_bytes, local_cut,
+local_mend_one, cut_drop_one, cut_serial). test_ext_cut.c runs the
+three copies on a real folder, stops them before and after each list
+write, copy, flush and rename, and runs them again.
+
+Guest readings, in QEMU, one run each, with a package built from this
+change. QEMU was ended while Setup copied, when the MIDI driver's local
+copy appeared, and Setup was run again at the next start.
+
+- Windows XP SP3 on NTFS and Windows 2000 SP4 on FAT32: the next run
+  ended asking for a restart, with the drivers registered; the uninstall
+  left no driver key, no entry and no file. These two runs read Setup
+  only: no adapter was plugged, and the adapter rows of the rig were not
+  read.
+- Windows ME: nothing new beside
+  [the earlier readings](../testing/setup-power-cut-9x.md); the second run
+  completed with every file.
+- Setup as released in 0.2.0.0's copy code, on XP: after one such cut it
+  stopped at every later run, at three starts. In five further runs it
+  recovered from the cut, also with the copy's list and record removed by
+  hand. So the new Setup was not run in a guest on a state the old one is
+  stuck on; `test_ext_cut.c` covers that state on a real folder.
+
+Not repaired: a folder left by another package version, which no later run
+needs; and on 98 SE and ME the staging copy in the install folder whose
+list an earlier Setup lost, where the run says which file is in the way.
+
+Limits, each leaving Windows starting and a run that completes:
+
+- A choice the user cleared in the stopped run is not recorded there, so
+  the next run shows the first install's tick again. The function
+  drivers page and /nodrv clear it.
+- A package without its Setup window program, or an entry that could not
+  be written, has no entry after a finished install either, and the next
+  run starts from the first install's choices.
+- When storage had been left out earlier and a later run stops twice, its
+  box is shown unticked.

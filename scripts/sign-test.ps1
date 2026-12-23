@@ -63,7 +63,8 @@
 # [SourceDisksFiles] and [SourceDisksFiles.amd64] name, and signed. An INF
 # that names no catalog gets none, and is said so (the INF-only packages,
 # roadmap question 182). The signed function-drivers release already
-# supplies USBDRV\audio\nt-x64 whole, so it is outside this signing plan.
+# supplies USBDRV\audio\nt-x64 and USBDRV\serial\nt-x64 whole, so they are
+# outside this signing plan.
 # For ordinary packages, RDCU_DRIVERVER_DATE
 # (MM/dd/yyyy) sets each unsigned catalog's ThisUpdate to midnight UTC
 # before signing, using RDCU_PYTHON or python and stamp-catalog-date.py.
@@ -76,8 +77,8 @@
 # over rdcuxhci.inf and rdcuxhci.sys, as before. It writes the certificate's
 # public half as nt-x64\rdcutest.cer, which a machine in test-signing mode
 # adds to its Root and TrustedPublisher stores. The pinned UAS, gamepad,
-# MIDI and audio sets retain their function-driver signatures and shared
-# certificate. At the end it runs the key
+# MIDI, audio and serial sets retain their function-driver signatures and
+# shared certificate. At the end it runs the key
 # check (scripts\check-keys.ps1 -Path) over the package. For the
 # signing, the .pfx is read first without touching the store (it must hold
 # one certificate with its private key and nothing else, and that
@@ -560,7 +561,7 @@ $uasProtect = @{}
 if (-not $BootX64) {
     $fdCert = Get-ClassReleaseCertificatePath $fdFiles -AllowMissing
     $presigned = @($fdFiles.Keys | Where-Object {
-        $_ -match '^USBDRV/(audio|gamepad|midi)/nt-x64/[^/]+\.cat$' -and
+        $_ -match '^USBDRV/(audio|gamepad|midi|serial)/nt-x64/[^/]+\.cat$' -and
         (Test-Path -LiteralPath (Join-Path $Package (Split-Path -Parent $_)) -PathType Container)
     } | ForEach-Object { Split-Path -Parent $_ })
     # The pinned UAS set (design record 0072, section 2.4). Whether the
@@ -596,7 +597,7 @@ if (-not $BootX64) {
     # Whatever the package carries and the inventory names, no INF of this
     # plan may make or cover a file of the UAS set's paths.
     foreach ($rel in $uasSet) { $uasProtect[[IO.Path]::GetFullPath((Join-Path $Package $rel)).ToLowerInvariant()] = $true }
-    foreach ($kind in @("audio", "gamepad", "midi")) {
+    foreach ($kind in @("audio", "gamepad", "midi", "serial")) {
         $path = Join-Path $Package "USBDRV\$kind\nt-x64"
         if ($path -in $folders -and
             -not (@($presigned | ForEach-Object { Join-Path $Package $_ }) -contains $path)) {
@@ -620,7 +621,7 @@ if (-not $BootX64) {
     } elseif ($presigned.Count -gt 0 -or $pinnedFamily.Count -gt 0) {
         throw "The pinned x64 function-driver sets require their shared certificate"
     } elseif ($Release -and @($folders | Where-Object {
-        $_.Replace([char]92, [char]47) -match '/USBDRV/(audio|gamepad|midi)/nt-x64$' -and
+        $_.Replace([char]92, [char]47) -match '/USBDRV/(audio|gamepad|midi|serial)/nt-x64$' -and
         @(Get-ChildItem -LiteralPath $_ -Filter '*.cat' -File).Count -gt 0
     }).Count -gt 0) {
         throw "Signed x64 function-driver sets require their pinned inventory"

@@ -70,7 +70,7 @@ This package needs rdc-winwdm 1.5 or later. The limits below are those of rdc-wi
 
   The stop is due to the volatile subkey. Registry files of up to 16 MB start.
 
-  This package's hosted storage driver `rdcumsc.sys` puts `RdcUsbDiskClassAlias` under `HKLM\HARDWARE`, which the loader never reads. A fresh install therefore does not trigger the stop.
+  On these two systems this package's hosted storage driver `rdcumsc.sys` puts its volatile keys, `RdcUsbDiskClassAlias` and `RdcUsbCdClassAlias`, under `HKLM\HARDWARE`, which the loader never reads. A fresh install therefore does not trigger the stop. On Windows NT 4.0 the same keys are under `Services`, where that system needs them and starts with them.
 
   An older `rdcumsc.sys` that made the volatile key `Services\RdcUsbDiskClassAlias` may already have left the volatile count in the SYSTEM file, causing the next start to stop. Install this package before the older driver runs (before the first start in which it loads a disk class), or repair the file offline. The rdc-winwdm record `nt35-volatile-services-key.md` shows which count must be zero.
 
@@ -95,7 +95,7 @@ The same package folder serves all of these Windows; the installer offers the sa
 | USB printers | yes | yes | yes |
 | USB audio and MIDI (optional) | yes | yes | yes |
 | Windows NT text-mode Setup driver disk (builds that carry `BOOT`) | no | yes | yes |
-| The Setup window | says to use the console | not made; the console is used | shows the plan; the console installs |
+| The Setup window | shows the plan; installs | not made; the console is used | shows the plan; the console installs |
 
 Windows 95's first release (build 950) has no USB support of its own; the install is the same. A Windows 95 that has `NTKERN.VXD` in the Windows folder's `SYSTEM\VMM32`, as with the OSR 2.1 USB supplement, is stopped before any change (see [Stops before any change](#stops-before-any-change)).
 
@@ -236,7 +236,7 @@ use `RdcUsbMidiUmp` with a default of 0.
 
 ## Installing on Windows 95
 
-With rdc-winwdm found, the Setup window changes nothing: it says to run `INSTALL /console` from the package's top folder. The console and the script installer make the install; these systems get no pages.
+With rdc-winwdm found, the Setup window installs on Windows 95: it shows the plan and its choices, then installs. The console and the script installer do the same.
 
 - The plan shows a box for each controller type and a row for each controller. The UHCI, OHCI and EHCI boxes act as one, as on NT; `/xhci` is its own.
 - The separate Thunderbolt / USB4 choice installs the connection manager from `rdcucmw.inf` on its matching host interfaces. The console asks whether to install it; `/thunderbolt` answers yes. `/yes` and `/list` use the choice's default: leave a new install out, update an installed connection manager unless another driver serves the host. Answering no keeps an installed driver. Its image `rdcucm.sys` goes in `SYSTEM32\DRIVERS`, its INF in `INF\OTHER`; both are recorded for update and uninstall. The NT bridge filter is not installed on Windows 95.

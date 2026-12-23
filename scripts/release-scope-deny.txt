@@ -28,7 +28,7 @@
     audio/(98-me|nt-x86|nt-x64)/rdcuaud\.sys |
     midi/(98-me|nt-x86|nt-x64)/rdcumidi\.sys |
     printer/98-me/rdcupr(n\.sys|mn\.dll) |
-    serial/(98-me|nt-x86)/rdcuser\.sys |
+    serial/(98-me|nt-x86|nt-x64)/rdcuser\.sys |
     serial/98-me/rdcusrpd\.vxd
 )$)
 (?:.*/)?(

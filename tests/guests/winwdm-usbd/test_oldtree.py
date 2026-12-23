@@ -130,8 +130,8 @@ def captions(*lines):
 # past half the width goes on at its own indent, another at the value's.
 EHCI_ROWS_TEXT = (
     "  USB 2.0 and 1.1 (rdcuehci)\n"
-    "    RdcUsbForceBulkOnly: {fbo}; default 1 (Bulk-Only)\n"
-    "    RdcUsbBulkOnlyOwnId (advanced): 1 (on); default 1 (on)\n"
+    "    ehci:RdcUsbForceBulkOnly: {fbo}; default 1 (Bulk-Only)\n"
+    "    ehci:RdcUsbBulkOnlyOwnId (advanced): 1 (on); default 1 (on)\n"
     "    RdcUsbVendorConfig (advanced): {vc};\n"
     "    default 1 (choose the vendor-specific one)\n"
     "    RdcUsbUsb3Hubs (advanced): 1 (its SuperSpeed part too); default 1 (its\n"
@@ -140,7 +140,7 @@ EHCI_ROWS_TEXT = (
     "                                 default 0 (one translator for all its ports)\n"
     "    RdcUsbDisableControllers (advanced): 0; default 0\n"
     "    RdcUsbOhciOutPackets (advanced): 0; default 0\n"
-    "    RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\n")
+    "    ehci:RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\n")
 EHCI_SET1 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="1 (choose the vendor-specific one)")
 EHCI_SET2 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="1 (Bulk-Only)", vc="0 (keep the first configuration)")
 EHCI_SET4 = "Settings\n\n" + EHCI_ROWS_TEXT.format(fbo="0 (UAS where supported)", vc="0 (keep the first configuration)")
@@ -154,6 +154,19 @@ def ehci_reg(vc, fbo, t=3, n=1, mwvc=1):
                     % (10 + i, v, t, fbo) for i in range(n)) +
             "key 0001 desc=USB Root Hub (RDC); RdcUsbVendorConfig=- RdcUsbForceBulkOnly=-\r\n"
             "machine; RdcUsbVendorConfig=4:%d RdcUsbForceBulkOnly=4:0\r\nend\r\n" % mwvc)
+
+
+# /set /show on NT 3.1 to 4.0: the machine-wide rows and rdcuehci's (design
+# record 0278), its twins by their "ehci:" and "cm:" keys
+NT_PLAIN_LIST = ("Settings\n\n"
+                 "  USB (rdcuxhci)\n"
+                 "    RdcUsbDmaStaging (advanced): 0 - no: the programs' own memory, no copy;\n"
+                 "    default 0 - no: the programs' own memory, no copy\n"
+                 "  Thunderbolt / USB4 (rdcucm)\n"
+                 "    RdcUsbCmApprove: 1 - yes; default 1 - yes\n"
+                 "    cm:RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\n"
+                 "  USB 2.0 and 1.1 (rdcuehci)\n"
+                 "    ehci:RdcUsbForceBulkOnly: hosted controller key unresolved; default 1 - Bulk-Only\n")
 
 
 def fixture(system="nt40", leg="ich9", offered=False):
@@ -170,7 +183,7 @@ def fixture(system="nt40", leg="ich9", offered=False):
         codes = "report 0\ngui1 0\n"
     done = "DONE %d\r\n" % len(codes.splitlines())
     files = {"RUNOK.TXT": b"RUNOK \r\n", "REPORT.TXT": b(report), "DEVICES.TXT": b(devices),
-             "SETTINGS.TXT": b("Settings\n\n" if system.startswith("nt") else EHCI_SET1),
+             "SETTINGS.TXT": b(NT_PLAIN_LIST if system.startswith("nt") else EHCI_SET1),
              "EXITS.TXT": b(codes), "GUI1.TXT": captions("T|RDC USB Tree 0.1.4.0", "C|ok"), "DONE.TXT": done.encode()}
     if system in ("nt31", "nt35"):
         del files["DEVICES.TXT"], files["SETTINGS.TXT"]
@@ -623,8 +636,8 @@ class Checks(unittest.TestCase):
         self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
         # a controller's line contradicting its row
         g = dict(f)
-        g["TSET2.TXT"] = f["TSET2.TXT"].replace(b"\r\n    RdcUsbBulkOnlyOwnId",
-                                                b"\r\n      USB Open Host Controller (RDC): 0 (UAS where supported)\r\n    RdcUsbBulkOnlyOwnId", 1)
+        g["TSET2.TXT"] = f["TSET2.TXT"].replace(b"\r\n    ehci:RdcUsbBulkOnlyOwnId",
+                                                b"\r\n      USB Open Host Controller (RDC): 0 (UAS where supported)\r\n    ehci:RdcUsbBulkOnlyOwnId", 1)
         self.assertNotEqual(g["TSET2.TXT"], f["TSET2.TXT"])
         self.assertIn("rdcuehci settings tab", self.failed(g, "osr2"))
         # the right leading number, text saying another value is in force
@@ -1944,6 +1957,688 @@ class DiskChecks(unittest.TestCase):
 
 
 TREE_ = DiskChecks.TREE
+
+
+# ---- the settings leg (task 12.12) ---------------------------------------
+
+def nt_line(head, vals):
+    return head + "".join(" %s=%s" % (n, vals.get(n, "absent")) for n in T.NT_VALUES)
+
+
+def nt_reg(machine, n=4, ctl=None):
+    """The runner's nt_dump file: MACHINE None (no key) or {name: token};
+    N rdcuehci controller keys with the INF's values (CTL overrides them)
+    and a root hub key that holds none."""
+    out = [T.NT_MACHINE.join(("machine [", "];")) + " nokey" if machine is None else
+           nt_line("machine [%s];" % T.NT_MACHINE, machine)]
+    inf = {"RdcUsbInterruptMode": "4:0", "RdcUsbLogVerbosity": "4:1", "RdcUsbVendorConfig": "4:1",
+           "RdcUsbForceBulkOnly": "4:0"}
+    inf.update(ctl or {})
+    for i in range(n):
+        sub = "Pci.0.29.%d" % i
+        out.append(nt_line("device %s [%s\\%s];" % (sub, T.NT_DEVICES, sub), inf))
+    sub = "USB#RDCUEHCI_ROOT_HUB#1"
+    out.append(nt_line("device %s [%s\\%s];" % (sub, T.NT_DEVICES, sub), {}))
+    return ("\r\n".join(out) + "\r\nend\r\n").encode("ascii")
+
+
+NT_LIST = ("Settings\n\n"
+           "  USB (rdcuxhci)\n"
+           "    RdcUsbDmaStaging (advanced): {dma};\n"
+           "    default 0 - no: the programs' own memory, no copy\n"
+           "  Thunderbolt / USB4 (rdcucm)\n"
+           "    RdcUsbCmApprove: {cmap}; default 1 - yes\n"
+           "    cm:RdcUsbInterruptMode (advanced): {irq}; default 0 - automatic\n"
+           "  USB 2.0 and 1.1 (rdcuehci)\n"
+           "    ehci:RdcUsbForceBulkOnly: 0 - UAS where supported; default 1 - Bulk-Only\n"
+           "    RdcUsbVendorConfig (advanced): 1 - choose the vendor-specific one; default\n"
+           "                                   1 - choose the vendor-specific one\n")
+
+NT_BOX = ("RdcUsbDmaStaging set to 0 - no: the programs' own memory, no copy.\n"
+          "Restart Windows for this to take effect: RdcUsbDmaStaging.\n\n"
+          "Save your work first: every USB device stops while Windows restarts. Restart Windows now?")
+NT_LOG = ("main found\r\ntree home\r\nsettings found\r\nselected yes after 0 moves\r\n"
+          "choices 2 current 1 zero 0\r\npicked 0\r\nbox 1 answered 7\r\nboxes 1\r\n"
+          "level found\r\nlevel now rdcuxhci Now: 2 - diagnostic (machine-wide)\r\nlevel now rdcuehci Now: 2 - diagnostic\r\n"
+          "level now rdcucm Now: 1 - normal (default) (no value set)\r\n"
+          "level rdcucm 2 checked yes enabled yes\r\nbox 1 answered 7\r\nlevel boxes 1\r\n"
+          "level closed\r\nsettings closed\r\n")
+NT_LEVEL_BOX = ("RdcUsbCmLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n\n"
+                "The drivers read the logging level only when they start, so the new level takes effect "
+                "after a restart.\n\nRestart Windows now?")
+NT_SCREENS = ("gui1",) + T.NT_WINDOW_PHASES
+
+
+NT_REG2 = {"RdcUsbDmaStaging": "4:1", "RdcUsbCmApprove": "4:0", "RdcUsbInterruptMode": "4:1",
+           "RdcUsbLogVerbosity": "4:2"}
+NT_REG3 = dict(NT_REG2, RdcUsbDmaStaging="4:0", RdcUsbCmLogVerbosity="4:2")
+NT_REG4 = dict(NT_REG3, RdcUsbCmApprove="4:1", RdcUsbInterruptMode="4:0", RdcUsbLogVerbosity="4:1",
+               RdcUsbCmLogVerbosity="4:1")
+NT_REG5 = dict(NT_REG4, RdcUsbCmLogVerbosity="4:2")
+
+
+def settings_fixture(leg="ich9"):
+    """A whole settings leg as the runner leaves it, every expectation of
+    the code met."""
+    f = fixture("nt40", leg)
+    n = len(R.O.LEGS[leg]["ctl"])
+    codes = ("report 0\ndevices 0\nsettings 0\nntdma 3\nntcmirq 3\nntcmap 3\nntvend 1\nntlevel 0\n"
+             "ntshow 0\nntwin 0\nntback 3\nntlvback 0\nntcmreset 0\nntcmlevel 0\nntcmlvback 0\ngui1 0\n")
+    f["EXITS.TXT"] = b(codes)
+    f["DONE.TXT"] = b"DONE 16\r\n"
+    f["SETTINGS.TXT"] = b(NT_LIST.format(dma="0 - no: the programs' own memory, no copy", cmap="1 - yes",
+                                         irq="0 - automatic"))
+    f["NSSHOW.TXT"] = b(NT_LIST.format(dma="1 - yes (machine-wide)", cmap="0 - no (machine-wide)",
+                                       irq="1 - interrupt only"))
+    f["NTREG1.TXT"] = nt_reg(None, n)
+    f["NTREG2.TXT"] = nt_reg(NT_REG2, n)
+    f["NTREG3.TXT"] = nt_reg(NT_REG3, n)
+    f["NTREG4.TXT"] = nt_reg(NT_REG4, n)
+    f["NTREG5.TXT"] = nt_reg(NT_REG5, n)
+    f["NTREG6.TXT"] = nt_reg(NT_REG4, n)
+    # the Tree wraps its console text: the checks fold the white space
+    f["NSDMA.TXT"] = b("RdcUsbDmaStaging set to 1 - yes.\nRestart Windows for this to take effect:\n"
+                       "RdcUsbDmaStaging.\n")
+    f["NSCMIRQ.TXT"] = b("cm:RdcUsbInterruptMode set to 1 - interrupt only.\n"
+                         "Restart Windows for this to take effect: cm:RdcUsbInterruptMode.\n")
+    f["NSCMAP.TXT"] = b("RdcUsbCmApprove set to 0 - no.\nRestart Windows for this to take effect: RdcUsbCmApprove.\n")
+    f["NSVEND.TXT"] = b("RdcUsbVendorConfig: The host can restore EHCI installation defaults at\n"
+                        "restart. Per-controller changes are unavailable. Nothing was changed.\n")
+    f["NSLEVEL.TXT"] = b("RdcUsbLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n"
+                         "RdcUsbLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n")
+    f["NSLVBACK.TXT"] = f["NSLEVEL.TXT"].replace(b"2 - diagnostic", b"1 - normal (default)")
+    f["NSCMLV.TXT"] = b("RdcUsbCmLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n")
+    f["NSCMRST.TXT"] = f["NSCMLVB.TXT"] = f["NSCMLV.TXT"].replace(b"2 - diagnostic", b"1 - normal (default)")
+    f["NSBACK.TXT"] = b("RdcUsbDmaStaging stays 0 - no: the programs' own memory, no copy: it already is.\n"
+                        "RdcUsbCmApprove set to 1 - yes.\ncm:RdcUsbInterruptMode set to 0 - automatic.\n"
+                        "Restart Windows for this to take effect: RdcUsbCmApprove,\ncm:RdcUsbInterruptMode.\n")
+    f["NSWLOG.TXT"] = NT_LOG.encode("ascii")
+    f["NSW1.TXT"] = captions("T|RDC USB Settings", "C|Show &advanced settings")
+    f["NSW2.TXT"] = captions("T|RDC USB Settings", "C|RdcUsbDmaStaging",
+                             "C|" + T.NT_NOTE + ", so that a controller that stops answering lets every request finish.")
+    f["NSW3.TXT"] = captions("T|RDC USB Settings", "C|" + T.NT_CHOICE0 + " (default)")
+    f["NSW4.TXT"] = captions("M|", "T|RDC USB Settings", "C|&Yes", "C|&No", "C|" + NT_BOX)
+    f["NSW5.TXT"] = captions("T|RDC USB Settings", "C|&Apply")
+    f["NSW6.TXT"] = captions("T|Logging level", "C|Now: 2 - diagnostic (machine-wide)",
+                             "C|Now: 1 - normal (default) (no value set)", "C|2 - diagnostic")
+    f["NSW7.TXT"] = captions("M|", "T|Logging level", "C|&Yes", "C|&No", "C|" + NT_LEVEL_BOX)
+    return f
+
+
+class SettingsLeg(unittest.TestCase):
+    NAMED = ("settings list", "ntdma exit and text", "ntcmirq exit and text", "ntcmap exit and text",
+             "ntvend refused (rdcuehci on legacy NT)", "ntlevel exit and text", "ntback exit and text",
+             "ntlvback exit and text", "ntcmreset exit and text", "ntcmlevel exit and text",
+             "ntcmlvback exit and text", "ntshow exit",
+             "SETTINGS.TXT settings rows", "NSSHOW.TXT settings rows", "settings leg registry readings",
+             "machine key before the writes", "machine rows written by /set",
+             "the window wrote RdcUsbDmaStaging and rdcucm's level", "put-back written",
+             "rdcucm's level written by /setlevel", "rdcucm's level put back", "values no step writes left alone", "rdcuehci controller keys unchanged",
+             "ntwin settings window opened", "ntwin row selected by Find", "ntwin value 0 picked",
+             "ntwin restart question answered No", "ntwin settings window after Apply",
+             "ntwin Logging level window set rdcucm 2", "ntwin Logging level restart question answered No",
+             "ntwin window closed")
+
+    def rows(self, f, screens=NT_SCREENS, leg="ich9"):
+        return {w: v for w, v, _ in T.checks("nt40", leg, f, screens, settings=True)}
+
+    def failed(self, f, screens=NT_SCREENS):
+        return [w for w, v in self.rows(f, screens).items() if v == T.FAIL]
+
+    def test_good_evidence_passes_every_named_row(self):
+        for leg in ("ich9", "ohci"):
+            rows = self.rows(settings_fixture(leg), leg=leg)
+            self.assertEqual([], [w for w, v in rows.items() if v == T.FAIL], leg)
+            for name in self.NAMED:
+                self.assertEqual(T.PASS, rows[name], name)
+
+    def test_other_legs_are_unchanged(self):
+        # without --settings the leg's checks are the plain NT 4.0 leg's
+        f = fixture("nt40")
+        plain = T.checks("nt40", "ich9", f, ("gui1",))
+        self.assertEqual(plain, T.checks("nt40", "ich9", f, ("gui1",), settings=False))
+        self.assertFalse([w for w, _, _ in plain if w.startswith("nt") or "registry readings" in w])
+        # and the settings leg's exits are not the plain leg's
+        self.assertIn("exit log format", self.failedp(settings_fixture()))
+
+    def failedp(self, f):
+        return [w for w, v, _ in T.checks("nt40", "ich9", f, NT_SCREENS) if v == T.FAIL]
+
+    def test_value_missing_or_of_another_type(self):
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg({"RdcUsbCmApprove": "4:0"})
+        self.assertIn("machine rows written by /set", self.failed(f))
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg({"RdcUsbDmaStaging": "3:1", "RdcUsbCmApprove": "4:0"})
+        self.assertIn("machine rows written by /set", self.failed(f))
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:1", "RdcUsbCmApprove": "1:len2"})
+        self.assertIn("machine rows written by /set", self.failed(f))
+        f = settings_fixture()
+        f["NTREG3.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:1", "RdcUsbCmApprove": "4:0"})
+        self.assertIn("the window wrote RdcUsbDmaStaging and rdcucm's level", self.failed(f))
+        f = settings_fixture()
+        # written machine-wide, but the key gone after the window
+        f["NTREG3.TXT"] = nt_reg(None)
+        self.assertIn("the window wrote RdcUsbDmaStaging and rdcucm's level", self.failed(f))
+        f = settings_fixture()
+        f["NTREG1.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:1"})
+        self.assertIn("machine key before the writes", self.failed(f))
+
+    def test_a_controller_key_changed(self):
+        for name in ("NTREG2.TXT", "NTREG3.TXT", "NTREG4.TXT"):
+            f = settings_fixture()
+            f[name] = nt_reg(T.nt_dump(f[name].decode())["machine"], ctl={"RdcUsbVendorConfig": "4:0"})
+            self.assertIn("rdcuehci controller keys unchanged", self.failed(f), name)
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:1", "RdcUsbCmApprove": "4:0"}, 3)
+        self.assertIn("rdcuehci controller keys unchanged", self.failed(f))
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:1", "RdcUsbCmApprove": "4:0"}, ctl={"RdcUsbDmaStaging": "4:1"})
+        self.assertIn("rdcuehci controller keys unchanged", self.failed(f))
+        # the controller keys must be the leg's, each a DWORD as the INF writes it
+        f = settings_fixture()
+        for i in range(1, 5):
+            name = "NTREG%d.TXT" % i
+            f[name] = nt_reg(T.nt_dump(f[name].decode())["machine"], 3)
+        self.assertIn("settings leg registry readings", self.failed(f))
+        f = settings_fixture()
+        for i in range(1, 5):
+            name = "NTREG%d.TXT" % i
+            f[name] = nt_reg(T.nt_dump(f[name].decode())["machine"], ctl={"RdcUsbVendorConfig": "3:1"})
+        self.assertIn("settings leg registry readings", self.failed(f))
+
+    def test_refusal_not_given(self):
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntvend 1", b"ntvend 3")
+        f["NSVEND.TXT"] = b("RdcUsbVendorConfig set to 0 - keep the first configuration.\n")
+        self.assertIn("ntvend refused (rdcuehci on legacy NT)", self.failed(f))
+        f = settings_fixture()
+        f["NSVEND.TXT"] = b("RdcUsbVendorConfig: Something else. Nothing was changed.\n")
+        self.assertIn("ntvend refused (rdcuehci on legacy NT)", self.failed(f))
+        f = settings_fixture()
+        f["NSVEND.TXT"] = b("RdcUsbVendorConfig: " + T.NT_VEND_WHY["unresolved"] + " Nothing was changed.\n")
+        rows = {w: (v, d) for w, v, d in T.checks("nt40", "ich9", f, NT_SCREENS, settings=True)}
+        self.assertEqual(T.PASS, rows["ntvend refused (rdcuehci on legacy NT)"][0])
+        g = dict(f)
+        g["NSVEND.TXT"] = b("ehci:" + f["NSVEND.TXT"].decode())
+        self.assertIn("ntvend refused (rdcuehci on legacy NT)", self.failed(g))
+        self.assertIn("the route limit read: unresolved", rows["ntvend refused (rdcuehci on legacy NT)"][1])
+        # the CM machine input is offered and written without an NHI now
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntcmirq 3", b"ntcmirq 1")
+        f["NSCMIRQ.TXT"] = b("cm:RdcUsbInterruptMode=1: not a setting of this computer. Nothing was changed.\n")
+        self.assertIn("ntcmirq exit and text", self.failed(f))
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg(dict(NT_REG2, RdcUsbInterruptMode="absent"))
+        self.assertIn("machine rows written by /set", self.failed(f))
+        # /setlevel: machine-wide for both drivers, every level written
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntlevel 0", b"ntlevel 2")
+        self.assertIn("ntlevel exit and text", self.failed(f))
+        for text in ("rdcuxhci: no device is driven by rdcuxhci; nothing written.\n"
+                     "RdcUsbLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n",
+                     "rdcuehci: RdcUsbLogVerbosity set to 2 - diagnostic, for 4 controllers.\n",
+                     "RdcUsbLogVerbosity set to 1 - normal (default), machine-wide (Services\\RdcUsb).\n"):
+            f = settings_fixture()
+            f["NSLEVEL.TXT"] = b(text)
+            self.assertIn("ntlevel exit and text", self.failed(f), text)
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg(dict(NT_REG2, RdcUsbLogVerbosity="absent"))
+        f["NTREG3.TXT"] = nt_reg(dict(NT_REG3, RdcUsbLogVerbosity="absent"))
+        self.assertIn("machine rows written by /set", self.failed(f))
+        f = settings_fixture()
+        f["NTREG2.TXT"] = nt_reg(NT_REG2, ctl={"RdcUsbLogVerbosity": "4:2"})
+        self.assertIn("rdcuehci controller keys unchanged", self.failed(f))
+        for value in ("RdcUsbVendorConfig", "RdcUsbForceBulkOnly"):
+            f = settings_fixture()
+            f["NTREG2.TXT"] = nt_reg(dict(NT_REG2, **{value: "4:1"}))
+            self.assertIn("values no step writes left alone", self.failed(f), value)
+
+    def test_each_requested_level_has_its_own_line(self):
+        # rdcuxhci and rdcuehci share RdcUsbLogVerbosity: one line for both is
+        # a request skipped
+        f = settings_fixture()
+        f["NSLEVEL.TXT"] = b("RdcUsbLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n")
+        self.assertIn("ntlevel exit and text", self.failed(f))
+        f = settings_fixture()
+        f["NSLVBACK.TXT"] = f["NSLEVEL.TXT"].replace(b"2 - diagnostic", b"1 - normal (default)", 1)
+        self.assertIn("ntlvback exit and text", self.failed(f))
+        # rdcucm's level under its own name, by the command line
+        for step, name in (("ntcmlevel", "NSCMLV.TXT"), ("ntcmreset", "NSCMRST.TXT"), ("ntcmlvback", "NSCMLVB.TXT")):
+            f = settings_fixture()
+            f[name] = f[name].replace(b"RdcUsbCmLogVerbosity", b"RdcUsbLogVerbosity")
+            self.assertIn(step + " exit and text", self.failed(f), step)
+            f = settings_fixture()
+            f["EXITS.TXT"] = f["EXITS.TXT"].replace(step.encode() + b" 0", step.encode() + b" 1")
+            self.assertIn(step + " exit and text", self.failed(f), step)
+        f = settings_fixture()
+        f["NTREG5.TXT"] = nt_reg(NT_REG4)
+        self.assertIn("rdcucm's level written by /setlevel", self.failed(f))
+        f = settings_fixture()
+        f["NTREG6.TXT"] = nt_reg(NT_REG5)
+        self.assertIn("rdcucm's level put back", self.failed(f))
+        # the Logging level window's write of rdcucm's level
+        f = settings_fixture()
+        f["NTREG3.TXT"] = nt_reg(dict(NT_REG3, RdcUsbCmLogVerbosity="absent"))
+        self.assertIn("the window wrote RdcUsbDmaStaging and rdcucm's level", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("checked yes enabled yes", "checked yes enabled no").encode()
+        self.assertIn("ntwin Logging level window set rdcucm 2", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("level found", "level missing").encode()
+        self.assertIn("ntwin Logging level window set rdcucm 2", self.failed(f))
+        # the machine-wide lines of the two drivers with no hosted device
+        for old in ("C|Now: 1 - normal (default) (machine-wide, no value set)", "C|Now: 2 - diagnostic",
+                    None):
+            f = settings_fixture()
+            lines = ["T|Logging level", "C|Now: 2 - diagnostic (machine-wide)",
+                     "C|Now: 1 - normal (default) (no value set)", "C|2 - diagnostic"]
+            if old is None:
+                del lines[1]
+            else:
+                lines[2 if "no value" in old else 1] = old
+            f["NSW6.TXT"] = captions(*lines)
+            self.assertIn("ntwin Logging level window set rdcucm 2", self.failed(f), old)
+        # each line under its own driver: the two swapped, one missing, one not read
+        swapped = (NT_LOG.replace("rdcuxhci Now: 2 - diagnostic (machine-wide)", "rdcuxhci X")
+                   .replace("rdcucm Now: 1 - normal (default) (no value set)",
+                            "rdcucm Now: 2 - diagnostic (machine-wide)")
+                   .replace("rdcuxhci X", "rdcuxhci Now: 1 - normal (default) (no value set)"))
+        for log in (swapped, NT_LOG.replace("level now rdcucm Now: 1 - normal (default) (no value set)\r\n", ""),
+                    NT_LOG.replace("rdcuxhci Now: 2 - diagnostic (machine-wide)", "rdcuxhci (not read)")):
+            f = settings_fixture()
+            f["NSWLOG.TXT"] = log.encode()
+            self.assertIn("ntwin Logging level window set rdcucm 2", self.failed(f))
+        f = settings_fixture()
+        f["NSW7.TXT"] = captions("M|", "T|Logging level", "C|OK",
+                                 "C|Every device already has the level chosen; nothing was changed.")
+        self.assertIn("ntwin Logging level restart question answered No", self.failed(f))
+        f = settings_fixture()
+        f["NSW7.TXT"] = captions("M|", "T|Logging level", "C|" + NT_LEVEL_BOX.replace(
+            "RdcUsbCmLogVerbosity", "RdcUsbLogVerbosity set to 2 - diagnostic, machine-wide (Services\\RdcUsb).\n"
+            "RdcUsbCmLogVerbosity", 1))
+        self.assertIn("ntwin Logging level restart question answered No", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("level boxes 1", "level boxes 0").encode()
+        self.assertIn("ntwin Logging level restart question answered No", self.failed(f))
+        f = settings_fixture()
+        self.assertIn("ntwin Logging level restart question answered No",
+                      self.failed(f, tuple(p for p in NT_SCREENS if p != "ntwin-levelbox")))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("picked 0", "pick failed -1").encode()
+        self.assertIn("ntwin value 0 picked", self.failed(f))
+        for line in ("level not closed", "box 1 not closed", "box 2 post failed"):
+            f = settings_fixture()
+            f["NSWLOG.TXT"] = (NT_LOG + line + "\r\n").encode()
+            self.assertIn("ntwin window closed", self.failed(f), line)
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("picked 0\r\n", "").encode()
+        self.assertIn("ntwin value 0 picked", self.failed(f))
+
+    def test_a_value_not_read_fails_the_readings(self):
+        # an errN token is no reading of the value, even when every reading has it
+        for where in ("device", "machine"):
+            f = settings_fixture()
+            for i in range(1, 7):
+                name = "NTREG%d.TXT" % i
+                d = T.nt_dump(f[name].decode())
+                if where == "device":
+                    f[name] = nt_reg(d["machine"], ctl={"RdcUsbDmaStaging": "err5"})
+                else:
+                    f[name] = nt_reg(dict(d["machine"] or {}, RdcUsbVendorConfig="err5"))
+            failed = self.failed(f)
+            self.assertIn("settings leg registry readings", failed, where)
+            self.assertIn("rdcuehci controller keys unchanged", failed, where)
+            self.assertIn("values no step writes left alone", failed, where)
+        self.assertTrue(T.nt_dump(nt_reg(None, ctl={"RdcUsbDmaStaging": "err2"}).decode())["errors"])
+
+    def test_window_box_missing(self):
+        f = settings_fixture()
+        f["NSW4.TXT"] = b"\xff\xfe"
+        self.assertIn("ntwin restart question answered No", self.failed(f))
+        f = settings_fixture()
+        f["NSW4.TXT"] = captions("M|", "T|RDC USB Settings", "C|OK", "C|Nothing to apply: choose a new value first.")
+        self.assertIn("ntwin restart question answered No", self.failed(f))
+        f = settings_fixture()
+        f["NSW4.TXT"] = captions("M|", "T|RDC USB Settings", "C|" + NT_BOX, "M|", "T|RDC USB Settings", "C|again")
+        self.assertIn("ntwin restart question answered No", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("answered 7", "answered 1").encode()
+        self.assertIn("ntwin restart question answered No", self.failed(f))
+        del f["NSW4.TXT"]
+        self.assertIn("output files written", self.failed(f))
+        f = settings_fixture()
+        self.assertIn("ntwin restart question answered No", self.failed(f, ("gui1", "ntwin-open", "ntwin-found",
+                                                                            "ntwin-picked", "ntwin-after")))
+        f = settings_fixture()
+        f["NSW2.TXT"] = captions("T|RDC USB Settings", "C|RdcUsbDmaStaging", "C|RdcUsbStagePoolKiB: the memory")
+        self.assertIn("ntwin row selected by Find", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("zero 0", "zero -1").encode()
+        self.assertIn("ntwin value 0 picked", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("settings closed", "terminated").encode()
+        self.assertIn("ntwin window closed", self.failed(f))
+        f = settings_fixture()
+        f["NSWLOG.TXT"] = NT_LOG.replace("settings found", "settings missing").encode()
+        self.assertIn("ntwin settings window opened", self.failed(f))
+
+    def test_put_back_wrong(self):
+        f = settings_fixture()
+        # a machine row's default is written, not deleted (trs_parse, trs_install_def)
+        f["NTREG4.TXT"] = nt_reg({"RdcUsbCmApprove": "4:1"})
+        self.assertIn("put-back written", self.failed(f))
+        f = settings_fixture()
+        f["NTREG4.TXT"] = nt_reg({"RdcUsbDmaStaging": "4:0", "RdcUsbCmApprove": "4:0"})
+        self.assertIn("put-back written", self.failed(f))
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntback 3", b"ntback 0")
+        self.assertIn("ntback exit and text", self.failed(f))
+        f = settings_fixture()
+        f["NSBACK.TXT"] = b("Nothing was changed: every value already had the value given.\n")
+        self.assertIn("ntback exit and text", self.failed(f))
+
+    def test_lists(self):
+        after = dict(dma="1 - yes (machine-wide)", cmap="0 - no (machine-wide)", irq="1 - interrupt only")
+        for bad in (dict(after, dma="1 - yes"), dict(after, cmap="1 - yes (machine-wide)"),
+                    dict(after, irq="0 - automatic")):
+            f = settings_fixture()
+            f["NSSHOW.TXT"] = b(NT_LIST.format(**bad))
+            self.assertIn("NSSHOW.TXT settings rows", self.failed(f), bad)
+        f = settings_fixture()
+        f["SETTINGS.TXT"] = b(NT_LIST.format(dma="1 - yes (machine-wide)", cmap="1 - yes", irq="0 - automatic"))
+        self.assertIn("SETTINGS.TXT settings rows", self.failed(f))
+        # CM's machine input must be listed without an NHI
+        f = settings_fixture()
+        f["NSSHOW.TXT"] = b(NT_LIST.format(**after).replace(
+            "    cm:RdcUsbInterruptMode (advanced): 1 - interrupt only; default 0 - automatic\n", ""))
+        self.assertIn("NSSHOW.TXT settings rows", self.failed(f))
+        # the rdcuehci logging row stays out of the list (TRS_VIEW_OUT)
+        f = settings_fixture()
+        f["NSSHOW.TXT"] = b(NT_LIST.format(**after) +
+                            "    ehci:RdcUsbLogVerbosity: 2 - diagnostic; default 1 - normal\n")
+        self.assertIn("NSSHOW.TXT settings rows", self.failed(f))
+        f = settings_fixture()
+        f["SETTINGS.TXT"] = b("Settings\n\n  USB (rdcuxhci)\n    garbage line\n")
+        self.assertIn("settings list", self.failed(f))
+        self.assertEqual("", T.nt_list_faults(b(NT_LIST.format(dma="x", cmap="y", irq="z")).decode()))
+        self.assertNotEqual("", T.nt_list_faults("Settings\n\n    RdcUsbCmApprove: 1; default 1\n"))
+        self.assertNotEqual("", T.nt_list_faults("Settings\n\n  USB (rdcuxhci)\n"))
+        # a long row the Tree wraps right after its colon (tr_fit_text drops
+        # the space), as NT 4.0 lists RdcUsbXhciSuspendHaltDelay
+        wrapped = NT_LIST.format(**after).replace(
+            "\n  Thunderbolt", "\n    RdcUsbXhciSuspendHaltDelay (advanced):\n"
+            "    not set (the driver uses 1 - on the controllers Linux lists);\n"
+            "    default 1 - on the controllers Linux lists\n  Thunderbolt", 1)
+        self.assertIn("RdcUsbXhciSuspendHaltDelay", wrapped)
+        self.assertEqual("", T.nt_list_faults(wrapped))
+        rows = T.nt_rows(wrapped)
+        self.assertEqual("not set (the driver uses 1 - on the controllers Linux lists)",
+                         rows[("USB (rdcuxhci)", "RdcUsbXhciSuspendHaltDelay")])
+        f = settings_fixture()
+        f["SETTINGS.TXT"] = f["NSSHOW.TXT"] = b(wrapped)
+        failed = self.failed(f)
+        self.assertNotIn("settings list", failed)
+        self.assertNotIn("NSSHOW.TXT settings rows", failed)
+        # the same wrap through the other systems' parser (ROW_START)
+        real = ("Settings\n\n  USB (rdcuxhci)\n    RdcUsbXhciSuspendHaltDelay (advanced):\n"
+                "    not set (the driver uses 1 - on the controllers Linux lists);\n"
+                "    default 1 - on the controllers Linux lists\n")
+        self.assertEqual("", T.settings_faults(real, False))
+        # a split tr_fit_line never makes: a short label keeps its first
+        # word (tr_fit_hang), so no break follows its colon
+        for label in ("RdcUsbDmaStaging", "Noise"):
+            bad = "Settings\n\n  USB (rdcuxhci)\n    %s:\n    %s; default 0\n" % (label, "x" * 64)
+            self.assertNotEqual("", T.nt_list_faults(bad), label)
+            self.assertNotEqual("", T.settings_faults(bad, False), label)
+        # a long label whose value's first clause would have fitted after it
+        bad = ("Settings\n\n  USB (rdcuxhci)\n    RdcUsbXhciSuspendHaltDelay (advanced):\n"
+               "    not set; default 1 - on the controllers Linux lists, and more words\n")
+        self.assertGreater(len("    RdcUsbXhciSuspendHaltDelay (advanced): not set; default 1 - on the "
+                               "controllers Linux lists, and more words"), 79)
+        self.assertNotEqual("", T.nt_list_faults(bad))
+        self.assertNotEqual("", T.settings_faults(bad, False))
+        # the last-space fallback can also break at a colon in the first half
+        ok = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+              "    %s (machine-wide); default auto\n" % ("x" * 45))
+        self.assertEqual("", T.nt_list_faults(ok))
+        self.assertEqual("", T.settings_faults(ok, False))
+        # a value that began with a space the break dropped
+        ok2 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+               "    %s (machine-wide); default auto\n" % ("x" * 42))
+        self.assertEqual("    RdcUsbCmTunnelBridge (advanced):", T.fit_first_line(
+            "    RdcUsbCmTunnelBridge (advanced):  %s (machine-wide); default auto" % ("x" * 42)))
+        self.assertEqual("", T.nt_list_faults(ok2))
+        self.assertEqual("", T.settings_faults(ok2, False))
+        # many stored spaces: the row as shown is wide, the joined text short
+        ok3 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+               "    x (machine-wide); default auto\n")
+        self.assertEqual("", T.nt_list_faults(ok3))
+        self.assertEqual("", T.settings_faults(ok3, False))
+        # more stored characters than the value can hold (63)
+        bad3 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+                "    x %s (machine-wide); default auto\n" % ("y" * 30))
+        self.assertNotEqual("", T.nt_list_faults(bad3))
+        self.assertNotEqual("", T.settings_faults(bad3, False))
+        # the stored text full (63 characters): no room for a space of its own
+        full = "x" * 42 + " " + "y" * 20
+        self.assertEqual(63, len(full))
+        bad4 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+                "    %s\n    (machine-wide); default auto\n" % full)
+        self.assertNotEqual("", T.nt_list_faults(bad4))
+        self.assertNotEqual("", T.settings_faults(bad4, False))
+        # a tab before the wrap is the value's own, kept when the row is joined
+        key = ("Thunderbolt / USB4 (rdcucm)", "RdcUsbCmTunnelBridge")
+        ok4 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced): %s\n"
+               "    \t%s (machine-wide); default auto\n" % ("x" * 40, "y" * 20))
+        self.assertEqual("", T.nt_list_faults(ok4))
+        self.assertEqual("x" * 40 + " \t" + "y" * 20 + " (machine-wide)", T.nt_rows(ok4)[key])
+        # a value that begins with a tab keeps it
+        ok5 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n"
+               "    RdcUsbCmTunnelBridge (advanced): \t%s (machine-wide); default auto\n" % ("x" * 20))
+        self.assertEqual("\t" + "x" * 20 + " (machine-wide)", T.nt_rows(ok5)[key])
+        # a stored value with a semicolon of its own
+        semi = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n"
+                "    RdcUsbCmTunnelBridge (advanced): x;y (machine-wide); default auto\n")
+        self.assertEqual("", T.nt_list_faults(semi))
+        self.assertEqual("", T.settings_faults(semi, False))
+        self.assertEqual("x;y (machine-wide)", T.nt_rows(semi)[key])
+        # a tab-only line left on its own is no blank line
+        stray = NT_LIST.format(**after).replace("; default 1 - yes\n", "; default 1 - yes\n    \t\n", 1)
+        self.assertNotEqual("", T.nt_list_faults(stray))
+        self.assertEqual("", T.settings_faults(NT_LIST.format(**after), False))
+        self.assertNotEqual("", T.settings_faults(stray, False))
+        # a stray tab line after a full-width row is no part of its default
+        wide = "    RdcUsbCmTunnelBridge (advanced): %s (machine-wide); default auto" % ("x" * 13)
+        self.assertEqual(79, len(wide))
+        stray79 = "Settings\n\n  Thunderbolt / USB4 (rdcucm)\n" + wide + "\n    \t\n"
+        self.assertNotEqual("", T.nt_list_faults(stray79))
+        self.assertNotEqual("", T.settings_faults(stray79, False))
+        # a full stored value holding "; default " of its own leaves no room for a space
+        full2 = "x" * 30 + "; default " + "y" * 23
+        self.assertEqual(63, len(full2))
+        bad6 = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+                "    %s\n    (machine-wide); default auto\n" % full2)
+        self.assertNotEqual("", T.nt_list_faults(bad6))
+        self.assertNotEqual("", T.settings_faults(bad6, False))
+        # a tab-only continuation is a line of the value, not a blank line
+        tabs = ("Settings\n\n  Thunderbolt / USB4 (rdcucm)\n    RdcUsbCmTunnelBridge (advanced):\n"
+                "    %s\n    (machine-wide); default auto\n" % ("\t" * 63))
+        self.assertEqual("RdcUsbCmTunnelBridge (advanced):", T.fit_first_line(
+            "    RdcUsbCmTunnelBridge (advanced): " + "\t" * 63 + " (machine-wide); default auto").strip(" "))
+        self.assertEqual("", T.nt_list_faults(tabs))
+        self.assertEqual("\t" * 63 + " (machine-wide)", T.nt_rows(tabs)[key])
+        # a tab is stored text, not a space the Tree trims
+        bad5 = bad4.replace(full, full[:-1] + "\t")
+        self.assertNotEqual("", T.nt_list_faults(bad5))
+        self.assertNotEqual("", T.settings_faults(bad5, False))
+        # the line goes on at the hang column, four spaces here, never five
+        five = ok.replace("\n    " + "x" * 45, "\n     " + "x" * 45)
+        self.assertNotEqual("", T.nt_list_faults(five))
+        self.assertNotEqual("", T.settings_faults(five, False))
+        self.assertEqual('"' + "x" * 79, T.fit_first_line('"' + "x" * 79 + " "))
+        # the port gives the Tree's own breaks
+        self.assertEqual("    RdcUsbXhciSuspendHaltDelay (advanced):", T.fit_first_line(
+            "    RdcUsbXhciSuspendHaltDelay (advanced): not set (the driver uses 1 - on the controllers "
+            "Linux lists); default 1 - on the controllers Linux lists"))
+        self.assertEqual("    RdcUsbCmTunnelBridge (advanced):",
+                         T.fit_first_line("    RdcUsbCmTunnelBridge (advanced): %s (machine-wide); default auto"
+                                          % ("x" * 45)))
+
+    def test_plain_nt_legs_read_the_rows_nt_now_lists(self):
+        # record 0278: NT 3.1 to 4.0 list rows; the plain legs hold that form
+        for system in ("nt40", "nt351"):
+            f = fixture(system)
+            rows = {w: (v, d) for w, v, d in T.checks(system, "ich9", f, ("gui1", "gui2"))}
+            self.assertEqual(T.PASS, rows["settings list"][0], system)
+            f["SETTINGS.TXT"] = b("Settings\n\n")
+            self.assertIn("settings list", [w for w, v, _ in T.checks(system, "ich9", f, ("gui1", "gui2"))
+                                            if v == T.FAIL], system)
+            f["SETTINGS.TXT"] = b(NT_PLAIN_LIST + "  Somewhere else\n")
+            self.assertIn("settings list", [w for w, v, _ in T.checks(system, "ich9", f, ("gui1", "gui2"))
+                                            if v == T.FAIL], system)
+
+    def test_windows_95_rows_by_the_trees_keys(self):
+        f = fixture("osr2")
+        self.assertEqual([], [w for w, v, _ in T.checks("osr2", "ich9", f, ("gui1", "eject")) if v == T.FAIL])
+        rows = T.tab_rows(f["SETTINGS.TXT"].decode())
+        self.assertEqual("0 (UAS where supported)", rows["RdcUsbForceBulkOnly"])
+        self.assertEqual("0 - automatic", rows["RdcUsbInterruptMode"])
+        # a twin without its "ehci:" key, or a row of rdcuehci's own with one, is not the Tree's
+        for old, new in ((b"    ehci:RdcUsbForceBulkOnly:", b"    RdcUsbForceBulkOnly:"),
+                         (b"    RdcUsbVendorConfig (advanced)", b"    ehci:RdcUsbVendorConfig (advanced)")):
+            g = dict(f)
+            g["SETTINGS.TXT"] = f["SETTINGS.TXT"].replace(old, new)
+            self.assertIn("rdcuehci settings tab",
+                          [w for w, v, _ in T.checks("osr2", "ich9", g, ("gui1", "eject")) if v == T.FAIL], new)
+
+    def test_altered_runner_output(self):
+        good = settings_fixture()["NTREG2.TXT"]
+        altered = [good.replace(b"end\r\n", b""),                                   # not ended
+                   good + b"end\r\n",                                                # ended twice
+                   good.replace(b"\r\nend", b"\r\nextra line\r\nend"),               # a line of no form
+                   good.replace(b" RdcUsbCmApprove=4:0 RdcUsbInterruptMode", b" RdcUsbInterruptMode"),
+                   good.replace(b"RdcUsbDmaStaging=4:1 RdcUsbCmApprove=4:0", b"RdcUsbCmApprove=4:0 RdcUsbDmaStaging=4:1"),
+                   good.replace(b"Devices\\Pci.0.29.1]", b"Devices\\Pci.0.29.9]"),     # the path is not its own
+                   good.replace(b"device Pci.0.29.1 ", b"device Pci.0.29.0 "),         # a key twice
+                   good.replace(b"RdcUsbDmaStaging=4:1", b"RdcUsbDmaStaging=?"),
+                   good.replace(b"machine [", b"machine  ["),
+                   good.replace(b"\r\nend", b"\r\nerror enum 4 5\r\nend")]
+        for i, text in enumerate(altered):
+            f = settings_fixture()
+            f["NTREG2.TXT"] = text
+            self.assertIn("settings leg registry readings", self.failed(f), i)
+            self.assertIn("machine rows written by /set", self.failed(f), i)
+        f = settings_fixture()
+        f["NTREG1.TXT"] = f["NTREG1.TXT"].replace(b"nokey", b"err5")
+        self.assertIn("settings leg registry readings", self.failed(f))
+        f = settings_fixture()
+        f["NTREG1.TXT"] = b"machine [%s]; nokey\r\ndevices nokey\r\nend\r\n" % T.NT_MACHINE.encode()
+        self.assertIn("settings leg registry readings", self.failed(f))
+        # the runner's order and completeness
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntshow 0\r\nntwin 0", b"ntwin 0\r\nntshow 0")
+        self.assertIn("exit log format", self.failed(f))
+        f = settings_fixture()
+        f["EXITS.TXT"] = f["EXITS.TXT"].replace(b"ntback 3\r\n", b"")
+        f["DONE.TXT"] = b"DONE 11\r\n"
+        self.assertIn("runner complete", self.failed(f))
+        for name in T.NTSET_FILES:
+            f = settings_fixture()
+            del f[name]
+            self.assertIn("output files written", self.failed(f), name)
+        f = settings_fixture()
+        f["NSW2.TXT"] = f["NSW2.TXT"][:-6]
+        self.assertIn("ntwin row selected by Find", self.failed(f))
+        # before the runner is done, missing evidence is not read, never passed
+        f = settings_fixture()
+        del f["DONE.TXT"], f["NTREG4.TXT"], f["NSW4.TXT"]
+        rows = self.rows(f)
+        self.assertEqual(T.NOT_READ, rows["settings leg registry readings"])
+        self.assertEqual(T.NOT_READ, rows["ntwin restart question answered No"])
+
+    def test_runner_source_runs_the_steps_the_checks_read(self):
+        src = open(os.path.join(R.I.HERE, "oldtree.c"), encoding="ascii").read()
+        body = src[src.index("static void nt_settings(void)"):]
+        body = body[:body.index("\n}\n") if "\n}\n" in body else body.index("\r\n}\r\n")]
+        steps = re.findall(r'run\("(nt\w+)"', body)
+        self.assertEqual([s for s in T.NTSET_STEPS if s != "ntwin"], steps)
+        self.assertLess(body.index('run("ntshow"'), body.index("nt_window();"))
+        self.assertLess(body.index("nt_window();"), body.index('run("ntback"'))
+        self.assertEqual(['"%s"' % n for n in T.NT_VALUES],
+                         re.findall(r'"RdcUsb\w+"', src[src.index("ntvals[] = {"):src.index("#define NTVALS")]))
+        self.assertIn('wsprintfA(line, "ntwin %ld\\r\\n", code);', src)
+        for step, (_, text) in T.NT_STEP_WANT.items():
+            arg = re.search(r'run\("%s", "([^"]+)"' % step, body).group(1)
+            self.assertTrue(arg.startswith(("/set ", "/setlevel ")), step)
+        self.assertNotIn('"gui', body)
+
+    def test_settings_media_two_floppies(self):
+        root = os.path.normpath(os.path.join(R.I.HERE, "..", "..", ".."))
+        bs = chr(92)
+        with scratch() as work:
+            pkg = os.path.join(work, "pkg")
+            os.mkdir(pkg)
+            for name in R.I.HOST_FILES + ["rdcuehci.sys", "RDCUTR32.EXE", "RDCUTRUN.EXE"]:
+                with open(os.path.join(pkg, name), "wb") as f:
+                    f.write(b"synthetic payload " + name.encode())
+            inf = open(os.path.join(root, "src", "wdm", "ehci", "rdcuehcw.inf"), "rb").read()
+            with open(os.path.join(pkg, "rdcuehcw.inf"), "wb") as f:
+                f.write(inf)
+            a = types.SimpleNamespace(tree=os.path.join(pkg, "RDCUTR32.EXE"), mode="", settings=True,
+                                      runner=os.path.join(pkg, "RDCUTRUN.EXE"), leg="ich9")
+            self.assertTrue(R.two_media(a))
+            run = os.path.join(work, "nt40")
+            os.mkdir(run)
+            image = os.path.join(run, "floppy.img")
+            R.Media(a).nt(pkg, "nt40", "ich9", "rdcuehcw.inf", "rdcuehci", "rdcuehci.sys", image, run)
+            first = os.path.join(run, R.FIRST)
+            names1 = {n.upper() for n, _, _, _ in R.I.floppy.entries(first)[1]}
+            self.assertEqual({"RUN.CMD", "TREEGO.CMD", "RDCUTR32.EXE", "RDCUTRUN.EXE", "HOSTCTL.EXE"}, names1)
+            names2 = {n.upper() for n, _, _, _ in R.I.floppy.entries(image)[1]}
+            for n in ("RUN2.CMD", "RDCUEHCI.SYS", "RDCUEHCW.INF", "WDMHOST.SYS", "HOSTCTL.EXE"):
+                self.assertIn(n, names2)
+            for n in ("RDCUMSC.SYS", "RDCUMSCW.INF", "RDCUTR32.EXE", "RUN.CMD"):
+                self.assertNotIn(n, names2)
+            run2 = R.I.floppy.get(image, "RUN2.CMD").decode()
+            self.assertIn("c:" + bs + "rdcutrun.exe nt40 ntset" + chr(13) + chr(10), run2)
+            self.assertNotIn("rdcumsc", run2)
+            self.assertNotIn(" disk", run2)
+            self.assertLess(run2.index("hostctl install rdcuehci"), run2.index("hostctl start"))
+            self.assertIn("echo RUNOK > a:" + bs + "RUNOK.TXT", run2)
+            self.assertNotIn("hostctl restart", run2)
+        # the disk leg's RUN2.CMD is as it was
+        self.assertEqual(R.disk_run2("@echo off\na:\\hostctl install x\n", "nt40"),
+                         R.disk_run2("@echo off\na:\\hostctl install x\n", "nt40", False, False))
+        self.assertIn("rdcutrun.exe nt40 disk\n", R.disk_run2("@echo off\na:\\hostctl install x\n", "nt40"))
+        self.assertFalse(R.two_media(types.SimpleNamespace(mode="")))
+
+    def test_monitor_keeps_the_window_stages_only_on_the_settings_leg(self):
+        for settings in (True, False):
+            with scratch() as work:
+                a = types.SimpleNamespace(run=work, system="nt40", op="nt", settings=settings, mode="")
+                m = R.Monitor(a)
+                m.swapped = True
+                calls = []
+                g = types.SimpleNamespace(q=types.SimpleNamespace(key=lambda k: calls.append(k), shot=shooter(calls)))
+                for phase in (b"ntdma", b"ntwin-open", b"ntwin-box", b"ntwin-box"):
+                    with patch.object(R.I.floppy, "get", return_value=phase):
+                        m.poll(g, "unused")
+                self.assertEqual(["ntwin-open", "ntwin-box"] if settings else [], m.screens)
+                self.assertNotIn("alt-f4", calls)
+                self.assertNotIn("ret", calls)
+
+    def test_settings_option_is_for_nt40_alone(self):
+        for argv in (["nt", "--system", "nt351", "--settings"],
+                     ["nt", "--system", "nt40", "--settings", "--mode", "disk"],
+                     ["nt", "--system", "nt40", "--settings", "--leg", "ohci", "--sticks", "2"]):
+            argv = argv + (["--leg", "ich9"] if "--leg" not in argv else []) + \
+                ["--base", "x", "--pkg", "x", "--run", "x", "--runner", "x"]
+            with patch.object(R.sys, "argv", ["run_oldtree.py"] + argv), patch("sys.stderr"):
+                with self.assertRaises(SystemExit) as e:
+                    R.main()
+            self.assertEqual(2, e.exception.code, argv)
 
 
 if __name__ == "__main__":

@@ -21,11 +21,11 @@
  * one of them could not be read. Put: the package's file to its place, 1
  * done, 2 in use (a restart and another run are owed), 0 failed. Move: 1
  * done, 0 failed; the path moved to is absent. Drop: 1 gone (or absent
- * already), 0 failed. Mark: an empty file made where none is and written
- * through, 1 done, 0 failed. Flush: a file's data and its name written
+ * already), 0 failed. Mark: a file made where none is, not sealed, and
+ * written through, 1 done, 0 failed. Flush: a file's data and its name written
  * through to the disk, 1 done, 0 failed. Seal: a byte written into the
  * marker and written through, 1 done, 0 failed. Sealed: 1 the marker holds
- * that byte, 0 it is empty, -1 it could not be read. */
+ * that byte, 0 it is not sealed, -1 it could not be read. */
 typedef struct INST_PDR_IO {
     void *Ctx;
     int (*State)(void *ctx, const char *path);

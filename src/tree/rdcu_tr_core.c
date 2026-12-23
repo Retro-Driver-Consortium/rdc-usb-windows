@@ -5165,6 +5165,23 @@ void tr_level_pick(const TR_RVAL *machine, const TR_RVAL *cur, TR_LEVEL *out)
     }
 }
 
+void tr_level_legacy_shown(const TR_RVAL *machine, TR_LEVEL *shown)
+{
+    TR_RVAL none;
+
+    none.State = TR_RV_ABSENT;
+    none.Value = 0;
+    tr_level_pick(machine, &none, shown);
+}
+
+int tr_level_legacy_want(int shown, int checked)
+{
+    if (checked < 0 || checked > TR_LV_MAX || checked == shown) {
+        return -1;
+    }
+    return checked;
+}
+
 const char *tr_level_value_name(int driver)
 {
     return driver == TR_LV_XHCICM ? TR_LV_NAME_XHCICM

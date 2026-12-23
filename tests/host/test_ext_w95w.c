@@ -140,7 +140,7 @@ static int fx_move(const char *src, const char *to)
     return 1;
 }
 static void fx_seterror(DWORD e) { attrError = e; }
-#define CopyFileA fx_copy
+#define inst_jrnw_copy(from, to, fresh, nt) fx_copy(from, to, fresh)
 #define MoveFileA fx_move
 #define SetLastError fx_seterror
 #define CreateFileA fx_create
@@ -203,7 +203,8 @@ static int set_write(const INST_OPTS *o)
 }
 static int gb_run(int failed, int restart, int steps, int allOk)
 {
-    CHECK(!gbAny && allOk, "no controller give-back in audio route");
+    CHECK(!gbAny && (allOk || helperVerdict == INST_DI_V_FAILED),
+          "no controller give-back in audio route");
     return inst_exit_code(0, failed, restart, steps);
 }
 static void record_paths(char *a, char *b, char *c)
@@ -2125,6 +2126,73 @@ static void serial_uninstall_scan(void)
     serialScanFails = 0;
 }
 
+static int first_release_job(int j, const char *id, const char *d, const char *inf,
+                             const char *classId, int force, int nocopy,
+                             char *detail, size_t cap)
+{
+    (void)id; (void)d; (void)inf; (void)classId; (void)force; (void)nocopy;
+    (void)detail; (void)cap;
+    CHECK_EQ(j, INST_DI_INSTALL, "the controller's install job");
+    return helperVerdict;
+}
+
+/* The first release's box: said at the end of an install that gave a
+ * controller this project's driver and asks for the restart, and only there. */
+static void first_release_text(void)
+{
+    static const struct {
+        int first, owner, verdict, type, code, said;
+        const char *what;
+    } row[] = {
+        { 1, STK_O_NONE, INST_DI_V_INSTALLED_RESTART, STK_T_XHCI, INST_EXIT_RESTART, 1,
+          "the first release's new controller" },
+        { 1, STK_O_WINDOWS, INST_DI_V_INSTALLED, STK_T_UHCI, INST_EXIT_DONE, 1,
+          "installed with no restart asked by Windows: the run's end asks" },
+        { 0, STK_O_NONE, INST_DI_V_INSTALLED_RESTART, STK_T_XHCI, INST_EXIT_RESTART, 0,
+          "a later release" },
+        { 1, STK_O_OURS, INST_DI_V_INSTALLED_RESTART, STK_T_XHCI, INST_EXIT_RESTART, 0,
+          "a controller that was ours before" },
+        { 1, STK_O_NONE, INST_DI_V_FAILED, STK_T_XHCI, INST_EXIT_FAILED, 0,
+          "a controller not installed" },
+    };
+    static char cleanIni[] = "[386Enh]\r\n";
+    static const char *const words[] = {
+        "After the restart, Windows asks for the driver of the USB root hub",
+        "\nC:\\WIN\\INF\\OTHER and choose OK."
+    };
+    const INST_W95_OPS *before = ops;
+    INST_W95_OPS own = *ops;
+    FX_FILE *f;
+    int i, code;
+
+    own.HelperJob = first_release_job;
+    for (i = 0; i < sizeof(row) / sizeof(row[0]); i++) {
+        reset();
+        own.FirstRelease = row[i].first;
+        ops = &own;
+        base_package();
+        f = fx_add("C:\\WIN\\SYSTEM.INI", "clean INI");
+        f->bytes = cleanIni;
+        f->size = strlen(cleanIni);
+        fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\" W95_USBD_NAME, "installed usbd");
+        CHECK_EQ(inst_w95_read(), -1, row[i].what);
+        nCtl = 1;
+        memset(&ctls[0], 0, sizeof(ctls[0]));
+        strcpy(ctls[0].Id, "PCI\\VEN_1B36&DEV_000D\\1");
+        ctls[0].Ctrl.Type = row[i].type;
+        ctls[0].Ctrl.State = STK_S_UNSERVED;
+        ctls[0].Ctrl.Owner = row[i].owner;
+        ctls[0].Install = 1;
+        helperVerdict = row[i].verdict;
+        output[0] = '\0';
+        code = inst_w95_run();
+        CHECK_EQ(code, row[i].code, row[i].what);
+        CHECK((strstr(output, words[0]) != NULL) == row[i].said &&
+              (strstr(output, words[1]) != NULL) == row[i].said, row[i].what);
+    }
+    ops = before;
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
@@ -2168,6 +2236,7 @@ int main(void)
     serial_port_95_failure();
     serial_port_95_leftovers();
     serial_older_winwdm_95();
+    first_release_text();
     printf("test_ext_w95w: %d checks, %d failures\n", checks, failures); return failures != 0;
 }
 

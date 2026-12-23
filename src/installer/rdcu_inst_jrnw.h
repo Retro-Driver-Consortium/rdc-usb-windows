@@ -57,6 +57,21 @@ typedef struct JRNW {
     void (*Log)(const char *line);
 } JRNW;
 
+/* CopyFile's work and answer (0 failed, GetLastError the reason), the copy
+ * on the disk when it returns on 98 and ME. There a flush commits only what
+ * was written through its own handle, and CopyFile closes its own without
+ * one: a power cut then leaves the copy absent or its bytes wrong. So there
+ * the copy is written, flushed and closed here, with the source's
+ * attributes and last write time. On NT it is CopyFile. */
+int inst_jrnw_copy(const char *from, const char *to, int failIfExists, int nt);
+
+/* A file another call renamed or wrote, its data and its name on the disk
+ * before the caller goes on: 1 done, 0 failed. On NT it is opened and
+ * flushed. On 98 and ME its bytes are first written again as they are
+ * through the handle flushed (inst_jrnw_copy says why), its last write
+ * time kept. The one helper for every such flush. */
+int inst_jrnw_flush_name(const char *path, int nt);
+
 /* Fills w for the system: installDir the folder that holds the marker
  * (no backslash at the end), source the finishing program this package
  * carries (RDCUFIN.EXE, or RDCUFN64.EXE on 64-bit Windows), log may be

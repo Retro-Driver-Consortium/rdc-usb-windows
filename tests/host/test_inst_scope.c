@@ -618,10 +618,43 @@ static void check_policy(void)
     }
 }
 
+static void check_xhci_start_settings(void)
+{
+    static const char *const names[] = {
+        "RdcUsbXhciPacketAlign", "RdcUsbXhciDoorbellReadback"
+    };
+    INST_ENV env;
+    INST_OPTS parsed;
+    char arg[INST_NAME_CHARS];
+    char err[160];
+    char *argv[] = { "rdcuinst", "/set", NULL };
+    unsigned int i;
+    int index, value;
+
+    memset(&env, 0, sizeof(env));
+    env.Nt = 1;
+    env.Major = 5;
+    env.AnyXhci = 1;
+    argv[2] = arg;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        index = inst_value_find(names[i]);
+        /* 0 off, 1 the listed uPD controllers, 2 every controller. */
+        for (value = 0; value <= 2; value++) {
+            check(inst_value_allowed(index, &env, (INST_U32)value), names[i]);
+            sprintf(arg, "%s=%d", names[i], value);
+            check(inst_parse_args(3, argv, &parsed, err, sizeof(err)) == 0 &&
+                  parsed.SetCount == 1 && parsed.SetIndex[0] == index &&
+                  parsed.SetValue[0] == (INST_U32)value, arg);
+        }
+        check(!inst_value_allowed(index, &env, 3UL), names[i]);
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     check_policy();
+    check_xhci_start_settings();
     check_version_reads();
     choose(VER_PLATFORM_WIN32_WINDOWS, 4, 10, 0x040007CEUL);
     check(strcmp(package_file_rel("rdcuxhci.inf"), "fe\\rdcuxhci.inf") == 0,

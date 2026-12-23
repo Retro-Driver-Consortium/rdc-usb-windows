@@ -108,7 +108,8 @@ of `scripts\make-f6-floppy.ps1`, published as separate files beside the
 zip and not inside it: `rdc-usb-f6-2kxp-x86-<version>.img`, made from `nt-x86` for
 Windows 2000 and 32-bit XP and Server 2003 (one image; no image of its own
 for 2000), and `rdc-usb-f6-2kxp-x64-<version>.img`, made from `nt-x64` for XP x64 and
-Server 2003 x64. Each holds `txtsetup.oem`, the files its disk `d1` names
+Server 2003 x64 (from 0.2.1.0 this image is `rdc-usb-f6-xp-x64-<version>.img`;
+[record 0012](0012-packages-f6-and-test-signing.md) has the change). Each holds `txtsetup.oem`, the files its disk `d1` names
 and the catalog their INF names where the folder holds it; the zip keeps
 `txtsetup.oem` and those files in its two folders as above. The floppies
 carry the xHCI entries alone (no EHCI entry). Neither image carries

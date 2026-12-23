@@ -372,6 +372,8 @@ HCD_SFR_MATCH(step_word_count, RDCU_SFR_STEP_WORDS,
  * read is the default. Read at every start and latched for it. */
 #define HCD_VALUE_COMMAND_TIMEOUT L"RdcUsbXhciCommandTimeoutMs"
 #define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
+#define HCD_VALUE_PACKET_ALIGN L"RdcUsbXhciPacketAlign"
+#define HCD_VALUE_DOORBELL_READBACK L"RdcUsbXhciDoorbellReadback"
 /* Task 49.39 (design record 17 section 4.12.8): a stream endpoint's
  * dequeues checked after a cancel, written by both INFs at 1: only a DWORD
  * 0 leaves the checks noting without acting; absent, another number,
@@ -6202,6 +6204,25 @@ static RDCU_STATUS hcdStartContract(PHCD_CONTROLLER hc)
             set[RDCU_SET_XHCI_EXTENDED_TBC].State = RDCU_SET_FOUND;
         } else if (readStatus == STATUS_OBJECT_TYPE_MISMATCH) {
             set[RDCU_SET_XHCI_EXTENDED_TBC].State = RDCU_SET_INVALID;
+        }
+
+        /* Core task 4.18, record 0121: 0 off, 1 on the listed uPD
+         * controllers only, 2 on every controller. A found DWORD of any
+         * value goes to the core, which interprets it; absent or another
+         * type is the default 1. The core logs each disabled rule. */
+        readStatus = hcdReadDword(hc, HCD_VALUE_PACKET_ALIGN, &value);
+        if (NT_SUCCESS(readStatus)) {
+            set[RDCU_SET_XHCI_PACKET_ALIGN].Value = value;
+            set[RDCU_SET_XHCI_PACKET_ALIGN].State = RDCU_SET_FOUND;
+        } else if (readStatus == STATUS_OBJECT_TYPE_MISMATCH) {
+            set[RDCU_SET_XHCI_PACKET_ALIGN].State = RDCU_SET_INVALID;
+        }
+        readStatus = hcdReadDword(hc, HCD_VALUE_DOORBELL_READBACK, &value);
+        if (NT_SUCCESS(readStatus)) {
+            set[RDCU_SET_XHCI_DOORBELL_READBACK].Value = value;
+            set[RDCU_SET_XHCI_DOORBELL_READBACK].State = RDCU_SET_FOUND;
+        } else if (readStatus == STATUS_OBJECT_TYPE_MISMATCH) {
+            set[RDCU_SET_XHCI_DOORBELL_READBACK].State = RDCU_SET_INVALID;
         }
     }
     start.Settings = set;

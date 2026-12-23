@@ -30,10 +30,12 @@ import random
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qemuguest as q          # noqa: E402
+from rigcore import stalldump   # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -79,6 +81,9 @@ PROFILES = {
                    '-m', '3072', '-rtc', 'base=localtime'], vga='VGA'),
 }
 
+STALL_QUIET_S = 600
+STALL_DUMP_LIMIT = 3
+
 UAC1_FILES = ('rdcuuac1.inf', 'rdcuuac1.sys')
 
 
@@ -112,7 +117,11 @@ def wav_sound(path):
     return n, nz
 
 
-PORTS = {'98se': 48720, 'me': 48723, '2000': 48726, 'xp': 48729, 'vista': 48732, '7': 48735, '10': 48738}
+# VNC uses +1, stress events use +2, and upgrade writer sampling uses +3.
+CAPTURE_PORT_OFFSET = 4
+PORT_SPAN = CAPTURE_PORT_OFFSET + 1
+PORTS = {guest: 48720 + PORT_SPAN * slot
+         for slot, guest in enumerate(('98se', 'me', '2000', 'xp', 'vista', '7', '10'))}
 
 
 class Reading(object):
@@ -126,12 +135,15 @@ class Reading(object):
         self.shots = os.path.join(self.dir, 'screens')
         self.qmp = a.port or PORTS[a.guest]
         self.vnc = self.qmp + 1 - 5900
+        self.capture_port = self.qmp + CAPTURE_PORT_OFFSET
         self.qemu = a.qemu
         self.qimg = os.path.join(os.path.dirname(a.qemu), 'qemu-img.exe')
         if not os.path.exists(self.qimg):
             self.qimg = 'qemu-img'
         self.events = []
         self.boots = []
+        self._stall_proc = None
+        self._stall_dumps = 0
         self.tokens = {}
         self.gate_misses = []
         self.kbd_withheld = {}
@@ -270,6 +282,7 @@ class Reading(object):
               '-vga', 'none', '-device', '%s,id=e0vga,addr=0x2' % vga,
               '-display', 'none', '-vnc', '127.0.0.1:%d' % self.vnc,
               '-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.qmp,
+              '-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.capture_port,
               '-monitor', 'none', '-parallel', 'none',
               '-serial', 'file:' + os.path.join(self.dir, 'serial-%s.log' % tag),
               '-chardev', 'file,id=dbg,path=' + os.path.join(self.dir, 'debugcon-%s.log' % tag),
@@ -287,7 +300,7 @@ class Reading(object):
     # ------------------------------------------------------------ boots
 
     def start(self, tag):
-        for port in (self.qmp, self.vnc + 5900):
+        for port in (self.qmp, self.vnc + 5900, self.capture_port):
             if not q.port_free(port):
                 raise RuntimeError('port %d is in use' % port)
         self.plugged = set()
@@ -295,10 +308,13 @@ class Reading(object):
                           guest=self.a.guest)
         self.note('boot %s started, pid %d' % (tag, p.pid))
         self.boots.append(tag)
+        self._stall_proc = p
+        self._stall_dumps = 0
         return p
 
-    def shot(self, name):
-        return q.shot(self.qmp, os.path.join(self.shots, name + '.png'), os.path.join(self.dir, 'g.ppm'))
+    def shot(self, name, **kwargs):
+        return q.shot(self.qmp, os.path.join(self.shots, name + '.png'),
+                      os.path.join(self.dir, 'g.ppm'), **kwargs)
 
     def wait_desktop(self, proc, minimum, maximum):
         t = time.time()
@@ -674,32 +690,54 @@ class Reading(object):
         """Waits for the guest to switch off. A guest that cannot (2000
         under the Standard PC HAL stops at "It is now safe to turn off your
         computer") is ended once its screen and disk are still."""
-        t = time.time()
+        t = time.monotonic()
+        cutoff = t + seconds
         last = None
         quiet = 0
-        # 98 SE and ME: where the processor is, at 60 s and 300 s, in a
-        # shut down that has not switched off (docs/issues/0031).
-        regs_at = [60, 300] if self.p['family'] == '9x' else []
-        while time.time() - t < seconds:
+        # Keep the nominal sample labels, but leave time for evidence when a
+        # stress shutdown limit falls on or just after a sample.
+        regs_at = []
+        if self.p.get('family') == '9x':
+            for at, reserve in ((60, stalldump.CAPTURE_SECONDS), (300, 12)):
+                if at <= seconds:
+                    regs_at.append((min(at, seconds - reserve), at))
+        while time.monotonic() < cutoff:
             if proc.poll() is not None:
                 return True
-            time.sleep(5)
-            while regs_at and time.time() - t >= regs_at[0] and proc.poll() is None:
-                self.poweroff_regs(regs_at.pop(0))
-            if self.p.get('host_poweroff') and time.time() - t > 45:
+            wake = min(cutoff, time.monotonic() + 5)
+            if regs_at:
+                wake = min(wake, t + regs_at[0][0])
+            time.sleep(max(0, wake - time.monotonic()))
+            if proc.poll() is not None:
+                return True
+            if time.monotonic() >= cutoff:
+                break
+            if regs_at and time.monotonic() >= t + regs_at[0][0]:
+                self.poweroff_regs(regs_at.pop(0)[1], deadline=cutoff)
+            if self.p.get('host_poweroff') and time.monotonic() - t > 45:
                 try:
-                    w = [d['stats']['wr_operations'] for d in q.qmp(self.qmp, 'query-blockstats')
-                         if d.get('device') == 'hd0'][0]
+                    w = [d['stats']['wr_operations'] for d in q.qmp(
+                         self.qmp, 'query-blockstats', transaction_timeout=stalldump.remaining(cutoff))
+                         if d.get('device') == 'hd0' or d.get('qdev', '').endswith('hd0')][0]
                 except Exception:
                     w = None
-                if w is not None and w == last and q.settled(self.qmp, os.path.join(self.dir, 'g.ppm'), 5):
+                if w is not None and w == last and q.settled(
+                        self.qmp, os.path.join(self.dir, 'g.ppm'), 5, deadline=cutoff):
                     quiet += 1
                 else:
                     quiet = 0
                 last = w
                 if quiet >= 4:
-                    self.shot('poweroff-%d' % len(self.boots))
-                    q.stop_qemu(proc, self.qmp)
+                    self.shot('poweroff-%d' % len(self.boots), deadline=cutoff)
+                    try:
+                        q.qmp(self.qmp, 'quit', allow_error=True,
+                              transaction_timeout=stalldump.remaining(cutoff))
+                    except stalldump.MONITOR_ERRORS:
+                        pass
+                    try:
+                        proc.wait(timeout=stalldump.remaining(cutoff))
+                    except (TimeoutError, subprocess.TimeoutExpired):
+                        return proc.poll() is not None
                     self.note('guest still after its shut down: QEMU ended by the host')
                     return True
         return proc.poll() is not None
@@ -709,33 +747,96 @@ class Reading(object):
         # The monitor can close before QEMU finishes flushing its files.
         seconds = 30
         if deadline is not None:
-            seconds = min(seconds, max(0, deadline - time.time()))
+            seconds = min(seconds, max(0, deadline - time.monotonic()))
         try:
             return proc.wait(timeout=seconds) == 0 and 'E0 POWEROFF' in q.serial_lines(self.serial)
         except subprocess.TimeoutExpired:
             return False
 
-    def poweroff_regs(self, after):
+    def stall_dump(self, tag, registers=None, *, deadline=None):
+        """Attempt up to three numbered monitor dumps per live boot."""
+        if deadline is None:
+            deadline = time.monotonic() + stalldump.CAPTURE_SECONDS
+        number = self.reserve_stall_dump()
+        if number is not None:
+            self.capture_stall_dump(tag, number, registers, deadline=deadline)
+
+    def reserve_stall_dump(self):
+        if (self._stall_dumps < STALL_DUMP_LIMIT and self._stall_proc is not None
+                and self._stall_proc.poll() is None):
+            self._stall_dumps += 1
+            return self._stall_dumps
+        return None
+
+    def capture_stall_dump(self, tag, number, registers=None, *, deadline, proc=None, stop=None):
+        port = getattr(self, 'capture_port', None)
+        if port is None:
+            self.note('%s: stall dump skipped: no separate monitor' % tag)
+            return
+        errors = stalldump.MONITOR_ERRORS
+
+        def capture(read_registers, **monitor):
+            raw = registers
+            if registers is None:
+                raw = read_registers(port, 'info registers',
+                                     transaction_timeout=stalldump.remaining(deadline))
+            name = '%s-stall-regs-%d.txt' % (tag, number)
+            with open(os.path.join(self.dir, name), 'w', encoding='ascii', errors='backslashreplace') as f:
+                f.write(raw)
+            stalldump.dump_code(port, self.dir, tag, raw, deadline=deadline, number=number, **monitor)
+            self.note('%s: stall dump captured (%s, %s-code-%d.txt)' % (tag, name, tag, number))
+
+        try:
+            if proc is None:
+                capture(q.hmp)
+            elif not stop.is_set():
+                with q.qmp_session(port, deadline=min(deadline, time.monotonic() + 5),
+                                   proc=proc) as execute:
+                    def command(_port, name, args, **kwargs):
+                        if stop.is_set():
+                            raise TimeoutError('boot capture stopped')
+                        return execute(name, args, deadline=min(deadline, time.monotonic() + 5))
+
+                    def hmp(port, line, **kwargs):
+                        return command(port, 'human-monitor-command', {'command-line': line})
+
+                    capture(hmp, hmp=hmp, qmp=command)
+        except errors as e:
+            try:
+                self.note('%s: stall dump failed: %s' % (tag, e))
+            except errors:
+                pass
+
+    def poweroff_regs(self, after, *, deadline=None):
         """Three readings of the processor's registers, 2 s apart, kept in
         poweroff-regs-<boot>-<after>.txt, with one line each in host.log."""
+        limit = time.monotonic() + stalldump.CAPTURE_SECONDS
+        deadline = limit if deadline is None else min(limit, deadline)
         tag = self.boots[-1] if self.boots else 'x'
         path = os.path.join(self.dir, 'poweroff-regs-%s-%d.txt' % (tag, after))
         lines = []
+        registers = None
         try:
-            self.shot('poweroff-regs-%s-%d' % (tag, after))
+            self.shot('poweroff-regs-%s-%d' % (tag, after),
+                      deadline=min(deadline, time.monotonic() + 3))
         except (OSError, q.QmpError, ValueError) as e:
             self.note('poweroff screen not read: %s' % e)
         try:
             with open(path, 'w') as f:
                 for i in range(3):
                     if i:
-                        time.sleep(2)
-                    text = q.hmp(self.qmp, 'info registers')
+                        time.sleep(min(2, stalldump.remaining(deadline)))
+                    text = q.hmp(self.capture_port, 'info registers',
+                                 transaction_timeout=min(1, stalldump.remaining(deadline)))
+                    if i == 0:
+                        registers = text
                     f.write('--- reading %d\n%s\n' % (i + 1, text))
                     lines.append(q.cpu_summary(text))
         except (OSError, q.QmpError, ValueError) as e:
             lines.append('registers not read: %s' % e)
-        self.note('%s: not off %d s after POWEROFF: %s' % (tag, after, ' / '.join(lines)))
+        if after == 60:
+            self.stall_dump(tag, registers, deadline=deadline)
+        self.note('%s: shutdown register sample (nominal %d s): %s' % (tag, after, ' / '.join(lines)))
 
     def open_signing_properties(self):
         return self.run_box('sysdm.cpl')
@@ -889,6 +990,7 @@ class Reading(object):
             self.note('setup: switched off')
         finally:
             q.stop_qemu(proc, self.qmp)
+            stalldump.clear_pending(self.dir, 'setup')
 
     # ------------------------------------------------------------ devices
 
@@ -1041,13 +1143,31 @@ class Reading(object):
             seen = 0
             booted = phase2 = False
             w.watch_black = False
-            t = time.time()
-            last_look = 0
+            t = time.monotonic()
+            boot_cutoff = t + 1500
+            leg_cutoff = t + 4 * 3600
+            last_look = t - 9
+            last_serial = None
+            serial_stat = None
+            exit_capture_deadline = None
+            stop_capture = threading.Event()
+            capture_worker = None
             try:
                 while proc.poll() is None:
                     lines = q.serial_lines(self.serial)
+                    if self._stall_dumps < STALL_DUMP_LIMIT:
+                        try:
+                            stat = os.stat(self.serial)
+                            current = (stat.st_size, stat.st_mtime_ns)
+                        except OSError:
+                            current = None
+                        if len(lines) > seen or current != serial_stat:
+                            if booted:
+                                last_serial = time.monotonic()
+                            serial_stat = current
                     for l in lines[seen:]:
-                        if l.startswith('E0 BOOT'):
+                        if not booted and l.startswith('E0 BOOT'):
+                            last_serial = time.monotonic()
                             booted = True
                             w.watch_black = True
                         self.on_line(l, w)
@@ -1055,12 +1175,37 @@ class Reading(object):
                             phase2 = True
                     seen = len(lines)
                     if 'E0 POWEROFF' in lines:
+                        stop_capture.set()
                         self.wait_off(proc)
+                        exit_capture_deadline = time.monotonic() + stalldump.CAPTURE_SECONDS
                         break
+                    now = time.monotonic()
+                    if not booted and now >= boot_cutoff:
+                        exit_capture_deadline = now + stalldump.CAPTURE_SECONDS
+                        self.stall_dump(tag, deadline=exit_capture_deadline)
+                        self.shot('%s-noboot' % tag, deadline=exit_capture_deadline)
+                        self.note('%s: no BOOT line in 1500 s' % tag)
+                        break
+                    if now >= leg_cutoff:
+                        stop_capture.set()
+                        exit_capture_deadline = now + stalldump.CAPTURE_SECONDS
+                        self.stall_dump(tag, deadline=exit_capture_deadline)
+                        self.note('%s: 4 h deadline' % tag)
+                        break
+                    if (last_serial is not None and now - last_serial >= STALL_QUIET_S
+                            and (capture_worker is None or not capture_worker.is_alive())):
+                        number = self.reserve_stall_dump()
+                        if number is not None:
+                            capture_worker = threading.Thread(
+                                target=self.capture_stall_dump, args=(tag, number),
+                                kwargs=dict(deadline=min(leg_cutoff, now + stalldump.CAPTURE_SECONDS),
+                                            proc=proc, stop=stop_capture))
+                            capture_worker.start()
+                        last_serial = None
                     # 98 SE and ME: a restart question before phase 2 is
                     # Yes (the install's own restart), during phase 2 No.
                     w.restart_key = w.question_key = 'alt-n' if phase2 else 'ret'
-                    if time.time() - last_look > 8:
+                    if now - last_look > 8:
                         installed = self.install_seen()
                         if mode == '9x' and not installed:
                             # Before the install, 98 SE and ME raise the
@@ -1070,7 +1215,7 @@ class Reading(object):
                             # Once the poller runs, the install's own
                             # dialogs (an earlier xHCI98 replaced asks for
                             # Windows' files) are answered.
-                            if not booted and time.time() - t > 30:
+                            if not booted and now - t > 30:
                                 w.escape98()
                             elif booted:
                                 w.look()
@@ -1083,7 +1228,7 @@ class Reading(object):
                             # runs: its unsigned-driver questions are
                             # answered and the wizard XP raises for the root
                             # hub, which the install waits on, is walked.
-                            if not booted and time.time() - t > 90:
+                            if not booted and now - t > 90:
                                 self.note('before the poller: ' + w.cancel_fnh(2))
                             else:
                                 w.fnh = self.quiet_done
@@ -1091,25 +1236,27 @@ class Reading(object):
                                 w.fnh = True
                         else:
                             w.look()
-                        last_look = time.time()
-                    if not booted and time.time() - t > 1500:
-                        self.shot('%s-noboot' % tag)
-                        self.note('%s: no BOOT line in 1500 s' % tag)
-                        break
-                    if time.time() - t > 4 * 3600:
-                        self.note('%s: 4 h deadline' % tag)
-                        break
-                    time.sleep(2)
+                        last_look = time.monotonic()
+                    cutoff = leg_cutoff if booted else boot_cutoff
+                    time.sleep(max(0, min(2, cutoff - time.monotonic())))
             except (OSError, q.QmpError):
                 if not self.exited_after_poweroff(proc):
                     raise
                 self.note('%s: QMP closed during the requested power-off' % tag)
             finally:
+                stop_capture.set()
                 try:
                     if proc.poll() is None:
-                        self.shot('%s-end' % tag)
+                        if exit_capture_deadline is None:
+                            exit_capture_deadline = time.monotonic() + stalldump.CAPTURE_SECONDS
+                        self.shot('%s-end' % tag, deadline=exit_capture_deadline)
                 finally:
-                    q.stop_qemu(proc, self.qmp)
+                    try:
+                        q.stop_qemu(proc, self.qmp)
+                    finally:
+                        if capture_worker is not None and capture_worker.ident is not None:
+                            capture_worker.join()
+                    stalldump.clear_pending(self.dir, tag)
             self.note('boot %s ended (exit %s)' % (tag, proc.returncode))
             if self.ended():
                 return True

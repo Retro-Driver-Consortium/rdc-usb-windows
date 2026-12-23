@@ -545,9 +545,14 @@ static void hcdRelease(PHCD_CONTROLLER hc)
 #define HcdRetryResumeLatched(hc) ((void)0)
 #define HcdMsg4LostLatch(hc, reason) ((void)0)
 
+/* Ids 10 and 11 as the adapter gave them to the core. */
+static RDCU_SETTING alignRow, readbackRow;
+
 RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start, RDCU_STARTED *done)
 {
     (void)done;
+    alignRow = start->Settings[RDCU_SET_XHCI_PACKET_ALIGN];
+    readbackRow = start->Settings[RDCU_SET_XHCI_DOORBELL_READBACK];
     preStartCommand = pci.Command;
     hookTrace = ((HCD_CONTROLLER *)ctl)->QemuBmeTrace;
     caps = start->Caps;
@@ -623,14 +628,25 @@ RDCU_STATUS RdcuCtlResume(RDCU_CTL *ctl)
 #define IoCompleteRequest(irp, boost) ((void)(++completions, completedStatus = (irp)->IoStatus.Status))
 
 #define HCD_VALUE_EXTENDED_TBC L"RdcUsbXhciExtendedTbc"
+#define HCD_VALUE_PACKET_ALIGN L"RdcUsbXhciPacketAlign"
+#define HCD_VALUE_DOORBELL_READBACK L"RdcUsbXhciDoorbellReadback"
 #define STATUS_OBJECT_TYPE_MISMATCH ((long)-2)
 static long ExtendedTbcStatus = -1;
 static ULONG ExtendedTbcValue;
+static long RuleStatus = -1;
+static ULONG RuleValue;
 
 static long hcdReadDword(PHCD_CONTROLLER hc, const wchar_t *name, ULONG *value)
 {
     (void)hc;
-    (void)name;
+    if (wcscmp(name, HCD_VALUE_PACKET_ALIGN) == 0 ||
+        wcscmp(name, HCD_VALUE_DOORBELL_READBACK) == 0) {
+        *value = RuleValue;
+        return RuleStatus;
+    }
+    if (wcscmp(name, HCD_VALUE_EXTENDED_TBC) != 0) {
+        return -1;
+    }
     *value = ExtendedTbcValue;
     return ExtendedTbcStatus;
 }
@@ -1459,6 +1475,23 @@ int main(void)
         if (hostFamily >= 2) {
             CHECK("Windows-owned clear BME logged", commandNotes == 1);
         }
+        CHECK("absent rule settings reach the core as absent",
+              alignRow.Id == RDCU_SET_XHCI_PACKET_ALIGN &&
+              alignRow.State == RDCU_SET_ABSENT &&
+              readbackRow.Id == RDCU_SET_XHCI_DOORBELL_READBACK &&
+              readbackRow.State == RDCU_SET_ABSENT);
+        for (mode = 0; mode < 3; ++mode) {
+            reset(&hc);
+            RuleStatus = 0;
+            RuleValue = mode;
+            (void)startMap(&hc, NULL);
+            CHECK("rule setting 0, 1 or 2 starts", hcdStartContract(&hc) == RDCU_OK);
+            CHECK("rule setting reaches the core as found",
+                  alignRow.State == RDCU_SET_FOUND && alignRow.Value == mode &&
+                  readbackRow.State == RDCU_SET_FOUND && readbackRow.Value == mode);
+        }
+        RuleStatus = -1;
+        RuleValue = 0;
         reset(&hc);
         hc.PollDelivery = XHCI_POLL_DELIVERY_POLL;
         pci.Command = XHCI_PCI_COMMAND_INTX_DISABLE | XHCI_PCI_COMMAND_MSE | XHCI_PCI_COMMAND_BME;

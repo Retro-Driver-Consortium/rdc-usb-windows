@@ -1435,8 +1435,9 @@ def run_all(a):
         while waiting and slots:
             g = waiting.pop(0)
             s = slots.pop(0)
+            port = port0 + run_e0.PORT_SPAN * s
             cmd = [sys.executable, os.path.abspath(__file__), 'one', '--guest', g, '--base', bases[g][0],
-                   '--package', a.package, '--e0cm', a.e0cm, '--work', a.work, '--port', str(port0 + 3 * s),
+                   '--package', a.package, '--e0cm', a.e0cm, '--work', a.work, '--port', str(port),
                    '--qemu', a.qemu] + leg_argv(a)
             if getattr(a, 'e0help', None):
                 cmd += ['--e0help', a.e0help]
@@ -1444,7 +1445,7 @@ def run_all(a):
                 cmd += ['--cdrom', bases[g][1]]
             log = open(os.path.join(a.work, 'run-%s.log' % g), 'w')
             running[g] = (subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT), s, log)
-            print('started %s on ports %d' % (g, port0 + 3 * s), flush=True)
+            print('started %s on ports %d' % (g, port), flush=True)
         time.sleep(20)
         for g in list(running):
             p, s, log = running[g]

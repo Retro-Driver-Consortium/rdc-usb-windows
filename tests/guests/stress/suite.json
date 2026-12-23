@@ -465,6 +465,7 @@
     "logs/guest/LDV.REG",
     "gate/gate.py",
     "rigcore/__init__.py",
+    "rigcore/stalldump.py",
     "rigcore/rerun.py"
   ]
 }

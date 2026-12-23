@@ -2676,6 +2676,38 @@ const INST_VALUE instValues[] = {
       { "off", "on", NULL, NULL, NULL },
       0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
       INST_G_CHK, INST_VK_DWORD, 0 },
+    { "RdcUsbXhciPacketAlign", INST_INF_XHCI, INST_APPLY_ANY_XHCI,
+      0x0UL, 0x7UL,
+      "a bulk or interrupt transfer that reaches the end of an xHCI ring "
+      "segment ends on a whole packet burst before it: 1 (default) on the "
+      "listed Renesas uPD720201 and uPD720202 controllers only, 2 on every "
+      "controller, 0 off, the ring filled as in earlier versions",
+      NULL, 0,
+      {
+        "off",
+        "on the listed uPD controllers",
+        "on every controller",
+        NULL,
+        NULL
+      },
+      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
+      INST_G_CHK, INST_VK_DWORD, 0 },
+    { "RdcUsbXhciDoorbellReadback", INST_INF_XHCI, INST_APPLY_ANY_XHCI,
+      0x0UL, 0x7UL,
+      "after each endpoint doorbell write the register is read back once: "
+      "1 (default) on the listed Renesas uPD720201 and uPD720202 "
+      "controllers only, 2 on every controller, 0 off, no read-back as in "
+      "earlier versions",
+      NULL, 0,
+      {
+        "off",
+        "on the listed uPD controllers",
+        "on every controller",
+        NULL,
+        NULL
+      },
+      0UL, 0UL, 0, 0UL, INST_LOC_MW, 0UL,
+      INST_G_CHK, INST_VK_DWORD, 0 },
     /* Task 50.26 (design record 13 section 6.15.2): the name, the default
      * 1 and the texts are the owner's. */
     { "RdcUsbCancelStatus", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL, 0x7UL,
@@ -7708,7 +7740,7 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuprn.sys", { "USBDRV\\printer\\98-me\\rdcuprn.sys", NULL, NULL, "USBDRV\\printer\\95\\rdcuprn.sys", "USBDRV\\printer\\nt3-4\\rdcuprn.sys" } },
     { "rdcuprmn.dll", { "USBDRV\\printer\\98-me\\rdcuprmn.dll", NULL, NULL, "USBDRV\\printer\\95\\rdcuprmn.dll", "USBDRV\\printer\\nt3-4\\rdcuprmn.dll" } },
     { "rdcuserw.inf", { NULL, NULL, NULL, "USBDRV\\serial\\95\\rdcuserw.inf", "USBDRV\\serial\\nt3-4\\rdcuserw.inf" } },
-    { "rdcuser.sys",  { "USBDRV\\serial\\98-me\\rdcuser.sys", "USBDRV\\serial\\nt-x86\\rdcuser.sys", NULL, "USBDRV\\serial\\95\\rdcuser.sys", "USBDRV\\serial\\nt3-4\\rdcuser.sys" } },
+    { "rdcuser.sys",  { "USBDRV\\serial\\98-me\\rdcuser.sys", "USBDRV\\serial\\nt-x86\\rdcuser.sys", "USBDRV\\serial\\nt-x64\\rdcuser.sys", "USBDRV\\serial\\95\\rdcuser.sys", "USBDRV\\serial\\nt3-4\\rdcuser.sys" } },
     { "rdcuxhci.cat",   { NULL, NULL, "rdcuxhci.cat" } },
     { "rdcuhlpr.sys", { NULL, "rdcuhlpr.sys", NULL } },
     /* Design record 0072, section 2.2: the storage front end, carried in
@@ -7755,8 +7787,9 @@ const INST_PKG_FILE instPkgFiles[] = {
     { "rdcuprn.inf", { "USBDRV\\printer\\98-me\\rdcuprn.inf", NULL, NULL } },
     { "rdcusrpd.vxd", { "USBDRV\\serial\\98-me\\rdcusrpd.vxd", NULL, NULL, "USBDRV\\serial\\95\\rdcusrpd.vxd" } },
     { "rdcuser9.inf", { "USBDRV\\serial\\98-me\\rdcuser9.inf", NULL, NULL } },
-    { "rdcuser2.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuser2.inf", NULL } },
-    { "rdcuserc.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuserc.inf", NULL } },
+    { "rdcuser2.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuser2.inf", "USBDRV\\serial\\nt-x64\\rdcuser2.inf" } },
+    { "rdcuserc.inf", { NULL, "USBDRV\\serial\\nt-x86\\rdcuserc.inf", "USBDRV\\serial\\nt-x64\\rdcuserc.inf" } },
+    { "rdcuser.cat", { NULL, NULL, "USBDRV\\serial\\nt-x64\\rdcuser.cat" } },
     { "rdcurtsm.inf", { "USBDRV\\storage\\98-me\\rdcurtsm.inf", NULL, NULL } },
     { "USBDRV\\storage\\98-me\\rdcumsc.sys", { "USBDRV\\storage\\98-me\\rdcumsc.sys", NULL, NULL } },
     { "rdcuaud.inf", { "USBDRV\\audio\\98-me\\rdcuaud.inf", "USBDRV\\audio\\nt-x86\\rdcuaud.inf", "USBDRV\\audio\\nt-x64\\rdcuaud.inf" } },
@@ -10144,7 +10177,8 @@ static const char *const instPrnmonShipped[] = {
     "7d2fc294d7371e206317df059f62842278a089980413d18adf8a53b8a219d8d7",
     "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a",
     "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d",
-    "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04"
+    "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04",
+    "fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1"
 };
 
 int inst_prnmon_shipped(const char *hash)

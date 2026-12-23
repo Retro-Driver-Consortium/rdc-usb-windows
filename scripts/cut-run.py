@@ -35,9 +35,16 @@ INSTALLER_CLASS_TRUST = {
 }
 SERIAL_PORT_SOURCE = "serial/98-me/rdcusrpd.vxd"
 SERIAL_PORT_DEST = f"USBDRV/{SERIAL_PORT_SOURCE}"
+SERIAL_X64_SOURCES = tuple(f"serial/nt-x64/{name}"
+                           for name in ("rdcuser2.inf", "rdcuser.sys", "rdcuserc.inf", "rdcuser.cat"))
 OPTIONAL_RELEASE_MAPPINGS = {
     SERIAL_PORT_SOURCE: SERIAL_PORT_DEST,
     "serial/nt-x86/rdcuserc.inf": "USBDRV/serial/nt-x86/rdcuserc.inf",
+    **{source: f"USBDRV/{source}" for source in SERIAL_X64_SOURCES},
+}
+# Set from its zero placeholder once the pinned release has the 64-bit serial set.
+OPTIONAL_INSTALLER_CLASS_TRUST = {
+    "FN_TRUST_SERIAL_CAT_SHA256": "usbdrv/serial/nt-x64/rdcuser.cat",
 }
 SERIAL_INF_DEST = "USBDRV/serial/98-me/rdcuser9.inf"
 FD_DOCS = {"README.TXT", "LICENSE", "LICENSE-docs.md", "README.md", "release-notes.md"}
@@ -120,6 +127,9 @@ def inventory_at(root, fd, pin, refresh=False):
     manifest = blob(fd, pin, "releases/MANIFEST.md").decode("ascii")
     rows = re.findall(r"(?m)^\| `([^`]+)` \| (\d+) \| `([a-f0-9]{64})` \|", manifest)
     hashes = {source: (int(size), digest) for source, size, digest in rows if source not in FD_DOCS}
+    missing = [source for source in SERIAL_X64_SOURCES if source not in hashes]
+    require(len(missing) in (0, len(SERIAL_X64_SOURCES)),
+            f"releases/MANIFEST.md: serial/nt-x64: incomplete, missing {missing}")
     protected = {}
     recorded = set()
 
@@ -177,6 +187,10 @@ def installer_trust_edits(root, hashes):
         require(destination in hashes, f"{INVENTORY}: missing installer trust input {destination}")
         text = replace_once(text, rf'^(#define {macro} ")[a-f0-9]{{64}}("$)',
                             lambda match: match[1] + hashes[destination] + match[2])
+    for macro, destination in OPTIONAL_INSTALLER_CLASS_TRUST.items():
+        if destination in hashes:
+            text = replace_once(text, rf'^(#define {macro} ")[a-f0-9]{{64}}("$)',
+                                lambda match: match[1] + hashes[destination] + match[2])
     for stem, destination in (("FN_SERIAL_PORT", SERIAL_PORT_DEST),
                               ("FN_SERIAL_INF", SERIAL_INF_DEST)):
         digest = hashes.get(destination.lower())

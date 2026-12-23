@@ -1731,6 +1731,18 @@ typedef struct _TR_LEVEL {
  * driver key's. `machine` NULL is absent. */
 void tr_level_pick(const TR_RVAL *machine, const TR_RVAL *cur, TR_LEVEL *out);
 
+/* NT 3.1 to 4.0, a driver with no hosted device (design record 0286):
+ * the level the Logging level window shows for it is the machine-wide
+ * value's as tr_level_pick takes it (`machine` NULL is absent: the
+ * default); its Level is -1 for another type or a value not read. */
+void tr_level_legacy_shown(const TR_RVAL *machine, TR_LEVEL *shown);
+
+/* The level to write for a group of the Logging level window: `checked`
+ * (0-2, or -1 for none) when it differs from `shown`, the level the
+ * window checked when it was filled (-1 for none), else -1, nothing: a
+ * group the user left as shown is never written. */
+int tr_level_legacy_want(int shown, int checked);
+
 /* The value a driver's level is: XhciLogVerbosity or XhciCmLogVerbosity. */
 const char *tr_level_value_name(int driver);
 

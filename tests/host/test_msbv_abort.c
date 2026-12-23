@@ -270,14 +270,18 @@ static void TestSettings(void)
     RDCU_SETTING *ete = &rows[RDCU_SET_XHCI_EXTENDED_TBC];
 
     RDCU_SETTING *queue = &rows[RDCU_SET_ISO_QUEUE_MS];
+    RDCU_SETTING *align = &rows[RDCU_SET_XHCI_PACKET_ALIGN];
+    RDCU_SETTING *readback = &rows[RDCU_SET_XHCI_DOORBELL_READBACK];
 
     queue->Id = 0;
     queue->Value = 1;
     queue->State = RDCU_SET_FOUND;
     RdcuMsBhSettings(rows);
-    CHECK(RDCU_SET_COUNT == 10 && RDCU_SET_TABLE_VERSION == 5);
+    CHECK(RDCU_SET_COUNT == 12 && RDCU_SET_TABLE_VERSION == 6);
     CHECK(ete->Id == 8 && ete->State == RDCU_SET_ABSENT && ete->Value == 0);
     CHECK(queue->Id == 9 && queue->State == RDCU_SET_ABSENT && queue->Value == 0);
+    CHECK(align->Id == 10 && align->State == RDCU_SET_ABSENT && align->Value == 1);
+    CHECK(readback->Id == 11 && readback->State == RDCU_SET_ABSENT && readback->Value == 1);
 }
 
 int main(void)

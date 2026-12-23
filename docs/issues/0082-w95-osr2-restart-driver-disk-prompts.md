@@ -17,7 +17,7 @@ The Windows 95 sections of `src/wdm/class/*.inf` and `src/wdm/net/rdcunetw.inf` 
 
 ## What stays
 
-The Update Device Driver Wizard stays on OSR2 for devices matched by compatible id: Next and Finish complete it, and it asks nothing about the files. The test rig lists it and does not fail on it. Windows 95 first release still shows its four-choice box for the root hub (see the test record for the readings). It binds the hub, and a serial adapter in the same way, when the driver-from-disk choice is given `C:\WINDOWS\INF\OTHER`; no file is asked for (one emulator run, first release, xHCI, FTDI adapter). [The steps for the user](../using/install-winwdm.md#first-release-the-new-hardware-found-boxes) are in the install guide.
+The Update Device Driver Wizard stays on OSR2 for devices matched by compatible id: Next and Finish complete it, and it asks nothing about the files. The test rig lists it and does not fail on it. Windows 95 first release still shows its four-choice box for the root hub (see the test record for the readings). It binds the hub, and a serial adapter in the same way, when the driver-from-disk choice is given `C:\WINDOWS\INF\OTHER`; no file is asked for (one emulator run, first release, xHCI, FTDI adapter). [The steps for the user](../using/install-winwdm.md#first-release-the-new-hardware-found-boxes) are in the install guide. Having Setup refresh Windows' driver index was tried and does not help: in both runs the index files' contents were the same after it as before Setup, and the box stayed ([design record 0287](../design/0287-w95-driver-index-refresh.md)). Why the first release finds no driver by itself is not known, and the manual steps are the answer.
 
 ## xHCI98
 

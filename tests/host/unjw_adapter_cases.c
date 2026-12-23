@@ -62,6 +62,27 @@ static FARPROC WINAPI adapter_proc(HMODULE module, LPCSTR name)
     return GetProcAddress(module, name);
 }
 
+static HANDLE (WINAPI *realFile)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES,
+                                 DWORD, DWORD, HANDLE) = CreateFileA;
+static DWORD (WINAPI *realAttributes)(LPCSTR) = GetFileAttributesA;
+static int useRealFile, flushWrites, flushAt;
+
+/* The writes through a handle, and how many there were when it was flushed. */
+static BOOL WINAPI counted_write(HANDLE h, LPCVOID data, DWORD n, LPDWORD put,
+                                 LPOVERLAPPED o)
+{
+    flushWrites++;
+    return WriteFile(h, data, n, put, o);
+}
+
+static BOOL WINAPI counted_flush(HANDLE h)
+{
+    flushAt = flushWrites;
+    return FlushFileBuffers(h);
+}
+
+#define WriteFile counted_write
+#define FlushFileBuffers counted_flush
 #define GetProcAddress adapter_proc
 #define GetWindowsDirectoryA session_windows_dir
 #define RegOpenKeyExA no_open_key
@@ -154,7 +175,9 @@ static SC_HANDLE WINAPI no_scm(LPCSTR host, LPCSTR database, DWORD access)
 
 static DWORD WINAPI no_attributes(LPCSTR path)
 {
-    (void)path;
+    if (useRealFile) {
+        return realAttributes(path);
+    }
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_FILE_ATTRIBUTES;
 }
@@ -169,8 +192,10 @@ static HANDLE WINAPI no_file(LPCSTR path, DWORD access, DWORD share,
                              LPSECURITY_ATTRIBUTES sa, DWORD disposition,
                              DWORD attrs, HANDLE templateFile)
 {
-    (void)access; (void)share; (void)sa; (void)disposition;
-    (void)attrs; (void)templateFile;
+    if (useRealFile) {
+        return realFile(path, access, share, sa, disposition, attrs,
+                        templateFile);
+    }
     no_attributes(path);
     return INVALID_HANDLE_VALUE;
 }
@@ -301,6 +326,100 @@ static int upgrade_io(JRNW *upg)
     VERIFY(upgrade_io(&upg), #call); \
 } while (0)
 
+/* inst_jrnw_flush_name on real files: on 98 and ME something is written
+ * through the handle before its flush, on NT nothing, and the bytes and the
+ * last write time stay either way. */
+static void flush_name_cases(int *checks, int *failures)
+{
+    static BYTE want[40000], got[sizeof(want) + 1];
+    static const DWORD sizes[] = { 0, 1, 512, sizeof(want) };
+    char dir[MAX_PATH], path[MAX_PATH], copy[MAX_PATH + 4];
+    FILETIME old, now;
+    HANDLE h;
+    DWORD n;
+    int i, nt, made, same;
+
+    for (i = 0; i < (int)sizeof(want); i++) {
+        want[i] = (BYTE)(i * 7 + 1);
+    }
+    GetTempPathA(sizeof(dir), dir);
+    VERIFY(GetTempFileNameA(dir, "fln", 0, path) != 0, "flush: test file");
+    old.dwLowDateTime = 0;
+    old.dwHighDateTime = 0x01C00000UL;
+    for (i = 0; i < 4; i++) {
+        for (nt = 0; nt < 2; nt++) {
+            h = realFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+            made = h != INVALID_HANDLE_VALUE &&
+                   WriteFile(h, want, sizes[i], &n, NULL) &&
+                   SetFileTime(h, NULL, NULL, &old);
+            CloseHandle(h);
+            flushWrites = 0;
+            flushAt = -1;
+            useRealFile = 1;
+            made = made && inst_jrnw_flush_name(path, nt);
+            useRealFile = 0;
+            VERIFY(made && flushAt == (nt ? 0 : 1 +
+                                       (int)(sizes[i] / 32768)),
+                   "flush: 9x writes through the handle first, NT does not");
+            h = realFile(path, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+            same = h != INVALID_HANDLE_VALUE &&
+                   ReadFile(h, got, sizeof(got), &n, NULL) &&
+                   n == sizes[i] && memcmp(got, want, n) == 0 &&
+                   GetFileTime(h, NULL, NULL, &now) &&
+                   CompareFileTime(&old, &now) == 0;
+            CloseHandle(h);
+            VERIFY(same, "flush: the file's bytes and time stay");
+
+            strcpy(copy, path);
+            strcat(copy, ".new");
+            SetFileAttributesA(copy, FILE_ATTRIBUTE_NORMAL);
+            remove(copy);
+            SetFileAttributesA(path, i == 1 ? FILE_ATTRIBUTE_READONLY :
+                                              FILE_ATTRIBUTE_NORMAL);
+            if (i == 1) {
+                useRealFile = 1;
+                VERIFY(inst_jrnw_flush_name(path, 0) &&
+                       (realAttributes(path) & FILE_ATTRIBUTE_READONLY) != 0,
+                       "flush: a read-only file is flushed and stays so");
+                useRealFile = 0;
+            }
+            flushWrites = 0;
+            flushAt = -1;
+            useRealFile = 1;
+            made = inst_jrnw_copy(path, copy, 1, nt);
+            same = !inst_jrnw_copy(path, copy, 1, nt) &&
+                   GetLastError() == ERROR_FILE_EXISTS;
+            useRealFile = 0;
+            VERIFY(made && flushAt == (nt ? -1 : 1 +
+                                       (int)(sizes[i] / 32768)),
+                   "copy: 9x flushes the handle that wrote it");
+            VERIFY(same, "copy: a file that is there stays");
+            h = realFile(copy, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+            same = h != INVALID_HANDLE_VALUE &&
+                   ReadFile(h, got, sizeof(got), &n, NULL) &&
+                   n == sizes[i] && memcmp(got, want, n) == 0 &&
+                   GetFileTime(h, NULL, NULL, &now) &&
+                   CompareFileTime(&old, &now) == 0;
+            CloseHandle(h);
+            VERIFY(same && (realAttributes(copy) &
+                            FILE_ATTRIBUTE_READONLY) ==
+                               (i == 1 ? FILE_ATTRIBUTE_READONLY : 0U),
+                   "copy: the bytes, the time and read-only are the source's");
+            SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+        }
+    }
+    SetFileAttributesA(copy, FILE_ATTRIBUTE_NORMAL);
+    remove(copy);
+    remove(path);
+    useRealFile = 1;
+    VERIFY(!inst_jrnw_flush_name(path, 0) && !inst_jrnw_flush_name(path, 1),
+           "flush: a file that is not there fails");
+    useRealFile = 0;
+}
+
 void test_unjw_adapter(int *checks, int *failures)
 {
     JRNW upg;
@@ -385,4 +504,5 @@ void test_unjw_adapter(int *checks, int *failures)
     VERIFY(inst_jrnw_init(&fin, "C:\\WINDOWS", JRNW_PROGRAM, NULL),
            "initialize a second upgrade adapter");
     VERIFY(upgrade_io(&upg), "second upgrade adapter leaves the original bound");
+    flush_name_cases(checks, failures);
 }
