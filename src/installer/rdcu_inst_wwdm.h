@@ -53,6 +53,7 @@ typedef struct _WWDM_SEEN {
     unsigned long PathType;
     char PathText[WWDM_PATH];
     int File;
+    int Kit;    /* NT only: the kit's own %SystemRoot%\WINWDM\KIT.ID */
 } WWDM_SEEN;
 
 /* The verdict. */
@@ -63,6 +64,7 @@ typedef struct _WWDM_SEEN {
 #define WWDM_BAD_PATH   4   /* a path in a form the check does not follow   */
 #define WWDM_NO_FILE    5   /* the file the path names is not there         */
 #define WWDM_NOT_READ   6   /* a read neither present nor absent            */
+#define WWDM_NO_HOST    7   /* NT: the kit is there, its host service is not */
 
 int inst_wwdm_kind(int nt, unsigned long major, unsigned long minor);
 

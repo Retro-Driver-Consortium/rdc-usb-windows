@@ -3095,6 +3095,7 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes);
 static int fn_apply_flat_file(const char *rel, char *source);
 static int fn_apply_serial_port_9x(const char *win);
 static int serial_port_blocked_9x(int report);
+static int serial_inf_shipped(const char *hash);
 static int serial_image_file_9x(const char *win, const char *dir, int list);
 static int serial_adapter_binding_9x(const DEVREC *d);
 static int serialPortBlocked;
@@ -8661,7 +8662,8 @@ static void test_serial_port_file(void)
     static const char side[] = "C:\\WIN\\SYSTEM\\rdcusrpd.IN$";
     static const char media[] = "C:\\RDC\\USBDRV\\98-ME\\rdcusrpd.vxd";
     static const char source[] = "C:\\PKG\\USBDRV\\serial\\98-me\\rdcusrpd.vxd";
-    static const char *const owned[] = { FN_SERIAL_PORT_SHA256, FN_SERIAL_PORT_PREVIOUS_SHA256 };
+    static const char *const owned[] = { FN_SERIAL_PORT_SHA256, FN_SERIAL_PORT_PREVIOUS_SHA256,
+                                         FN_SERIAL_PORT_0200_SHA256 };
     char what[80];
     int i;
 
@@ -8697,6 +8699,14 @@ static void test_serial_port_file(void)
         CHECK(fn_apply_pending_9x("C:\\WIN", what, sizeof(what)) == 1 &&
               inst_eq(what, "rdcusrpd.vxd"), "the pending scan checks SYSTEM");
     }
+    CHECK(inst_eq(FN_SERIAL_PORT_0200_SHA256,
+                  "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c") &&
+          inst_eq(FN_SERIAL_INF_0200_SHA256,
+                  "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"),
+          "release 0.2.0.0's digests, as its MANIFEST has them");
+    CHECK(serial_inf_shipped(FN_SERIAL_INF_SHA256) && serial_inf_shipped(FN_SERIAL_INF_PREVIOUS_SHA256) &&
+          serial_inf_shipped(FN_SERIAL_INF_0200_SHA256) && !serial_inf_shipped(oldHash),
+          "the serial INF of every release that shipped it is recognized");
     reset(0);
     fx_add(path, FN_SERIAL_PORT_SHA256);
     CHECK(serial_port_file_9x("C:\\WIN", 1) && file_state(path) == 1,
@@ -17000,7 +17010,7 @@ static void test_inf_only_prior(void)
         }
         CHECK(n > 0 && n < sizeof(text), "an earlier release's INF is staged beside the suite");
         CHECK(inf_only_prior(lineage[i].Name, text, (DWORD)n),
-              "an earlier function-driver release's INF bytes prove the owned family");
+              "an earlier release or released kit's INF bytes prove the owned family");
         CHECK(n == 0 || !inf_only_prior(lineage[i].Name, text, (DWORD)n - 1),
               "a changed earlier release INF does not pass the digest check");
     }

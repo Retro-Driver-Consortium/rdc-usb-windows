@@ -1,0 +1,42 @@
+; Net-class layout for the Windows 95 PE loader, based on the earlier
+; translator in rdc-winwdm, commit 905ac1928.
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Setup places rdcun95.sys in SYSTEM, where DeviceVxDs finds it; an
+; install by hand needs it copied there first.
+
+[Version]
+Signature="$CHICAGO$"
+Class=Net
+Provider=%RDC%
+DriverVer=12/24/2026,0.2.2.0
+
+[Manufacturer]
+%RDC%=RDC
+
+[RDC]
+%NetDesc%=Net.Install,RDCUCM\TBNET
+
+[Net.Install]
+AddReg=Net.Reg
+
+[Net.Reg]
+HKR,Ndi,DeviceID,,"RDCUCM\TBNET"
+HKR,,DevLoader,,*ndis
+HKR,,DeviceVxDs,,rdcun95.sys
+HKR,,EnumPropPages,,"netdi.dll,EnumPropPages"
+HKR,NDIS,LogDriverName,,RDCUN95
+HKR,NDIS,MajorNdisVersion,1,03
+HKR,NDIS,MinorNdisVersion,1,0A
+HKR,Ndi\Interfaces,DefUpper,,ndis3
+HKR,Ndi\Interfaces,UpperRange,,ndis3
+HKR,Ndi\Interfaces,DefLower,,ethernet
+HKR,Ndi\Interfaces,LowerRange,,ethernet
+HKR,Ndi\Install,ndis3,,Net.Ndis3
+HKR,,RdcUsbNetWaitSeconds,0x00000002,"30"
+
+[Net.Ndis3]
+
+[Strings]
+RDC="Retro Driver Consortium"
+NetDesc="USB4 and Thunderbolt Network (RDC)"

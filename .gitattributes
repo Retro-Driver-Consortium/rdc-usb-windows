@@ -12,3 +12,6 @@
 
 # Photographs for the README.
 /images/*.jpg -text
+
+# Pictures kept beside an issue.
+/docs/issues/*.png -text

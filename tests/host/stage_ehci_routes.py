@@ -83,7 +83,7 @@ body = function(w95, 'inst_w95_run')
 start = body.index('    join(dir, sizeof(dir), winDir, "INF')
 end = body.index('    if (!record_write())', start)
 source.append('static void install_w95(int serialStage)\n{\n'
-              '    int i, failed = 0;\n    char dir[40], to[40];\n' +
+              '    int i, failed = 0, hidStage = 1;\n    char dir[40], to[40];\n' +
               body[start:end] + '}')
 
 (stage / 'ehci_stage_routes.h').write_bytes(('\n\n'.join(source) + '\n')

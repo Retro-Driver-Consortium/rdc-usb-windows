@@ -4,10 +4,12 @@ See [Release notes](release-notes.md#the-systems) for the supported systems.
 
 Windows 98 first edition supports ordinary USB, EHCI and USB4 networking. USB system disk boot is unavailable on that edition. On Windows 95 and Windows NT 3.1 to 4.0, install rdc-winwdm first.
 
+- [Download readme for 0.2.2.0](readme-0.2.2.0.txt)
 - [Download readme for 0.2.1.0](readme-0.2.1.0.txt)
 - [Download readme for 0.2.0.0](readme-0.2.0.0.txt)
 - [Download readme for 0.1.9.0](readme-0.1.9.0.txt)
 - [Download readme for 0.1.8.0](readme-0.1.8.0.txt)
+- [Release notes for 0.2.2.0](release-notes-0.2.2.0.md) cover changes and known limits.
 - [Release notes for 0.2.1.0](release-notes-0.2.1.0.md) cover changes and known limits.
 - [Release notes for 0.2.0.0](release-notes-0.2.0.0.md) cover changes and known limits.
 - [Release notes for 0.1.9.0](release-notes-0.1.9.0.md) cover changes and known limits.

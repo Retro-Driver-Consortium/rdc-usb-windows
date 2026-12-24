@@ -884,7 +884,7 @@ int inst_w95_own_name(const char *name)
            eq_nocase(name, W95_INF_XHCI) || eq_nocase(name, W95_INF_EHCI) ||
            eq_nocase(name, "rdcuxhci.sys") || eq_nocase(name, "rdcuehci.sys") ||
            eq_nocase(name, "rdcuhdu.inf") || eq_nocase(name, "rdcuserw.inf") ||
-           eq_nocase(name, "rdcuhdu.sys") || eq_nocase(name, "hidclass.sys") ||
+           eq_nocase(name, "rdcuhdu.sys") ||
            eq_nocase(name, "rdcuser.sys") ||
            eq_nocase(name, "rdcuprnw.inf") ||
            eq_nocase(name, "rdcuprn.sys") || eq_nocase(name, "rdcuprmn.dll") ||
@@ -995,6 +995,22 @@ static int field_ok(const char *s)
     return 1;
 }
 
+/* A HID or HIDN row ends with the path, which may contain spaces. */
+static int hid_path_ok(const char *path)
+{
+    const char *base = strrchr(path, '\\');
+    const unsigned char *p = (const unsigned char *)path;
+
+    if (!base || base < path + 2 || path[1] != ':' || path[2] != '\\' ||
+        !eq_nocase(base + 1, "hidclass.sys")) {
+        return 0;
+    }
+    for (; *p != '\0'; p++) {
+        if (*p < ' ' || *p > '~') return 0;
+    }
+    return 1;
+}
+
 int inst_w95_rec_text(const W95_REC *r, char *out, size_t cap)
 {
     size_t at = 0;
@@ -1029,6 +1045,16 @@ int inst_w95_rec_text(const W95_REC *r, char *out, size_t cap)
     if (r->Printer && !put(out, cap, &at, "PRN", "1", NULL, NULL)) return 0;
     if (r->NetSet &&
         !put(out, cap, &at, "NET", r->Net ? "1" : "0", NULL, NULL)) {
+        return 0;
+    }
+    if (r->HidPath[0] &&
+        (!hid_path_ok(r->HidPath) || !hex64(r->HidHash) ||
+         !put(out, cap, &at, "HID", r->HidHash, r->HidPath, NULL))) {
+        return 0;
+    }
+    if (r->HidNextPath[0] &&
+        (!hid_path_ok(r->HidNextPath) || !hex64(r->HidNextHash) ||
+         !put(out, cap, &at, "HIDN", r->HidNextHash, r->HidNextPath, NULL))) {
         return 0;
     }
     if (r->Usbd) {
@@ -1156,6 +1182,22 @@ int inst_w95_rec_parse(const char *text, W95_REC *r)
             }
             r->NetSet = 1;
             r->Net = num[0] == '1';
+        } else if (strcmp(kind, "HID") == 0 || strcmp(kind, "HIDN") == 0) {
+            char *path = kind[3] ? r->HidNextPath : r->HidPath;
+            char *hash = kind[3] ? r->HidNextHash : r->HidHash;
+            size_t n;
+
+            if (path[0] || !word(&p, hash, sizeof(r->HidHash)) ||
+                !hex64(hash) || *p != ' ') {
+                return 0;
+            }
+            p++;
+            n = strcspn(p, "\r\n");
+            if (n >= sizeof(r->HidPath)) return 0;
+            memcpy(path, p, n);
+            path[n] = '\0';
+            if (!hid_path_ok(path)) return 0;
+            p += n;
         } else if (strcmp(kind, "USBD") == 0) {
             unsigned long v = 0;
             const char *q;

@@ -37,6 +37,11 @@ the USB class's driver keys; the folders INF\\OTHER, INF and SYSTEM32\\DRIVERS;
 the record RDCUW95.REC (and RDCUW95.RE$, RDCUW95.RE~) and RDCUDI.RES. The debug
 console (port 0xE9, WINWDM.386's log) is kept per start.
 
+Leg h1 (design record 0284) installs the earlier release from --prev-pkg on
+OSR2 with xHCI, which put hidclass.sys into SYSTEM32\\DRIVERS, runs the
+candidate Setup over it, which places the stand-in beside WINWDM.386 and
+removes the old copy, then uninstalls.
+
 Leg u1 upgrades OSR2 with an OHCI controller from --prev-pkg. Pass the
 unpacked earlier release, including its tools and 95\\cm\\tbnet binaries.
 The rig installs it with /thunderbolt /tbnet, restarts, adds a linked hosted
@@ -130,6 +135,9 @@ LEGS = {
     # chosen, read from 95\cm\, then the uninstall.
     "t1": {"base": "rtm", "winwdm": True, "hc": "xhci",
            "starts": [["tbinstall"], [], ["uninstall"], []]},
+    "h1": {"base": "osr2", "winwdm": True, "hc": "xhci",
+           "starts": [["oldinstall"], ["hidfcold"], ["install"], ["hidfcnew"], ["uninstall"], []],
+           "wizard": "ret"},
     "u1": {"base": "osr2", "winwdm": True, "hc": "ohci",
            "starts": [["previnstall"], ["netfixture", "upgrade"], []], "wizard": "ret"},
     # Roadmap task 18.8 (design record 0257): a UHCI alone on the first
@@ -155,6 +163,7 @@ TOOL = "TOOLS\\RDCUINST\\RDCUINST.EXE"
 SWITCHES = {"list": "/list /nopause", "install": "/yes /nopause",
             "tbinstall": "/thunderbolt /yes /nopause",
             "uninstall": "/uninstall /yes /nopause",
+            "oldinstall": "/yes /nopause",
             "previnstall": "/thunderbolt /tbnet /yes /nopause",
             "upgrade": "/thunderbolt /yes /nopause"}
 SERVICES_KEY = RDCUSB_KEY.rsplit("\\", 1)[0]
@@ -229,7 +238,8 @@ def collect_bat(leg=None):
     for tag, d in (("other", "C:\\WINDOWS\\INF\\OTHER"), ("drivers", "C:\\WINDOWS\\SYSTEM32\\DRIVERS"),
                    ("inf", "C:\\WINDOWS\\INF\\*.INF"), ("winwdm", "C:\\WINDOWS\\WINWDM")):
         f = "%s\\%%1%s.TXT" % (out, tag.upper()[:5])
-        lines += ["dir %s > %s" % (d, f), "call C:\\RDC\\SEND.BAT %%1-%s %s" % (tag, f)]
+        lines += ["dir %s%s > %s" % ("/a " if leg == "h1" else "", d, f),
+                  "call C:\\RDC\\SEND.BAT %%1-%s %s" % (tag, f)]
     for tag, f in (("rec", "C:\\WINDOWS\\RDCUW95.REC"), ("rec-tmp", "C:\\WINDOWS\\RDCUW95.RE$"),
                    ("rec-bak", "C:\\WINDOWS\\RDCUW95.RE~"), ("dires", "C:\\RDCUDI.RES"),
                    ("dires-win", "C:\\WINDOWS\\RDCUDI.RES")):
@@ -253,6 +263,12 @@ def step_lines(n, k, step):
                 "C:\\WINDOWS\\COMMAND\\CHOICE.COM /c:y /t:y,60 /n > nul",
                 "echo RD WINDOW %d>COM1" % n,
                 "C:\\WINDOWS\\COMMAND\\CHOICE.COM /c:y /t:y,30 /n > nul"]
+    if step in ("hidfcold", "hidfcnew"):
+        # the installed stand-in against the medium's own copy, byte by byte
+        there, staged = (("SYSTEM32\\DRIVERS", "PREV") if step == "hidfcold" else ("WINWDM", "PKG"))
+        return ["fc /b C:\\WINDOWS\\%s\\hidclass.sys C:\\RDC\\%s\\USBDRV\\HID\\95\\HIDCLASS.SYS > %s\\HFC.TXT"
+                % (there, staged, out),
+                "call C:\\RDC\\SEND.BAT %d-hidfc %s\\HFC.TXT" % (n, out)]
     if step == "netfixture":
         # The rig has no Thunderbolt NHI, so no network PDO appears by itself.
         return [r"start /w C:\WINDOWS\REGEDIT.EXE /s C:\RDC\TBNET.REG",
@@ -260,7 +276,7 @@ def step_lines(n, k, step):
     lab = "x%d_%d" % (n, k)
     lines = ["echo RD STEP %d %s>COM1" % (n, step),
              "C:",
-             "cd \\RDC\\" + ("PREV" if step == "previnstall" else "PKG"),
+             "cd \\RDC\\" + ("PREV" if step in ("oldinstall", "previnstall") else "PKG"),
              "%s /dir 98-me %s /log %s\\%s.LOG > %s\\%s.TXT" % (TOOL, SWITCHES[step], out, name, out, name)]
     for code in range(9, -1, -1):
         lines += ["if errorlevel %d echo RD EXIT %d %s %d>COM1" % (code, n, step, code),
@@ -438,6 +454,13 @@ def media(a, leg, run):
         dirs += medium_dirs(prev_subs, "PREV")
         with open(os.path.join(rdc, "TBNET.REG"), "wb") as f:
             f.write(crlf(NET_FIXTURE))
+    if leg == "h1":
+        prev = getattr(a, "prev_pkg", None)
+        if not prev:
+            raise SystemExit("h1 needs --prev-pkg DIR (unpacked earlier release with binaries)")
+        prev_subs = medium_subs(prev)
+        stage_package(prev, os.path.join(rdc, "PREV"), prev_subs, hashes, prefix="PREV\\")
+        dirs += medium_dirs(prev_subs, "PREV")
     shutil.copyfile(a.install_bat, os.path.join(pkgdst, "INSTALL.BAT"))
     hashes["INSTALL.BAT"] = sha256(a.install_bat)
     mode4 = bool(LEGS[leg].get("mode4"))
@@ -790,7 +813,7 @@ def go(a):
             mark = ("RD START %d end" % n).encode()
             # no answer in a start after an install: a box there (the
             # root hub's, say) is what the reading is to show
-            after_install = n > 1 and any(s in ("install", "tbinstall", "previnstall", "upgrade") for s in LEGS[leg]["starts"][n - 2]) \
+            after_install = n > 1 and any(s in ("install", "tbinstall", "oldinstall", "previnstall", "upgrade") for s in LEGS[leg]["starts"][n - 2]) \
                 and "wizard" not in LEGS[leg]
             r = boot(a, run, "start%d" % n, drive + ["-boot", "c"] + devs, a.seconds,
                      lambda s, mark=mark: mark in s,
@@ -1261,6 +1284,51 @@ def checks(leg, run):
               ("no connection manager image left in SYSTEM32\\DRIVERS (start 4)",
                lacks(b, "4-drivers", tb_sys)),
               ("no package INF left in INF\\OTHER (start 4)", lacks(b, "4-other", PKG_INF))]
+    elif leg == "h1":
+        hid = r"^HIDCLASS\s+SYS"
+        hdu = r"^RDCUHDU\s+SYS"
+        spare = r"^HIDCLASS\s+RD"
+        # an absence is read only off a listing DIR made of the folder itself
+        listed = _has(b.get("6-drivers"), r"Directory of C:\\WINDOWS\\SYSTEM32\\DRIVERS")
+
+        def staged(tree):
+            """The SHA-256 of the stand-in the medium carried in RDC\\tree."""
+            path = os.path.join(run, "medium", "RDC", tree, "USBDRV", "HID", "95", "HIDCLASS.SYS")
+            return sha256(path) if os.path.isfile(path) else "no stand-in staged"
+        old, new = staged("PREV"), staged("PKG")
+        rec2, rec4 = b.get("2-rec") or "", b.get("4-rec") or ""
+        c += [("the earlier release installed", exit_of(allser, 1, "oldinstall") in (0, 3)),
+              ("its hidclass.sys in SYSTEM32\\DRIVERS (start 2)", _has(b.get("2-drivers"), hid)),
+              ("its record sums the earlier release's own stand-in, with no HID row (start 2)",
+               _has(rec2, r"^SUM[ \t]+hidclass\.sys[ \t]+%s[ \t\r]*$" % old) and not _has(rec2, r"^HIDN?\s")),
+              ("the old copy's bytes are that release's (start 2)",
+               _has(b.get("2-hidfc"), r"FC: no differences encountered")),
+              ("candidate Setup exit 0 or 3", exit_of(allser, 3, "install") in (0, 3)),
+              ("candidate Setup names the stand-in's new place",
+               _has(text_of(b, 3, "install"), r"hidclass\.sys: put in \S*WINWDM\\hidclass\.sys")),
+              ("the stand-in beside WINWDM.386 (start 4)", _has(b.get("4-winwdm"), hid)),
+              ("the old copy gone from SYSTEM32\\DRIVERS (start 4)", lacks(b, "4-drivers", hid)),
+              ("the USB HID driver there (start 4)", _has(b.get("4-drivers"), hdu)),
+              ("the record names the new stand-in by path and the candidate's bytes (start 4)",
+               _has(rec4, r"^HID[ \t]+%s[ \t]+C:\\WINDOWS\\WINWDM\\hidclass\.sys[ \t\r]*$" % new)),
+              ("the new stand-in's bytes are the candidate's (start 4)",
+               _has(b.get("4-hidfc"), r"FC: no differences encountered")),
+              ("no open publication and no sum of the old copy left in the record (start 4)",
+               rec4 != "" and not _has(rec4, r"^HIDN\s") and not _has(rec4, r"^SUM\s+hidclass\.sys")),
+              ("no stand-in's spare copy left after the upgrade (start 4)",
+               lacks(b, "4-drivers", spare) and lacks(b, "4-winwdm", spare)),
+              ("after the restart (start 4) a controller started on WINWDM.386",
+               served(dbg[4], b.get("4-pci"), b.get("4-cls"), hc)),
+              ("uninstall exit 3", exit_of(allser, 5, "uninstall") == 3),
+              ("the stand-in gone from beside WINWDM.386 (start 6)", lacks(b, "6-winwdm", hid)),
+              ("no hidclass.sys or rdcuhdu.sys in SYSTEM32\\DRIVERS (start 6)",
+               lacks(b, "6-drivers", hid) and lacks(b, "6-drivers", hdu)),
+              ("WINWDM.386 itself left (start 6)", _has(b.get("6-winwdm"), r"^WINWDM\s+386")),
+              ("no stand-in's spare copy left after the uninstall (start 6)",
+               lacks(b, "6-drivers", spare) and lacks(b, "6-winwdm", spare)),
+              ("the record and its other names gone after the uninstall",
+               all(gone(b, "6-%s" % r) for r in ("rec", "rec-tmp", "rec-bak"))),
+              ("SYSTEM32\\DRIVERS itself listed (start 6)", listed)]
     elif leg == "u1":
         c += upgrade_checks(b, allser, dbg[3], hc)
     elif leg == "r8":
@@ -1371,6 +1439,9 @@ def selftest(a):
             fails.append(what)
     work = os.path.abspath(a.work)
     for leg in sorted(LEGS, key=lambda k: (k[0], int(k[1:]))):
+        if leg == "h1" and not a.prev_pkg:
+            print("SKIP  h1: pass --prev-pkg to read back the upgrade medium")
+            continue
         if leg == "u1" and not a.prev_pkg:
             print("SKIP  u1: pass --prev-pkg to read back the upgrade medium")
             continue
@@ -1391,6 +1462,8 @@ def selftest(a):
         dirs = medium_dirs(medium_subs(a.pkg))
         if leg == "u1":
             dirs += medium_dirs(medium_subs(a.prev_pkg, previous=True), "PREV")
+        if leg == "h1":
+            dirs += medium_dirs(medium_subs(a.prev_pkg), "PREV")
         ok("%s: AUTOEXEC.BAT read back as written" % leg,
            fs.read("AUTOEXEC.BAT") == crlf(autoexec(leg, dirs)))
         ok("%s: no JO.SYS on the boot floppy" % leg, "JO.SYS" not in [n.upper() for n in fs.names()])

@@ -123,6 +123,19 @@ Assert-SelfTest "other JPEG paths are still checked as text" `
     ((-not (Test-ReadmePhotoPath 'docs/images/p14s.jpg')) -and
      (-not (Test-ReadmePhotoPath 'images/sub/p14s.jpg')))
 
+# An issue may keep a picture beside it, named by the issue's number.
+function Test-IssuePicturePath {
+    param([string]$RelativePath)
+    return ($RelativePath -replace '\\', '/') -cmatch '^docs/issues/[0-9]{4}-[a-z0-9-]+\.png$'
+}
+
+Assert-SelfTest "issue pictures are not read as text" `
+    ((Test-IssuePicturePath 'docs/issues/0119-nt351-uninstall-checkbox.png') -and
+     (Test-IssuePicturePath 'docs\issues\0119-nt351-uninstall-checkbox.png'))
+Assert-SelfTest "other PNG paths under docs are still checked as text" `
+    ((-not (Test-IssuePicturePath 'docs/issues/picture.png')) -and
+     (-not (Test-IssuePicturePath 'docs/0119-picture.png')))
+
 $files = Get-SourceFiles $Root
 $checked = 0
 $bad = New-Object System.Collections.Generic.List[string]
@@ -137,7 +150,7 @@ foreach ($rel in $files) {
     }
     $bytes = [System.IO.File]::ReadAllBytes((Join-Path $Root $rel))
     # The rig's captured screen templates and the replay corpus's screens are PNG assets.
-    if (Test-ScreenTemplatePath $rel) {
+    if ((Test-ScreenTemplatePath $rel) -or (Test-IssuePicturePath $rel)) {
         if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') {
             $bad.Add("  ${rel}: missing PNG signature")
         }

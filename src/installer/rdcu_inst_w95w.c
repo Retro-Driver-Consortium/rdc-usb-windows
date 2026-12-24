@@ -30,6 +30,7 @@
 #include "rdcu_inst_una.h"
 #include "rdcu_inst_w95w.h"
 #include "rdcu_inst_wwdm.h"
+#include "rdcu_inst_wwdmw.h"
 #include "rdcu_inst_safew.h"
 
 #define W95_PATH    MAX_PATH
@@ -974,14 +975,12 @@ static int package_read(int quiet)
     return 1;
 }
 
-/* The record's SUM lines are full and this update's file would not fit: the
- * run stops before any change (package_sums runs before a file is put)
- * rather than forget a file it still owns (design record 0071, section 8). */
+/* Stop before staging any INF whose hash would not fit in the record. */
 static int record_full(void)
 {
     say("Cannot continue: the install's record cannot hold every file of "
-        "this update beside the older copies still installed. Nothing has "
-        "been changed; uninstall this package first, then run Setup again.\n");
+        "this update beside the older copies still installed. "
+        "Uninstall this package first, then run Setup again.\n");
     return 0;
 }
 
@@ -996,7 +995,7 @@ static int w95_skip_xhci_inf(void)
 /* The package's INFs and images by their SHA-256 added to rec's SUM lines
  * (inst_w95_rec_sum, which keeps an earlier install's entry of a name
  * beside this run's). 1 every one read and held. */
-static int package_sums(int skipXhci, int serialStage)
+static int package_sums(int skipXhci, int serialStage, int hidStage)
 {
     char img[W95_PATH];
     char hash[65];
@@ -1008,14 +1007,14 @@ static int package_sums(int skipXhci, int serialStage)
         }
         src95(img, sizeof(img), imgName[i]);
         if (!file_hash(infSrc[i], hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", infSrc[i]);
+            say("%s could not be read. Setup stopped.\n", infSrc[i]);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, infName[i], hash)) {
             return record_full();
         }
         if (!file_hash(img, hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", img);
+            say("%s could not be read. Setup stopped.\n", img);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, imgName[i], hash)) {
@@ -1024,7 +1023,7 @@ static int package_sums(int skipXhci, int serialStage)
     }
     /* The controllers' CopyFiles places this beside the system DLLs. */
     if (!file_hash(pageSrc, hash, NULL)) {
-        say("%s could not be read: nothing is changed.\n", pageSrc);
+        say("%s could not be read. Setup stopped.\n", pageSrc);
         return 0;
     }
     if (!inst_w95_rec_sum(&rec, W95_PAGE, hash)) {
@@ -1034,18 +1033,19 @@ static int package_sums(int skipXhci, int serialStage)
      * uninstall takes away the copies SETUPX makes of them (design record
      * 0071); a part not carried adds nothing. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i] || (i == 1 && !serialStage)) {
+        if (!clsInfThere[i] || (i == 1 && !serialStage) ||
+            (i == 0 && !hidStage)) {
             continue;
         }
         if (!file_hash(clsInfSrc[i], hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", clsInfSrc[i]);
+            say("%s could not be read. Setup stopped.\n", clsInfSrc[i]);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, clsInfName[i], hash)) {
             return record_full();
         }
         if (!file_hash(clsImgSrc[i], hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", clsImgSrc[i]);
+            say("%s could not be read. Setup stopped.\n", clsImgSrc[i]);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, clsImgName[i], hash)) {
@@ -1061,22 +1061,13 @@ static int package_sums(int skipXhci, int serialStage)
         if (!file_hash(prnMonSrc, hash, NULL) ||
             !inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash)) return 0;
     }
-    if (clsInfThere[0] && clsHid) {
-        if (!file_hash(clsExtraSrc, hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", clsExtraSrc);
-            return 0;
-        }
-        if (!inst_w95_rec_sum(&rec, clsExtraName, hash)) {
-            return record_full();
-        }
-    }
     /* The storage set's files, by their bytes too (design record 0071), so
      * that the uninstall takes away the INFs' copies, the image and the
      * port driver file. */
     if (mscThere) {
         for (i = 0; i < 2; i++) {
             if (!file_hash(mscInfSrc[i], hash, NULL)) {
-                say("%s could not be read: nothing is changed.\n", mscInfSrc[i]);
+                say("%s could not be read. Setup stopped.\n", mscInfSrc[i]);
                 return 0;
             }
             if (!inst_w95_rec_sum(&rec, mscInfName[i], hash)) {
@@ -1084,14 +1075,14 @@ static int package_sums(int skipXhci, int serialStage)
             }
         }
         if (!file_hash(mscImgSrc, hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", mscImgSrc);
+            say("%s could not be read. Setup stopped.\n", mscImgSrc);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, mscImgName, hash)) {
             return record_full();
         }
         if (!file_hash(mscPdrSrc, hash, NULL)) {
-            say("%s could not be read: nothing is changed.\n", mscPdrSrc);
+            say("%s could not be read. Setup stopped.\n", mscPdrSrc);
             return 0;
         }
         if (!inst_w95_rec_sum(&rec, mscPdrName, hash)) {
@@ -1167,6 +1158,8 @@ static void sums_prune(void)
         const char *staged = NULL;
         int isInf;
 
+        /* The legacy HID row is retired only after its removal check. */
+        if (inst_eq(names[j], clsExtraName)) continue;
         copyCount = 0;
         listed = 1;
         dot = strrchr(names[j], '.');
@@ -1481,13 +1474,22 @@ static int cm_stage_only(void)
     return cmInclude && cmBox.Count == 0;
 }
 
+/* 1 where the file at path is not whole and of source's bytes. */
+static int class_file_owed(const char *source, const char *path)
+{
+    char have[65], want[65];
+
+    return file_state(path) != 1 || !file_hash(path, have, NULL) ||
+           !file_hash(source, want, NULL) || _stricmp(have, want) != 0;
+}
+
 /* A serial set left out or left partial by an earlier run, as with an
  * earlier rdc-winwdm, is work for this one where a controller of this
  * project's is installed. */
 static int serial_owed(void)
 {
     const char *src[3];
-    char path[W95_PATH], have[65], want[65];
+    char path[W95_PATH];
     int i;
 
     for (i = 0; i < nCtl && ctls[i].Ctrl.Owner != STK_O_OURS; i++) {
@@ -1505,10 +1507,7 @@ static int serial_owed(void)
         } else {
             sum_path(i == 1 ? clsImgName[1] : serialPortName, path, sizeof(path));
         }
-        if (file_state(path) != 1 || !file_hash(path, have, NULL) ||
-            !file_hash(src[i], want, NULL) || _stricmp(have, want) != 0) {
-            return 1;
-        }
+        if (class_file_owed(src[i], path)) return 1;
     }
     return 0;
 }
@@ -1584,6 +1583,133 @@ static int retired_net_recorded(void)
 
 static int w95_read_back(HKEY k, const char *name, DWORD type,
                           const void *data, DWORD size);
+
+/* Read the same StaticVxD that admits the hosted install. Only an
+ * absolute, checked path can supply the library's folder. */
+static int hid_target(char *path)
+{
+    char image[WWDM_PATH];
+    char *base;
+    size_t prefix;
+
+    if (!inst_wwdm_95_image(image, sizeof(image))) return 0;
+    base = strrchr(image, '\\');
+    if (base == NULL) return 0;
+    prefix = (size_t)(base + 1 - image);
+    if (prefix + strlen(clsExtraName) >= W95_PATH) return 0;
+    memcpy(path, image, prefix);
+    strcpy(path + prefix, clsExtraName);
+    return 1;
+}
+
+#define W95_HID_SKIP "USB HID is skipped because WINWDM or its StaticVxD path is unavailable.\n"
+
+#define W95_HID_FOREIGN "hidclass.sys: kept (%s). Its bytes do not match the " \
+                        "package or install record. USB HID is skipped.\n"
+
+#define W95_HID_LEGACY_SKIP "USB HID is skipped because the legacy hidclass.sys could not be removed.\n"
+#define W95_HID_LEGACY_PLAN "  the legacy hidclass.sys in %s\\SYSTEM32\\DRIVERS " \
+                            "will be removed where its bytes match the install record\n"
+
+enum { HID_UNREAD = -1, HID_SKIP, HID_PUT, HID_KEEP, HID_REFRESH };
+
+static int sum_recorded(const char *name);
+
+/* The folder of path by its 8.3 name; 0 where it is not there. */
+static int hid_folder(const char *path, char *out)
+{
+    char dir[W95_PATH];
+    char *base;
+    DWORD n;
+
+    inst_copy(dir, path, sizeof(dir));
+    base = strrchr(dir, '\\');
+    if (base == NULL) return 0;
+    base[base == dir + 2] = '\0';     /* a root keeps its backslash */
+    n = GetShortPathNameA(dir, out, W95_PATH);
+    return n != 0 && n < W95_PATH;
+}
+
+/* Two paths of the stand-in are one where their folders are, by a long or
+ * an 8.3 name. The file itself need not be there. */
+static int hid_same(const char *a, const char *b)
+{
+    char dirA[W95_PATH], dirB[W95_PATH];
+
+    return inst_eq(a, b) || (hid_folder(a, dirA) && hid_folder(b, dirB) &&
+                             inst_eq(dirA, dirB));
+}
+
+/* Usable bytes are not ownership: the receipt is left as it is. */
+static int hid_kept(const char *path, const char *hash, const char *package,
+                    int quiet)
+{
+    if (!inst_eq(hash, package) && !inst_eq(hash, rec.HidHash) &&
+        !inst_eq(hash, rec.HidNextHash)) {
+        if (!quiet) say(W95_HID_FOREIGN, path);
+        return HID_SKIP;
+    }
+    if (!quiet) say("hidclass.sys: kept (%s).\n", path);
+    return HID_KEEP;
+}
+
+static int hid_probe(char *path, char *package, int quiet)
+{
+    char hash[65];
+    char legacy[W95_PATH];
+    int state;
+
+    if (!hid_target(path)) {
+        if (!quiet) say(W95_HID_SKIP);
+        return HID_SKIP;
+    }
+    if (!file_hash(clsExtraSrc, package, NULL)) {
+        if (!quiet) say("%s could not be read: USB HID is skipped.\n", clsExtraSrc);
+        return HID_UNREAD;
+    }
+    state = file_state(path);
+    if (state == 0) return HID_PUT;
+    if (state != 1 || !file_hash(path, hash, NULL)) {
+        if (!quiet) say("%s could not be read: USB HID is skipped.\n", path);
+        return HID_UNREAD;
+    }
+    /* WINWDM's folder can be SYSTEM32\DRIVERS itself. The SUM row then
+     * proves this same file, and becomes its receipt. */
+    sum_path(clsExtraName, legacy, sizeof(legacy));
+    if (!rec.HidPath[0] && inst_w95_rec_ours_as(&rec, clsExtraName, hash) &&
+        hid_same(path, legacy)) {
+        inst_copy(rec.HidPath, path, sizeof(rec.HidPath));
+        inst_copy(rec.HidHash, hash, sizeof(rec.HidHash));
+    }
+    if (!inst_eq(hash, package) &&
+        ((inst_eq(hash, rec.HidHash) && hid_same(path, rec.HidPath)) ||
+         (inst_eq(hash, rec.HidNextHash) && hid_same(path, rec.HidNextPath))))
+        return HID_REFRESH;
+    return hid_kept(path, hash, package, quiet);
+}
+
+/* USB HID left out, left partial or left to repair by an earlier run is
+ * work for this one, as serial_owed's set is. A stand-in this run could not
+ * use is not. */
+static int hid_owed(void)
+{
+    char path[W95_PATH], package[65];
+    int decision;
+    int i;
+
+    for (i = 0; i < nCtl && ctls[i].Ctrl.Owner != STK_O_OURS; i++) {
+    }
+    if (i == nCtl || !clsInfThere[0] || !clsHid) return 0;
+    if (rec.HidNextPath[0]) return 1;
+    decision = hid_probe(path, package, 1);
+    if (decision <= HID_SKIP) return 0;
+    if (decision != HID_KEEP || sum_recorded(clsExtraName)) return 1;
+    join(path, sizeof(path), winDir, "INF\\OTHER");
+    join(path, sizeof(path), path, clsInfName[0]);
+    if (class_file_owed(clsInfSrc[0], path)) return 1;
+    sum_path(clsImgName[0], path, sizeof(path));
+    return class_file_owed(clsImgSrc[0], path);
+}
 
 static int record_write(void);
 static int net_removal_ready(int optOut);
@@ -1753,13 +1879,21 @@ int inst_w95_plan_out(void)
     }
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
         if (clsInfThere[i] && (i != 1 || ops->SerialHost)) {
+            if (i == 0) {
+                char path[W95_PATH];
+                char package[65];
+                int decision;
+
+                decision = hid_probe(path, package, 0);
+                if (decision <= HID_SKIP) continue;
+                if (sum_recorded(clsExtraName)) say(W95_HID_LEGACY_PLAN, winDir);
+                if (decision == HID_PUT) say("hidclass.sys: put in %s.\n", path);
+                if (decision == HID_REFRESH) say("hidclass.sys: refresh in %s.\n", path);
+            }
             say("The class driver %s and %s: put in %s\\INF\\OTHER and "
                 "%s\\SYSTEM32\\DRIVERS\n", clsInfName[i], clsImgName[i],
                 winDir, winDir);
         }
-    }
-    if (clsInfThere[0] && clsHid) {
-        say("%s: put in %s\\SYSTEM32\\DRIVERS\n", clsExtraName, winDir);
     }
     if (clsInfThere[1]) {
         if (ops->SerialHost) {
@@ -1821,7 +1955,7 @@ int inst_w95_plan_out(void)
         !(audioAvailable && !o->Yes && !o->NoAudio) &&
         !gbAny && !retired_net_recorded() && !nativeNet.Value &&
         !nativeNet.Write && !cm_stage_only() && !(cmThere && cmBox.Count) &&
-        !serial_owed() &&
+        !serial_owed() && !hid_owed() &&
         pfwMode == INST_VSD_INACTIVE && !o->Pfw && !o->NoTbNet) {
         no_work();
         return INST_EXIT_DONE;
@@ -2126,7 +2260,8 @@ int inst_w95_ask(void)
     if (!audio_ask()) return INST_EXIT_REFUSED;
     if (planned == 0 && !audioSelected &&
         !gbAny && !retired_net_recorded() && !nativeNet.Value &&
-        !nativeNet.Write && !cm_stage_only() && !serial_owed() && pfwMode != INST_VSD_SELECTED &&
+        !nativeNet.Write && !cm_stage_only() && !serial_owed() && !hid_owed() &&
+        pfwMode != INST_VSD_SELECTED &&
         pfwMode != INST_VSD_DESELECTED && !ops->Opts->NoTbNet) {
         if (audioAvailable && !ops->Opts->Yes && !ops->Opts->NoAudio) {
             no_work();
@@ -3402,6 +3537,259 @@ static int serial_port_ready(int *replace, char *path, const char *sourceHash)
     return 1;
 }
 
+/* The copy an earlier install put in SYSTEM32\DRIVERS, and what put_file
+ * may have left beside it, by their recorded bytes. target, when given, is
+ * the stand-in in use and is not taken away. */
+static void hid_legacy_remove(const char *target, int *failed, int *steps)
+{
+    static const char *const names[] = {
+        "hidclass.sys", "hidclass.RD~", "hidclass.RD$" };
+    char dir[W95_PATH];
+    char path[W95_PATH];
+    int oldFailed = *failed;
+    int oldSteps = *steps;
+    int i;
+
+    if (!sum_recorded(clsExtraName)) return;
+    join(dir, sizeof(dir), winDir, "SYSTEM32\\DRIVERS");
+    sum_path(clsExtraName, path, sizeof(path));
+    for (i = target != NULL && hid_same(path, target); i < 3; i++)
+        remove_copies(dir, names[i], 0, failed, steps, clsExtraName);
+    if (*failed == oldFailed && *steps == oldSteps)
+        inst_w95_rec_sum_prune(&rec, clsExtraName, NULL, 0);
+}
+
+static void hid_remove_folder(const char *path)
+{
+    char dir[W95_PATH], full[W95_PATH], system[W95_PATH];
+    char *base;
+    DWORD n;
+    UINT len;
+
+    inst_copy(dir, path, sizeof(dir));
+    base = strrchr(dir, '\\');
+    if (base == NULL || base <= dir + 2) return;
+    *base = '\0';
+    n = GetFullPathNameA(dir, sizeof(full), full, &base);
+    if (n == 0 || n >= sizeof(full) || inst_eq(full, winDir)) return;
+    len = GetSystemDirectoryA(system, sizeof(system));
+    if (len == 0 || len >= sizeof(system) || inst_eq(full, system)) return;
+    if (RemoveDirectoryA(full)) ops->Changed();
+}
+
+/* A file proved ours, deleted. 0 with the step said and counted. */
+static int hid_delete(const char *path, int *steps)
+{
+    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFileA(path)) {
+        ops->Changed();
+        return 1;
+    }
+    say("%s could not be removed (error %lu): delete it after the "
+        "restart.\n", path, (unsigned long)GetLastError());
+    (*steps)++;
+    return 0;
+}
+
+/* The receipted file. 1 nothing of it is left to remove. */
+static int hid_remove(int *failed, int *steps)
+{
+    const char *path = rec.HidPath;
+    char hash[65];
+
+    if (!path[0]) return 1;
+    if (file_state(path) != 0) {
+        if (!file_hash(path, hash, NULL)) {
+            say("%s could not be read: left as it is.\n", path);
+            (*failed)++;
+            return 0;
+        }
+        if (!inst_eq(hash, rec.HidHash)) {
+            say("hidclass.sys: kept (%s).\n", path);
+            return 1;
+        }
+        if (!hid_delete(path, steps)) return 0;
+        say("hidclass.sys: removed (%s).\n", path);
+    }
+    hid_remove_folder(path);
+    return 1;
+}
+
+/* put_file_checked's name beside the stand-in: '~' the file set aside, '$'
+ * the new one before its rename. */
+static void hid_beside(char *out, const char *path, int last)
+{
+    inst_copy(out, path, W95_PATH);
+    strcpy(strrchr(out, '.'), ".RD$");
+    out[strlen(out) - 1] = (char)last;
+}
+
+/* Settle a publication the HIDN row names: the file set aside is put back
+ * where nothing took its place, the leftovers go, and the row that still
+ * describes the stand-in becomes the receipt. A folder's former copy is
+ * removed only once the new one is there. With published 0, this run's
+ * publication failed: the new bytes at the path are not Setup's. 1 settled;
+ * 0 what is left stays covered by both rows, the reason said and counted. */
+static int hid_settle(int published, int *failed, int *steps)
+{
+    const char *path = rec.HidNextPath;
+    char beside[W95_PATH];
+    char hash[65];
+    char at[65];
+    int state;
+    int there;
+
+    if (!path[0]) return 1;
+    there = file_state(path);
+    if (there < 0 || (there == 1 && !file_hash(path, at, NULL))) {
+        say("%s could not be read: left as it is.\n", path);
+        (*failed)++;
+        return 0;
+    }
+    hid_beside(beside, path, '~');
+    state = file_state(beside);
+    if (state < 0 || (state == 1 && !file_hash(beside, hash, NULL))) {
+        say("%s could not be read: left as it is.\n", beside);
+        (*failed)++;
+        return 0;
+    }
+    /* The set-aside file is Setup's only beside the receipt's own path. */
+    if (state == 1 && inst_eq(hash, rec.HidHash) &&
+        hid_same(path, rec.HidPath)) {
+        if (there == 0) {
+            if (!MoveFileA(beside, path)) {
+                say("hidclass.sys could not be put in %s: USB HID is "
+                    "skipped.\n", path);
+                (*failed)++;
+                return 0;
+            }
+            ops->Changed();
+        } else if (!hid_delete(beside, steps)) {
+            return 0;
+        }
+    }
+    /* No .RD$ was there when the row was saved, so a partial one is
+     * Setup's too. Once the new bytes are at the path the rename has used
+     * Setup's up: a .RD$ there then is someone else's. */
+    hid_beside(beside, path, '$');
+    state = file_state(beside);
+    if (state < 0) {
+        say("%s could not be read: left as it is.\n", beside);
+        (*failed)++;
+        return 0;
+    }
+    if (state == 1 && !(there == 1 && inst_eq(at, rec.HidNextHash)) &&
+        !hid_delete(beside, steps)) return 0;
+    if (published && there == 1 && inst_eq(at, rec.HidNextHash)) {
+        if (!hid_same(path, rec.HidPath) && !hid_remove(failed, steps))
+            return 0;
+        inst_copy(rec.HidPath, path, sizeof(rec.HidPath));
+        inst_copy(rec.HidHash, at, sizeof(rec.HidHash));
+    }
+    rec.HidNextPath[0] = '\0';
+    rec.HidNextHash[0] = '\0';
+    return 1;
+}
+
+/* One file the minidriver's uninstall leaves: 1 where the receipt, or with
+ * as a SUM row of that name, covers it. An unreadable one may be covered. */
+static int hid_held(const char *path, const char *as)
+{
+    char hash[65];
+
+    if (file_state(path) == 0) return 0;
+    if (!file_hash(path, hash, NULL)) {
+        say("%s could not be read: left as it is.\n", path);
+        return 1;
+    }
+    if (as != NULL ? !inst_w95_rec_ours_as(&rec, as, hash) :
+        !inst_eq(hash, rec.HidHash)) return 0;
+    say("hidclass.sys: kept (%s).\n", path);
+    return 1;
+}
+
+/* The minidriver stays at the uninstall, so Setup's stand-ins stay with it.
+ * 1 where a row still has to go on naming one, or an open publication. */
+static int hid_hold(void)
+{
+    char path[W95_PATH];
+    char beside[W95_PATH];
+    int held = rec.HidNextPath[0] != '\0';
+
+    if (rec.HidPath[0]) held |= hid_held(rec.HidPath, NULL);
+    if (sum_recorded(clsExtraName)) {
+        sum_path(clsExtraName, path, sizeof(path));
+        held |= hid_held(path, clsExtraName);
+        hid_beside(beside, path, '~');
+        held |= hid_held(beside, clsExtraName);
+        hid_beside(beside, path, '$');
+        held |= hid_held(beside, clsExtraName);
+    }
+    return held;
+}
+
+/* put_file_checked takes both names beside the stand-in for its own. In
+ * WINWDM's folder one is Setup's only where a row proves it: HIDN's are
+ * settled by now, and a SUM row proves put_file's in SYSTEM32\DRIVERS. */
+static int hid_beside_free(const char *path)
+{
+    char beside[W95_PATH], legacy[W95_PATH], hash[65];
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        hid_beside(beside, path, i ? '$' : '~');
+        if (file_state(beside) == 0) continue;
+        sum_path(clsExtraName, legacy, sizeof(legacy));
+        if (!hid_same(path, legacy) || !file_hash(beside, hash, NULL) ||
+            !inst_w95_rec_ours_as(&rec, clsExtraName, hash)) return 0;
+    }
+    return 1;
+}
+
+/* Publish the dependency before the minidriver's INF becomes visible. Its
+ * row is saved first, so that a stop at any point leaves files the next run
+ * or the uninstall knows. path is the stand-in's. 1 usable, 0 not, -1 the
+ * record could not be saved. */
+static int hid_install(char *path, int *failed, int *steps)
+{
+    char package[65];
+    char hash[65];
+    int settled = hid_settle(1, failed, steps);
+    int decision;
+    int put;
+
+    if (!clsInfThere[0] || !clsHid) return 0;
+    decision = hid_probe(path, package, 0);
+    if (decision == HID_UNREAD) {
+        (*failed)++;
+        return 0;
+    }
+    if (decision == HID_SKIP || decision == HID_KEEP)
+        return decision == HID_KEEP;
+    if (settled && hid_beside_free(path)) {
+        inst_copy(rec.HidNextPath, path, sizeof(rec.HidNextPath));
+        inst_copy(rec.HidNextHash, package, sizeof(rec.HidNextHash));
+        if (!record_write()) return -1;
+        /* put_file_checked replaces the file it finds: it must still be the
+         * one probed. One that appears later fails its rename. */
+        put = (decision == HID_PUT ? file_state(path) == 0 :
+               file_hash(path, hash, NULL) && inst_eq(hash, rec.HidHash)) &&
+              put_file_checked(clsExtraSrc, path, package);
+        if (put) {
+            say("hidclass.sys: put in %s.\n", path);
+            ops->Changed();
+        }
+        (void)hid_settle(put, failed, steps);
+        if (!record_write()) return -1;
+        if (put) return 1;
+    }
+    if (file_hash(path, hash, NULL))
+        return hid_kept(path, hash, package, 0) == HID_KEEP;
+    say("hidclass.sys could not be put in %s: USB HID is skipped.\n", path);
+    (*failed)++;
+    return 0;
+}
+
 int inst_w95_run(void)
 {
     char dir[W95_PATH];
@@ -3417,6 +3805,8 @@ int inst_w95_run(void)
      * 0280). */
     int serialStage = clsInfThere[1] && ops->SerialHost;
     int serialSkipped = 0;
+    int hidStage;
+    char hidPath[W95_PATH];
     int steps = 0;
     int verdict;
     int allOk = 1;
@@ -3476,11 +3866,23 @@ int inst_w95_run(void)
     /* The package's INFs and images, by their hashes: the uninstall finds
      * SETUPX's own copies of the INFs by them, and takes an image away
      * only while it is the bytes of one of the packages installed. */
-    if (!package_sums(w95_skip_xhci_inf(), serialStage)) {
+    hidStage = hid_install(hidPath, &failed, &steps);
+    if (hidStage < 0) return record_failed();
+    if (!package_sums(w95_skip_xhci_inf(), serialStage, hidStage)) {
         return INST_EXIT_FAILED;
     }
     if (!record_write()) {
         return record_failed();
+    }
+    /* The earlier copy goes once its successor is there and recorded. */
+    if (hidStage) {
+        int before = failed + steps;
+
+        hid_legacy_remove(hidPath, &failed, &steps);
+        if (failed + steps != before) {
+            say(W95_HID_LEGACY_SKIP);
+            hidStage = 0;
+        }
     }
     if (serialStage) {
         int state;
@@ -3527,7 +3929,8 @@ int inst_w95_run(void)
      * controllers', so that a device's devnode is matched from them when
      * it appears. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i] || (i == 1 && !serialStage)) {
+        if (!clsInfThere[i] || (i == 1 && !serialStage) ||
+            (i == 0 && !hidStage)) {
             continue;
         }
         join(to, sizeof(to), dir, clsInfName[i]);
@@ -3607,7 +4010,7 @@ int inst_w95_run(void)
     join(dir, sizeof(dir), dir, "DRIVERS");
     CreateDirectoryA(dir, NULL);
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i]) {
+        if (!clsInfThere[i] || (i == 0 && !hidStage)) {
             continue;
         }
         if (i == 1) {
@@ -3642,17 +4045,6 @@ int inst_w95_run(void)
             !file_hash(to, hash, NULL) || !file_hash(prnMonSrc, pkgHash, NULL) ||
             _stricmp(hash, pkgHash) != 0 || !prn_register()) {
             say("The printer monitor could not be installed whole.\n");
-            failed++;
-        }
-    }
-    if (clsInfThere[0] && clsHid) {
-        join(to, sizeof(to), dir, clsExtraName);
-        if (put_file(clsExtraSrc, to)) {
-            say("%s: put in %s\n", clsExtraName, dir);
-            ops->Changed();
-        } else {
-            say("%s could not be put in %s (error %lu).\n", clsExtraName,
-                dir, (unsigned long)GetLastError());
             failed++;
         }
     }
@@ -4056,7 +4448,7 @@ static int uninstall_plan(int take)
             }
         }
         if (package_read(1)) {
-            package_sums(0, clsInfThere[1]);
+            package_sums(0, clsInfThere[1], clsInfThere[0]);
         }
     }
     say("To be removed (Windows 95):\n");
@@ -4067,7 +4459,7 @@ static int uninstall_plan(int take)
     say("  the package's INFs in %s\\INF and %s\\INF\\OTHER\n", winDir,
         winDir);
     say("  the drivers' images (rdcuxhci.sys, rdcuehci.sys, rdcuhdu.sys, "
-        "hidclass.sys, rdcuser.sys, rdcucm.sys, rdcunet.sys and rdcumsc.sys) in %s\\SYSTEM32\\DRIVERS, "
+        "rdcuser.sys, rdcucm.sys, rdcunet.sys and rdcumsc.sys) in %s\\SYSTEM32\\DRIVERS, "
         "and the storage\n  port driver file (rdcumsio.pdr) in "
         "%s\\SYSTEM\\IOSUBSYS%s\n", winDir, winDir, unByName ? "" : ", where they "
         "are the\n  bytes of a package installed");
@@ -4076,6 +4468,15 @@ static int uninstall_plan(int take)
             say("  the recorded USB audio and MIDI files, where their bytes match\n");
             break;
         }
+    }
+    if (sum_recorded(clsExtraName)) say(W95_HID_LEGACY_PLAN, winDir);
+    if (rec.HidPath[0]) {
+        say("  hidclass.sys (%s), where its bytes match the install record\n",
+            rec.HidPath);
+    }
+    if (rec.HidNextPath[0] && !inst_eq(rec.HidNextPath, rec.HidPath)) {
+        say("  hidclass.sys (%s), where its bytes match the install record\n",
+            rec.HidNextPath);
     }
     if (rec.Usbd) {
         say("  usbd.sys (%s), where it is still the file this package "
@@ -4108,6 +4509,7 @@ int inst_w95_uninstall(void)
     int classOnly;
     int byName;
     int keepSerial;
+    int before;
     int plan;
     int failed = 0;
     int restart = 0;
@@ -4255,8 +4657,20 @@ int inst_w95_uninstall(void)
     /* Before a restart SETUPX's image may still carry the staging name. */
     remove_copies(dir, "rdcuxhci.tmp", 0, &failed, &steps, "rdcuxhci.sys");
     remove_copies(dir, "rdcuehci.tmp", 0, &failed, &steps, "rdcuehci.sys");
+    before = failed + steps;
     remove_copies(dir, "rdcuhdu.sys", byName, &failed, &steps, NULL);
-    remove_copies(dir, "hidclass.sys", byName, &failed, &steps, NULL);
+    join(path, sizeof(path), dir, "rdcuhdu.sys");
+    if (file_state(path) != 0) {
+        /* In use, or not the bytes recorded. The second is not counted
+         * above, and the record has to stay for the stand-in's removal. */
+        if (hid_hold() && failed + steps == before) steps++;
+    } else {
+        /* Settling can remove a former stand-in: only once the minidriver
+         * is gone. An open publication keeps the record till then. */
+        i = hid_settle(1, &failed, &steps);
+        if (!byName) hid_legacy_remove(NULL, &failed, &steps);
+        if (i) hid_remove(&failed, &steps);
+    }
     remove_copies(dir, "rdcucm.sys", byName, &failed, &steps, NULL);
     remove_copies(dir, "rdcunet.sys", byName, &failed, &steps, NULL);
     if (keepSerial) {

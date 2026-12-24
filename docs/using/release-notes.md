@@ -6,7 +6,25 @@ Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/releas
 
 See the [0.1.2.0 release notes](release-notes-0.1.2.0.md) for the first public download.
 
-Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md).
+Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md), [0.2.2.0](release-notes-0.2.2.0.md).
+
+## Changes in 0.2.2.0
+
+See also the [0.2.2.0 release notes](release-notes-0.2.2.0.md).
+
+- **Windows NT 3.1 to 4.0, USB sound and MIDI.** With the USB audio and MIDI row selected (it starts unchecked), Setup now connects hosted USB audio and MIDI to Windows programs by itself; restart Windows afterwards. This needs rdc-winwdm 1.7 or later on Windows NT 4.0, and rdc-winwdm 1.8 or later on Windows NT 3.1 to 3.51. With an earlier rdc-winwdm, or where Setup says that sound is not connected, run `HOSTCTL wave install` and `HOSTCTL midi install` as before; on NT 3.1, `HOSTCTL wave install` replaces the primary wave driver and `HOSTCTL wave remove` puts it back. On NT 3.1, Setup leaves the driver of another sound card in place and says so. Uninstall takes back what Setup connected; it leaves it where another hosted sound driver uses it, or where Setup cannot tell or cannot remove it.
+- **Windows NT 3.1 to 3.51 with rdc-winwdm 1.7 or earlier.** Where rdc-winwdm's host service is not registered, Setup now says so and names the command, `HOSTCTL host register`.
+- **Drivers from earlier downloads.** When it updates or uninstalls, Setup now knows the unchanged class driver INF files of every release from 0.1.8.0 on as its own.
+- **Windows 95, USB keyboards, mice and other HID devices.** Setup now puts hidclass.sys in rdc-winwdm's folder instead of SYSTEM32\DRIVERS. An update removes the old copy where it is unchanged.
+- **Windows 95 and NT 3.1 to 4.0, USB touch pads and touch screens.** The HID driver now records which device is a touch pad or a touch screen, so that the Setup of RDC WinHID can find it.
+- **Core.** The drivers build against rdc-usb-core 0.2.3.0.
+- **Function drivers.** The download carries rdc-usb-function-drivers 0.2.2.0.
+
+### Known limits
+
+- Windows 95: after a tap on a USB touch pad, mostly a right tap (two fingers), the button can stay pressed until the next click or movement; a right-click menu then opens only at that moment.
+- Windows 98 SE, USB 3 controller: once in testing, the system stopped just after the first USB stick was plugged in, and the screen and the clock stood still. The cause is not known. Switch the computer off and on again.
+- Windows 98 SE: at shutdown, Windows can stay on its shutting-down screen. Earlier releases do this too. Switch the computer off.
 
 ## Changes in 0.2.1.0
 

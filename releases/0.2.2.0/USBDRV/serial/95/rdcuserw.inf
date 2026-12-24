@@ -1,0 +1,256 @@
+; rdcuserw.inf - rdcuser.sys, rdc-usb-function-drivers' serial front end (its
+; design record 0038), on Windows 95 and Windows NT 3.1 to 4.0 under
+; rdc-winwdm, as COM ports: the NT 3.1 to 4.0 upper side in the x86 image,
+; and the VCOMM side on Windows 95 (that repository's scripts\build-srfe.ps1).
+; The name, rdcuserw.inf, keeps this file apart from rdc-usb-function-drivers'
+; own serial INFs (rdcuser9.inf and rdcuser2.inf), which the Windows 98 and
+; later packages carry (design record 0053, section 11, the "w" of
+; rdcuxhcw.inf beside rdcuxhci.inf).
+;
+; The older systems' form (design record 0053, question 1108, (a)): one INF
+; for the driver, its undecorated models section alone, read by HOSTCTL on
+; NT (the ids of that section, the .NT install section and its .Services) and
+; by Windows 95's setup, which gives the devnode to WINWDM.386 through
+; DevLoader *WDMKIT and NTMPDriver (rdc-winwdm design record 0004, section
+; 3.9). No decorated models section: no system newer than these is to read
+; this file.
+;
+; The CDC ACM compatible id covers class 02, subclass 02. The bridge
+; VID/PID rows follow the serial modules in rdc-usb-function-drivers.
+; The EHCI and xHCI hub drivers append &MI_nn to a split function's
+; hardware id, using its first interface. FTDI and CP210x split serial
+; interfaces individually. Exar functions use CDC control/data pairs,
+; so the MI rows use the control interface numbers. Exar needs a whole
+; device or a function that contains both interfaces of the pair. The hub
+; splitter honours IADs and cannot keep a pair together by CDC Union alone.
+; MosChip's UARTs share one USB interface and the hosted NT side publishes
+; each COM port directly. The CDC boards use the class id. The serial
+; manual model has no selection route on these systems.
+;
+; It writes the driver's settings at their defaults, never over a value
+; already there: RdcUsbSerialMinPort 3, RdcUsbSerialRxTransfers 8 and
+; RdcUsbSerialRxSize 4096 on both systems, and RdcUsbSerialVcomm 1 on
+; Windows 95, which gives the ports to VCOMM there (that repository's
+; record 0013, section 7.1); Windows NT ignores RdcUsbSerialVcomm, so the
+; .NT section does not write it. docs\using\serial-ports.md documents them.
+;
+; Lines that start with ";95 " are for Windows 95 alone: the Ports child of
+; each serial channel. To HOSTCTL they are comments, so NT gets no id, key
+; or string from them. scripts\make-packages.ps1 takes the prefix off in the
+; Windows 95 folder's copy.
+;
+; ASCII only, CRLF line endings. scripts\build-class.ps1 writes the DriverVer
+; date in place of the placeholder (an INF needs a date; none is tracked).
+
+[Version]
+Signature="$CHICAGO$"
+Class=Ports
+ClassGUID={4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/24/2026,0.2.2.0
+
+[DestinationDirs]
+RDCUSER.Copy=10,System32\Drivers
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rdcuser.sys=1
+
+[Manufacturer]
+%Mfg%=SerModels
+
+[SerModels]
+%Generic%=RDCUSER,USB\Class_02&SubClass_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6001
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6010
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6010&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6010&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6006
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6040
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6040&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6040&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6041
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6041&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6041&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6041&MI_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6041&MI_03
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6042
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6042&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6042&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6043
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6043&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6043&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6043&MI_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6043&MI_03
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6044
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6045
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6048
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6048&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6048&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6048&MI_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6048&MI_03
+%Ftdi%=RDCUSER,USB\VID_0403&PID_8372
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_00
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_01
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_02
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6011&MI_03
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6014
+%Ftdi%=RDCUSER,USB\VID_0403&PID_6015
+%Pl2303%=RDCUSER,USB\VID_067B&PID_2303
+%Pl2303%=RDCUSER,USB\VID_067B&PID_2304
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23A3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23B3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23C3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23D3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23E3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_23F3
+%Pl2303%=RDCUSER,USB\VID_067B&PID_AAA0
+%Pl2303%=RDCUSER,USB\VID_0557&PID_2008
+%Pl2303%=RDCUSER,USB\VID_04BB&PID_0A03
+%Pl2303%=RDCUSER,USB\VID_0731&PID_0528
+%Pl2303%=RDCUSER,USB\VID_05AD&PID_0FBA
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA60
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA61
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA63
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA7A
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA7B
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70&MI_00
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA70&MI_01
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_00
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_01
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_02
+%Cp210x%=RDCUSER,USB\VID_10C4&PID_EA71&MI_03
+%Ch34x%=RDCUSER,USB\VID_1A86&PID_7523
+%Ch34x%=RDCUSER,USB\VID_1A86&PID_7522
+%Ch34x%=RDCUSER,USB\VID_1A86&PID_5523
+%Ch34x%=RDCUSER,USB\VID_1A86&PID_E523
+%Ch34x%=RDCUSER,USB\VID_4348&PID_5523
+%Ch34x%=RDCUSER,USB\VID_2184&PID_0057
+%Ch34x%=RDCUSER,USB\VID_9986&PID_7523
+%Mct%=RDCUSER,USB\VID_0711&PID_0210
+%Mct%=RDCUSER,USB\VID_0711&PID_0230
+%Mct%=RDCUSER,USB\VID_0711&PID_0200
+%Mct%=RDCUSER,USB\VID_050D&PID_0109
+%Belkin%=RDCUSER,USB\VID_050D&PID_0103
+%Belkin%=RDCUSER,USB\VID_056C&PID_8007
+%Belkin%=RDCUSER,USB\VID_0565&PID_0001
+%Belkin%=RDCUSER,USB\VID_0921&PID_1000
+%Belkin%=RDCUSER,USB\VID_0921&PID_1200
+%Belkin%=RDCUSER,USB\VID_050D&PID_1203
+%Ark%=RDCUSER,USB\VID_6547&PID_0232
+%Ark%=RDCUSER,USB\VID_18EC&PID_3118
+%Oti%=RDCUSER,USB\VID_0EA0&PID_6858
+%Fintek%=RDCUSER,USB\VID_1934&PID_0706
+%MosChip%=RDCUSER,USB\VID_9710&PID_7715
+%MosChip%=RDCUSER,USB\VID_9710&PID_7720
+%MosChip%=RDCUSER,USB\VID_9710&PID_7820
+%MosChip%=RDCUSER,USB\VID_9710&PID_7840
+%MosChip%=RDCUSER,USB\VID_9710&PID_7843
+%MosChip%=RDCUSER,USB\VID_0557&PID_2011
+%MosChip%=RDCUSER,USB\VID_0557&PID_7820
+%MosChip%=RDCUSER,USB\VID_110A&PID_2210
+%Exar%=RDCUSER,USB\VID_04E2&PID_1400
+%Exar%=RDCUSER,USB\VID_04E2&PID_1401
+%Exar%=RDCUSER,USB\VID_04E2&PID_1402
+%Exar%=RDCUSER,USB\VID_04E2&PID_1402&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1402&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1403
+%Exar%=RDCUSER,USB\VID_04E2&PID_1403&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1403&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1403&MI_04
+%Exar%=RDCUSER,USB\VID_04E2&PID_1403&MI_06
+%Exar%=RDCUSER,USB\VID_04E2&PID_1410
+%Exar%=RDCUSER,USB\VID_04E2&PID_1411
+%Exar%=RDCUSER,USB\VID_04E2&PID_1412
+%Exar%=RDCUSER,USB\VID_04E2&PID_1412&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1412&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1414
+%Exar%=RDCUSER,USB\VID_04E2&PID_1414&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1414&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1414&MI_04
+%Exar%=RDCUSER,USB\VID_04E2&PID_1414&MI_06
+%Exar%=RDCUSER,USB\VID_04E2&PID_1420
+%Exar%=RDCUSER,USB\VID_04E2&PID_1422
+%Exar%=RDCUSER,USB\VID_04E2&PID_1422&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1422&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1424
+%Exar%=RDCUSER,USB\VID_04E2&PID_1424&MI_00
+%Exar%=RDCUSER,USB\VID_04E2&PID_1424&MI_02
+%Exar%=RDCUSER,USB\VID_04E2&PID_1424&MI_04
+%Exar%=RDCUSER,USB\VID_04E2&PID_1424&MI_06
+%Port%=RDCUSER.Port,RDCUSER\PORT
+
+; Windows 95: WINWDM.386 loads the image named by NTMPDriver.
+[RDCUSER]
+; The Windows 95 installer already placed the image in SYSTEM32\DRIVERS.
+AddReg=RDCUSER.AddReg
+
+[RDCUSER.Copy]
+rdcuser.sys
+
+[RDCUSER.AddReg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,rdcuser.sys
+HKR,,RdcUsbSerialMinPort,0x00000003,03,00,00,00
+HKR,,RdcUsbSerialRxTransfers,0x00000003,08,00,00,00
+HKR,,RdcUsbSerialRxSize,0x00000003,00,10,00,00
+HKR,,RdcUsbSerialVcomm,0x00000003,01,00,00,00
+
+; Windows 95: the Ports child. The Windows 95 installer already placed the
+; port driver in SYSTEM. The values are rdcuser9.inf's.
+[RDCUSER.Port]
+AddReg=RDCUSER.Port.AddReg
+
+[RDCUSER.Port.AddReg]
+HKR,,DevLoader,,*vcomm
+HKR,,PortDriver,,rdcusrpd.vxd
+HKR,,PortSubClass,1,01
+HKR,,ConfigDialog,,serialui.dll
+HKR,,EnumPropPages,,"serialui.dll,EnumPropPages"
+HKR,,Contention,,*vcd
+HKR,,DCB,3,1C,00,00,00,80,25,00,00,11,10,00,00,00,00,00,01,00,01,08,00,00,11,13,00,00,00,00,00
+
+; NT 3.1 to 4.0: HOSTCTL takes the .NT section and its service, the
+; function driver of the device (0x2).
+[RDCUSER.NT]
+CopyFiles=RDCUSER.Copy
+AddReg=RDCUSER.AddReg.NT
+
+[RDCUSER.AddReg.NT]
+HKR,,RdcUsbSerialMinPort,0x00010003,3
+HKR,,RdcUsbSerialRxTransfers,0x00010003,8
+HKR,,RdcUsbSerialRxSize,0x00010003,4096
+
+[RDCUSER.NT.Services]
+AddService=rdcuser,0x00000002,RDCUSER.Service
+
+[RDCUSER.Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rdcuser.sys
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DiskName="Retro Driver Consortium drivers"
+Generic="USB serial port (CDC-ACM) (RDC)"
+Ftdi="FTDI USB serial (RDC)"
+Pl2303="Prolific PL2303 USB serial (RDC)"
+Cp210x="Silicon Labs CP210x USB serial (RDC)"
+Ch34x="WCH CH340 and CH341 USB serial (RDC)"
+Mct="MCT U232 USB serial (RDC)"
+Belkin="Belkin and Peracom USB serial (RDC)"
+Ark="ARK3116 USB serial (RDC)"
+Oti="OTi6858 USB serial (RDC)"
+Fintek="Fintek F81232 USB serial (RDC)"
+MosChip="MosChip USB serial (RDC)"
+Exar="Exar USB serial (RDC)"
+ServiceDesc="USB serial driver (RDC)"
+Port="USB Serial Port (RDC)"

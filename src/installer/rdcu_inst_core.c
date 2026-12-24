@@ -10178,7 +10178,8 @@ static const char *const instPrnmonShipped[] = {
     "89ecf20d1aab622844a6c0b7cbf5251b677e20617e19f3e2d12e1c7c325f7d7a",
     "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d",
     "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04",
-    "fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1"
+    "fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1",
+    "56a86186d86d68f678bbc8e4c4483d23deba6b422cc533d9bada8d3edcfb2a76"
 };
 
 int inst_prnmon_shipped(const char *hash)

@@ -84,7 +84,7 @@ static void test_names(void)
     CHECK(inst_w95_own_name("RDCUXHCW.INF") && inst_w95_own_name("rdcuehcw.inf") &&
           inst_w95_own_name("rdcuxhci.sys") && inst_w95_own_name("RDCUEHCI.SYS") &&
           inst_w95_own_name("RDCUHDU.INF") && inst_w95_own_name("rdcuserw.inf") &&
-          inst_w95_own_name("rdcuhdu.sys") && inst_w95_own_name("hidclass.sys") &&
+          inst_w95_own_name("rdcuhdu.sys") &&
           inst_w95_own_name("rdcuser.sys") &&
           inst_w95_own_name("rdcunetw.inf") && inst_w95_own_name("rdcunet.sys") &&
           inst_w95_own_name("rdcumscw.inf") && inst_w95_own_name("rdcumsiw.inf") &&
@@ -92,7 +92,8 @@ static void test_names(void)
           inst_w95_own_name("rdcumsc.sys") && inst_w95_own_name("RDCUMSIO.PDR"),
           "the package's own names");
     CHECK(!inst_w95_own_name("rdcuxhci.inf") && !inst_w95_own_name("usbd.sys") &&
-          !inst_w95_own_name("rdcuusbd.sys") && !inst_w95_own_name(""),
+          !inst_w95_own_name("rdcuusbd.sys") && !inst_w95_own_name("hidclass.sys") &&
+          !inst_w95_own_name(""),
           "other names are not the route's own");
 }
 
@@ -120,6 +121,39 @@ static void test_printer(void)
         CHECK(inst_w95_rec_text(&r, text, sizeof(text)) &&
               inst_w95_rec_parse(text, &parsed) && parsed.InfCount == 9 && parsed.Printer,
               "record holds all nine current INFs");
+    }
+    {
+        static const char hash[] =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        static const char twice[] = "HIDN 0123456789abcdef0123456789abcdef0123456789"
+            "abcdef0123456789abcdef C:\\X\\hidclass.sys\r\nEND\r\n";
+        W95_REC r, parsed;
+        char text[4096];
+        int j;
+
+        /* Bit 0 the receipt, bit 1 the publication under way. */
+        for (j = 0; j < 4; j++) {
+            memset(&r, 0, sizeof(r));
+            if (j & 1) {
+                strcpy(r.HidPath, "C:\\WIN\\WINWDM\\hidclass.sys");
+                strcpy(r.HidHash, hash);
+            }
+            if (j & 2) {
+                strcpy(r.HidNextPath, "D:\\Other Kit\\hidclass.sys");
+                strcpy(r.HidNextHash, hash);
+            }
+            CHECK(inst_w95_rec_text(&r, text, sizeof(text)) &&
+                  inst_w95_rec_parse(text, &parsed) &&
+                  strcmp(parsed.HidPath, r.HidPath) == 0 &&
+                  strcmp(parsed.HidHash, r.HidHash) == 0 &&
+                  strcmp(parsed.HidNextPath, r.HidNextPath) == 0 &&
+                  strcmp(parsed.HidNextHash, r.HidNextHash) == 0,
+                  "the HID and HIDN rows are read back");
+        }
+        strcpy(strstr(text, "END"), twice);
+        CHECK(!inst_w95_rec_parse(text, &parsed), "a second HIDN row is refused");
+        strcpy(r.HidNextPath, "D:\\Other Kit\\other.sys");
+        CHECK(!inst_w95_rec_text(&r, text, sizeof(text)), "HIDN names the stand-in only");
     }
     CHECK(inst_w95_prn_owned(1, 2, 1, 1, 1), "resume interrupted key creation");
     CHECK(!inst_w95_prn_owned(1, 2, 1, 1, 0), "missing Driver requires saved intent");

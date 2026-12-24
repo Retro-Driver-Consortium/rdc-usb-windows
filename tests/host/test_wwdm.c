@@ -287,6 +287,26 @@ static void test_text(void)
                  "(from the releases of github.com/Retro-Driver-Consortium/"
                  "rdc-winwdm; SETUP.EXE in its NT3 folder), restart Windows, then run this Setup "
                  "again. Nothing has been changed.", "NT 3.x, no key: the NT3 folder");
+    inst_wwdm_text(WWDM_SYS_NT3, WWDM_NO_HOST, "Services\\WDMHOST", m, sizeof(m));
+    CHECK_STR(m, "rdc-winwdm is installed, but its host service is not registered: "
+                 "Services\\WDMHOST is not in the registry. Run HOSTCTL host register from the "
+                 "nt3-4\\host\\ folder of the rdc-winwdm kit, then run this Setup again. "
+                 "Nothing has been changed.", "NT: the kit without its service");
+    {
+        WWDM_SEEN s;
+        char w[WWDM_PATH + 32];
+
+        memset(&s, 0, sizeof(s));
+        s.Key = WWDM_ABSENT;
+        s.Kit = WWDM_PRESENT;
+        CHECK_EQ(judge(WWDM_SYS_NT3, &s, w), WWDM_NO_HOST, "NT 3.x: kit, no service");
+        CHECK_EQ(judge(WWDM_SYS_NT4, &s, w), WWDM_NO_HOST, "NT 4.0: kit, no service");
+        CHECK_EQ(judge(WWDM_SYS_95, &s, w), WWDM_NO_KEY, "95 has no such service");
+        s.Kit = WWDM_ABSENT;
+        CHECK_EQ(judge(WWDM_SYS_NT3, &s, w), WWDM_NO_KEY, "NT 3.x: no kit");
+        s.Kit = WWDM_UNREAD;
+        CHECK_EQ(judge(WWDM_SYS_NT3, &s, w), WWDM_NO_KEY, "a kit not read is not claimed");
+    }
     inst_wwdm_text(WWDM_SYS_NT4, WWDM_DISABLED, "WDMHOST", m, sizeof(m));
     CHECK(strstr(m, "not found: its service WDMHOST is disabled. ") != NULL, "NT 4.0 disabled");
     CHECK(strstr(m, "in its DESKTOP folder") != NULL, "NT 4.0: the DESKTOP folder");

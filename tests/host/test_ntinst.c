@@ -1900,10 +1900,47 @@ static void test_host_start(void)
     CHECK_EQ(inst_nt_host_prior(carried), 0, "the registered folder owns the Start row");
 }
 
+/* Record 0097: where the kit's HOSTCTL.EXE is looked for and how one that
+ * can connect sound is known. */
+static void winmm_places(void)
+{
+    static const char image[] = "x\0HOSTCTL winmm auto   connect";
+    static const char old[] = "HOSTCTL winmm remove\0HOSTCTL winmm aut";
+    char out[NTI_PATH];
+    char small[12];
+
+    CHECK(inst_nt_winmm_place(0, "D:\\KIT", "C:\\WINNT", out, sizeof(out)) &&
+          !strcmp(out, "D:\\KIT\\HOST\\HOSTCTL.EXE"), "the kit's HOST folder first");
+    CHECK(inst_nt_winmm_place(1, "D:\\KIT\\", "C:\\WINNT", out, sizeof(out)) &&
+          !strcmp(out, "D:\\KIT\\HOSTCTL.EXE"), "then the kit's folder");
+    CHECK(inst_nt_winmm_place(2, "", "C:\\WINNT", out, sizeof(out)) &&
+          !strcmp(out, "C:\\WINNT\\WINWDM\\HOST\\HOSTCTL.EXE"), "WINWDM\\HOST");
+    CHECK(inst_nt_winmm_place(3, "", "C:\\WINNT", out, sizeof(out)) &&
+          !strcmp(out, "C:\\WINNT\\WINWDM\\HOSTCTL.EXE"), "WINWDM");
+    CHECK(!inst_nt_winmm_place(0, "", "C:\\WINNT", out, sizeof(out)),
+          "no InstallLocation, no place");
+    CHECK(!inst_nt_winmm_place(NTI_WINMM_PLACES, "D:\\KIT", "C:\\WINNT", out,
+                               sizeof(out)), "no fifth place");
+    CHECK(!inst_nt_winmm_place(3, "", "C:\\WINNT", small, sizeof(small)),
+          "a place that does not fit is refused");
+    CHECK(inst_nt_winmm_image((const unsigned char *)image, sizeof(image) - 1),
+          "the help line is found");
+    CHECK(!inst_nt_winmm_image((const unsigned char *)old, sizeof(old) - 1),
+          "an earlier HOSTCTL has no winmm auto");
+    CHECK(!inst_nt_winmm_image((const unsigned char *)image, 3),
+          "a file shorter than the line");
+    CHECK(inst_nt_winmm_dll("C:\\K\\HOSTCTL.EXE", out, sizeof(out)) &&
+          !strcmp(out, "C:\\K\\WDMWAVE.DLL"), "WDMWAVE.DLL beside it");
+    CHECK(!inst_nt_winmm_dll("HOSTCTL.EXE", out, sizeof(out)), "a path is needed");
+    CHECK(!inst_nt_winmm_dll("C:\\K\\HOSTCTL.EXE", small, sizeof(small)),
+          "a name that does not fit is refused");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    winmm_places();
     test_cmp();
     test_inf_lines();
     test_fixture();

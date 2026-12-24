@@ -486,6 +486,11 @@ static int read_back(HKEY k, const char *name, DWORD type, const void *data,
  * two values read back. The machine-wide /set values live in Services\RdcUsb,
  * which this does not touch, so they survive an update; the run re-applies
  * the recorded ones after the keys (task 19.4). */
+static int audio_def_name(const char *name)
+{
+    return inst_eq(name, "rdcuaud") || inst_eq(name, "rdcumidi");
+}
+
 static int write_driver(NTW_RUN *r, const NTI_DRV *d)
 {
     char path[NTI_PATH];
@@ -537,6 +542,15 @@ static int write_driver(NTW_RUN *r, const NTI_DRV *d)
         } else if (e != ERROR_SUCCESS) {
             ok = 0;
         }
+    }
+    /* Record 0097: a hosted sound driver's mark, which HOSTCTL's winmm
+     * commands read. */
+    if (ok && audio_def_name(d->Name)) {
+        DWORD one = 1;
+
+        ok = RegSetValueExA(k, "WinMM", 0, REG_DWORD, (const BYTE *)&one,
+                            sizeof(one)) == ERROR_SUCCESS &&
+             read_back(k, "WinMM", REG_DWORD, &one, sizeof(one));
     }
     for (i = 0; ok && i < d->IdCount; i++) {
         if (d->Ids[i].Kept && d->Ids[i].Sect >= 0 &&
@@ -1057,6 +1071,298 @@ static int set_check(const NTW_RUN *r)
 }
 
 /* The reads before any change, and the plan. 1 go on; 0 stopped (said). */
+#define NTW_KIT_ARP "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
+#define NTW_HOSTCTL_MAX (4UL * 1024UL * 1024UL)
+
+static int hostctl_can(const char *path)
+{
+    HANDLE f;
+    DWORD size, got = 0;
+    unsigned char *image;
+    int can = 0;
+
+    f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    size = GetFileSize(f, NULL);
+    if (size != 0 && size != 0xffffffffUL && size <= NTW_HOSTCTL_MAX &&
+        (image = (unsigned char *)malloc(size)) != NULL) {
+        can = ReadFile(f, image, size, &got, NULL) && got == size &&
+              inst_nt_winmm_image(image, size);
+        free(image);
+    }
+    CloseHandle(f);
+    return can;
+}
+
+/* Record 0097: the installed kit's HOSTCTL.EXE that has the winmm
+ * commands, with WDMWAVE.DLL beside it where needDll (connecting takes its
+ * copy from there; removing does not). */
+static int hostctl_find(int needDll, char *out, size_t cap)
+{
+    char arp[MAX_PATH + 1];
+    char win[MAX_PATH + 1];
+    char dll[NTI_PATH];
+    DWORD type = 0;
+    DWORD size = sizeof(arp) - 1;
+    HKEY k;
+    int i;
+
+    arp[0] = '\0';
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, NTW_KIT_ARP, 0, KEY_QUERY_VALUE,
+                      &k) == ERROR_SUCCESS) {
+        memset(arp, 0, sizeof(arp));
+        if (RegQueryValueExA(k, "InstallLocation", NULL, &type, (BYTE *)arp,
+                             &size) != ERROR_SUCCESS || type != REG_SZ) {
+            arp[0] = '\0';
+        }
+        RegCloseKey(k);
+    }
+    if (GetWindowsDirectoryA(win, sizeof(win)) == 0) {
+        return 0;
+    }
+    for (i = 0; i < NTI_WINMM_PLACES; i++) {
+        if (inst_nt_winmm_place(i, arp, win, out, cap) &&
+            file_state(out) == NTI_PRESENT && hostctl_can(out) &&
+            (!needDll || (inst_nt_winmm_dll(out, dll, sizeof(dll)) &&
+                          file_state(dll) == NTI_PRESENT))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* HOSTCTL's exit code, or -1 where it did not run to its end. */
+static int hostctl_run(const char *path, const char *arguments)
+{
+    char command[NTI_PATH + 32];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD code = 0;
+    int result = -1;
+
+    if (strlen(path) + strlen(arguments) + 4 > sizeof(command)) {
+        return -1;
+    }
+    sprintf(command, "\"%s\" %s", path, arguments);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    if (!CreateProcessA(path, command, NULL, NULL, FALSE, 0, NULL, NULL, &si,
+                        &pi)) {
+        return -1;
+    }
+    if (WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0 &&
+        GetExitCodeProcess(pi.hProcess, &code)) {
+        result = (int)code;
+    } else {
+        /* Ended, so that it cannot make entries after this run. */
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 10000);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return result;
+}
+
+#define NTW_SOUND_MANUAL \
+    "run HOSTCTL wave install and HOSTCTL midi install from the " \
+    "rdc-winwdm kit's nt3-4\\host\\ folder"
+
+/* Whether a [Drivers32] wave, midi or mixer entry, numbered or not, names
+ * WDMWAVE.DLL. Read from the registry key that NT 3.1 to 4.0 map that
+ * section of SYSTEM.INI to, which needs no import beyond those in use. An
+ * entry typed into SYSTEM.INI alone is not seen (design record 0097). */
+static int sound_entry(const char *kind)
+{
+    static const char *const names[] = {
+        "wave", "wave1", "wave2", "wave3", "wave4",
+        "wave5", "wave6", "wave7", "wave8", "wave9",
+        "midi", "midi1", "midi2", "midi3", "midi4",
+        "midi5", "midi6", "midi7", "midi8", "midi9",
+        "mixer", "mixer1", "mixer2", "mixer3", "mixer4",
+        "mixer5", "mixer6", "mixer7", "mixer8", "mixer9",
+        NULL
+    };
+    char value[MAX_PATH + 1];
+    HKEY k;
+    DWORD type, size;
+    size_t len = strlen(kind);
+    int i, found = 0;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32",
+            0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) {
+        return 0;
+    }
+    for (i = 0; names[i] != NULL && !found; i++) {
+        if (strncmp(names[i], kind, len) != 0) {
+            continue;
+        }
+        size = sizeof(value) - 1;
+        if (RegQueryValueExA(k, names[i], NULL, &type, (BYTE *)value,
+                             &size) == ERROR_SUCCESS && type == REG_SZ) {
+            value[size] = '\0';
+            found = inst_eq(value, "wdmwave.dll");
+        }
+    }
+    RegCloseKey(k);
+    return found;
+}
+
+/* After an install with the audio row: the result is told and changes no
+ * exit code. */
+static void audio_connect(void)
+{
+    char hostctl[NTI_PATH];
+    int code;
+
+    if (!hostctl_find(1, hostctl, sizeof(hostctl))) {
+        say("Sound is not connected to Windows programs: the installed "
+            "rdc-winwdm cannot do it from Setup. " "To connect it, "
+            NTW_SOUND_MANUAL ".\n");
+        return;
+    }
+    code = hostctl_run(hostctl, "winmm auto");
+    if (!sound_entry("wave")) {
+        say("The drivers are installed, but sound is not connected to "
+            "Windows programs. Another sound driver may be set up. To "
+            "connect it, " NTW_SOUND_MANUAL ". HOSTCTL wave remove puts "
+            "the other driver back.\n");
+    } else if (code != 0) {
+        /* An entry alone does not tell: MIDI may have failed, or an update
+         * finds the old entries where WDMWAVE.DLL could not be put back. */
+        say("HOSTCTL reported an error while connecting sound to Windows "
+            "programs. If sound or MIDI is missing after Windows restarts, "
+            NTW_SOUND_MANUAL ".\n");
+    } else if (!sound_entry("midi")) {
+        say("Sound is connected to Windows programs; it works after Windows "
+            "restarts. MIDI is not connected: another MIDI driver may be "
+            "set up.\n");
+    } else {
+        say("Sound and MIDI are connected to Windows programs. They work "
+            "after Windows restarts.\n");
+    }
+}
+
+/* Whether a hosted driver other than this package's audio and MIDI has the
+ * mark: 1 one has, 0 none has, 2 that cannot be told. */
+static int audio_other_marked(void)
+{
+    HKEY list, k;
+    char name[256];
+    DWORD i = 0, n, type, size, value;
+    LONG e;
+    int marked = 0;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, NTI_HOST_KEY "\\Drivers", 0,
+                      KEY_READ, &list) != ERROR_SUCCESS) {
+        return 2;
+    }
+    for (;;) {
+        n = sizeof(name);
+        e = RegEnumKeyExA(list, i++, name, &n, NULL, NULL, NULL, NULL);
+        if (e != ERROR_SUCCESS) {
+            if (e != ERROR_NO_MORE_ITEMS) {
+                marked = 2;
+            }
+            break;
+        }
+        if (audio_def_name(name)) {
+            continue;
+        }
+        if (RegOpenKeyExA(list, name, 0, KEY_QUERY_VALUE, &k) !=
+            ERROR_SUCCESS) {
+            marked = 2;
+            continue;
+        }
+        size = sizeof(value);
+        e = RegQueryValueExA(k, "WinMM", NULL, &type, (BYTE *)&value, &size);
+        RegCloseKey(k);
+        if (e == ERROR_SUCCESS && type == REG_DWORD && value != 0) {
+            marked = 1;
+            break;
+        }
+        if (e != ERROR_SUCCESS && !absent_err(e)) {
+            marked = 2;
+        }
+    }
+    RegCloseKey(list);
+    return marked;
+}
+
+/* Whether the host's key records entries that HOSTCTL made by itself, or
+ * may where it cannot be read. */
+static int audio_entries_made(void)
+{
+    HKEY k;
+    DWORD type, parts = 0, size = sizeof(parts);
+    LONG e;
+
+    e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, NTI_HOST_KEY, 0, KEY_QUERY_VALUE,
+                      &k);
+    if (e != ERROR_SUCCESS) {
+        return !absent_err(e);
+    }
+    e = RegQueryValueExA(k, "WinMMAuto", NULL, &type, (BYTE *)&parts, &size);
+    RegCloseKey(k);
+    return e == ERROR_SUCCESS ? parts != 0 : !absent_err(e);
+}
+
+/* Before the audio keys are deleted. 0 where the entries stay ours and
+ * could not be taken back: the caller then keeps the keys. */
+static int audio_disconnect(void)
+{
+    char hostctl[NTI_PATH];
+    int other = audio_other_marked();
+
+    if (other == 1) {
+        return 1;
+    }
+    if (other == 2) {
+        /* Said whether an entry is read or not. */
+        say("Setup could not tell whether another hosted sound driver uses "
+            "the sound entries of Windows programs, so they are left. If "
+            "none does, run HOSTCTL midi remove and HOSTCTL wave remove "
+            "from the rdc-winwdm kit.\n");
+        return 1;
+    }
+    if (audio_entries_made()) {
+        if (!hostctl_find(0, hostctl, sizeof(hostctl))) {
+            say("rdc-winwdm's HOSTCTL.EXE was not found, so Setup cannot "
+                "take back the sound entries it made.\n");
+        } else if (hostctl_run(hostctl, "winmm remove") != 0) {
+            say("The sound connection to Windows programs could not be "
+                "removed. The USB audio and MIDI keys and files are left "
+                "in place; run the uninstall again to retry.\n");
+            return 0;
+        }
+    }
+    if (sound_entry("wave") || sound_entry("midi") || sound_entry("mixer")) {
+        say("Windows programs are still set up for rdc-winwdm's sound "
+            "driver. To remove that, run HOSTCTL midi remove and HOSTCTL "
+            "wave remove from the rdc-winwdm kit.\n");
+    }
+    return 1;
+}
+
+static int audio_key_path(const char *path)
+{
+    char key[NTI_PATH];
+    int i;
+
+    for (i = NTW_AUDIO_FIRST; i < NTW_DEFS; i++) {
+        if (inst_nt_drv_key(ntwDefs[i].Name, key, sizeof(key)) &&
+            inst_eq(path, key)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int audio_source_state(const char *path)
 {
     HANDLE f;
@@ -1709,8 +2015,15 @@ static void plan_say(const NTW_PLAN *p, int held)
             ntwDefs[i].Inf2 != NULL ? ntwDefs[i].Inf2 : "");
     }
     if (p->Audio) {
-        say("  From the rdc-winwdm kit (nt3-4\\host\\ in 1.4, HOST\\ in earlier kits), "
-            "run HOSTCTL wave install and HOSTCTL midi install for WinMM programs.\n");
+        char hostctl[NTI_PATH];
+
+        if (hostctl_find(1, hostctl, sizeof(hostctl))) {
+            say("  Sound for Windows programs: after the install, %s "
+                "winmm auto is run to connect it\n", hostctl);
+        } else {
+            say("  Sound for Windows programs: not connected by this run. "
+                "After it, " NTW_SOUND_MANUAL ".\n");
+        }
     }
     if (p->Hid) {
         say("  hidclass.sys: copied to %s (the HID class stand-in)\n",
@@ -3040,7 +3353,15 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
     if (!failed && !set_write(r)) {
         failed = 1;
     }
-    return net_finish(r, p, failed || count == 0);
+    {
+        int code = net_finish(r, p, failed || count == 0);
+
+        if (p->Audio && code != INST_EXIT_FAILED &&
+            code != INST_EXIT_REFUSED) {
+            audio_connect();
+        }
+        return code;
+    }
 }
 
 /* Whether the record the uninstall read holds a set| entry for the
@@ -3457,6 +3778,23 @@ static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
     }
     /* The keys first, so that the host takes nothing more at its next
      * start; then the setting values; then the files. */
+    /* Record 0097: the sound entries HOSTCTL made are taken back while the
+     * kit's program can still be asked. */
+    for (i = 0; i < count; i++) {
+        if (un[i].Kind == NTI_REC_KEY && un[i].Action &&
+            audio_key_path(un[i].Path)) {
+            if (!audio_disconnect()) {
+                failed = 1;
+                for (i = 0; i < count; i++) {
+                    if (un[i].Kind == NTI_REC_KEY &&
+                        audio_key_path(un[i].Path)) {
+                        un[i].Action = 0;
+                    }
+                }
+            }
+            break;
+        }
+    }
     for (i = 0; i < count; i++) {
         if (un[i].Kind == NTI_REC_KEY && un[i].Action) {
             r->Changed = 1;

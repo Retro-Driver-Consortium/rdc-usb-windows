@@ -302,6 +302,32 @@ static LONG fx_enum_key(HKEY key, DWORD index, char *name, LPDWORD len,
 }
 
 #define RegEnumKeyExA fx_enum_key
+
+/* Record 0097: the kit's HOSTCTL and the [Drivers32] section, as fixtures. */
+static int hcFound, hcCode, hcRuns, soundWave, soundMidi, soundMixer;
+static int hcNeeded;
+static char hcRan[64];
+static int hostctl_find(int needDll, char *out, size_t cap)
+{
+    hcNeeded = needDll;
+    if (!hcFound) return 0;
+    inst_copy(out, "C:\\WIN\\WINWDM\\HOST\\HOSTCTL.EXE", cap);
+    return 1;
+}
+static int hostctl_run(const char *path, const char *arguments)
+{
+    (void)path;
+    hcRuns++;
+    inst_copy(hcRan, arguments, sizeof(hcRan));
+    if (hcCode == 0 && strcmp(arguments, "winmm remove") == 0)
+        soundWave = soundMidi = soundMixer = 0;
+    return hcCode;
+}
+static int sound_entry(const char *kind)
+{
+    return strcmp(kind, "wave") == 0 ? soundWave :
+           strcmp(kind, "midi") == 0 ? soundMidi : soundMixer;
+}
 #include "ext_ntw_body.h"
 #include "ext_ntwf_body.h"
 
@@ -1056,6 +1082,140 @@ static void audio_plans(void)
     }
 }
 
+static void sound_reset(int found, int code, int wave, int midi)
+{
+    reset();
+    hcFound = found; hcCode = code; hcRuns = 0; hcRan[0] = '\0';
+    soundWave = wave; soundMidi = midi; soundMixer = 0;
+}
+
+static DWORD mark_of(const char *path, const char *name)
+{
+    HKEY key;
+    DWORD type, value = 0, size = sizeof(value);
+
+    if (fx_open(HKEY_LOCAL_MACHINE, path, 0, 0, &key) != ERROR_SUCCESS ||
+        fx_query(key, name, NULL, &type, (LPBYTE)&value, &size) != ERROR_SUCCESS ||
+        type != REG_DWORD) return 0;
+    return value;
+}
+
+/* The host's key with a hosted driver's key of another name, marked or not,
+ * and the automatic step's record. */
+static void sound_keys(const char *other, DWORD mark, DWORD made)
+{
+    HKEY key;
+    char path[NTI_PATH];
+
+    saved = 1;
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTI_HOST_KEY, &key), "host key");
+    if (made) fx_set(key, "WinMMAuto", 0, REG_DWORD, (const BYTE *)&made, sizeof(made));
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTI_HOST_KEY "\\Drivers", &key), "drivers key");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTI_HOST_KEY "\\Drivers\\rdcuaud", &key), "audio key");
+    fx_set(key, "WinMM", 0, REG_DWORD, (const BYTE *)&made, sizeof(made));
+    if (other != NULL) {
+        sprintf(path, "%s\\Drivers\\%s", NTI_HOST_KEY, other);
+        CHECK(key_make(HKEY_LOCAL_MACHINE, path, &key), "other driver key");
+        if (mark) fx_set(key, "WinMM", 0, REG_DWORD, (const BYTE *)&mark, sizeof(mark));
+    }
+}
+
+static void audio_marks(void)
+{
+    static char ctlInf[65536], audioInf[2][8192];
+    char path[NTI_PATH];
+    static NTI_DRV cm;
+    int i, wrote = 0;
+
+    reset();
+    plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
+    fx_pkg("rdcuxhci.sys", "fixture image");
+    plan_inf("rdcuauwn.inf", audioInf[0], sizeof(audioInf[0]));
+    plan_inf("rdcumdwn.inf", audioInf[1], sizeof(audioInf[1]));
+    fx_pkg("rdcuaud.sys", "fixture image");
+    fx_pkg("rdcumidi.sys", "fixture image");
+    run.Audio = 1;
+    CHECK(plan_make(&run, &plan), "plan with the audio pair");
+    saved = 1;
+    for (i = NTW_AUDIO_FIRST; i < NTW_DEFS; i++) {
+        CHECK(plan.D[i] != NULL && write_driver(&run, plan.D[i]),
+              "audio driver key written");
+        CHECK(inst_nt_drv_key(plan.D[i]->Name, path, sizeof(path)), "key name");
+        CHECK_EQ(mark_of(path, "WinMM"), 1, "the audio and MIDI keys are marked");
+        wrote++;
+    }
+    CHECK_EQ(wrote, 2, "both audio keys were written");
+    strcpy(cm.Name, "rdcucm");
+    strcpy(cm.Image, "rdcucm.sys");
+    CHECK(write_driver(&run, &cm), "another driver's key written");
+    CHECK(inst_nt_drv_key(cm.Name, path, sizeof(path)), "key name");
+    CHECK_EQ(mark_of(path, "WinMM"), 0, "no other driver is marked");
+    plan_free(&plan);
+}
+
+static void audio_connects(void)
+{
+    static const struct {
+        int found, code, wave, midi;
+        const char *says;
+    } c[] = {
+        { 0, 0, 0, 0, "cannot do it from Setup" },
+        { 0, 0, 1, 1, "cannot do it from Setup" },
+        { 1, 0, 1, 1, "Sound and MIDI are connected" },
+        { 1, 0, 1, 0, "MIDI is not connected" },
+        { 1, 3, 0, 1, "sound is not connected to" },
+        { 1, -1, 0, 0, "sound is not connected to" },
+        { 1, 3, 1, 1, "HOSTCTL reported an error" },
+        { 1, -1, 1, 0, "HOSTCTL reported an error" }
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(c) / sizeof(c[0])); i++) {
+        sound_reset(c[i].found, c[i].code, c[i].wave, c[i].midi);
+        audio_connect();
+        CHECK_EQ(hcNeeded, 1, "connecting needs WDMWAVE.DLL beside HOSTCTL");
+        CHECK_EQ(hcRuns, c[i].found, "no HOSTCTL is started without a pair");
+        CHECK(!c[i].found || !strcmp(hcRan, "winmm auto"), "the command run");
+        CHECK(strstr(output, c[i].says) != NULL, "what Setup says of sound");
+    }
+}
+
+static void audio_disconnects(void)
+{
+    static const struct {
+        const char *other;
+        DWORD mark, made;
+        int found, code, left, ok, runs;
+        const char *says;
+    } c[] = {
+        { NULL,  0, 7, 1, 0, 0, 1, 1, NULL },
+        { "hda", 0, 7, 1, 0, 0, 1, 1, NULL },
+        { "hda", 1, 7, 1, 0, 1, 1, 0, NULL },
+        { NULL,  0, 0, 1, 0, 0, 1, 0, NULL },
+        { NULL,  0, 0, 1, 0, 1, 1, 0, "still set up for" },
+        { NULL,  0, 7, 1, 1, 1, 0, 1, "could not be removed" },
+        { NULL,  0, 7, 1, -1, 1, 0, 1, "could not be removed" },
+        { NULL,  0, 7, 0, 0, 1, 1, 0, "was not found" },
+        { "?",   0, 7, 1, 0, 1, 1, 0, "could not tell whether" }
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(c) / sizeof(c[0])); i++) {
+        sound_reset(c[i].found, c[i].code, c[i].left || c[i].made, 0);
+        if (!c[i].left && !c[i].made) soundWave = 0;
+        /* "?": another driver's key that cannot be opened. */
+        sound_keys(c[i].other, c[i].mark, c[i].made);
+        if (c[i].other != NULL && c[i].other[0] == '?')
+            unreadableKey = NTI_HOST_KEY "\\Drivers\\?";
+        CHECK_EQ(audio_disconnect(), c[i].ok, "whether the audio keys may go");
+        CHECK_EQ(hcRuns, c[i].runs, "when winmm remove is run");
+        CHECK(!c[i].runs || (!strcmp(hcRan, "winmm remove") && hcNeeded == 0),
+              "removing needs no WDMWAVE.DLL");
+        CHECK(c[i].says == NULL ? strstr(output, "HOSTCTL") == NULL :
+              strstr(output, c[i].says) != NULL, "what the uninstall says of sound");
+    }
+}
+
 static int engine_audio_gate(const INST_OPTS opts, DWORD platform, DWORD major,
                              DWORD minor)
 {
@@ -1529,6 +1689,9 @@ int main(void)
     dir_alias();
     audio_engine();
     audio_uninstall();
+    audio_marks();
+    audio_connects();
+    audio_disconnects();
     window_install();
     window_uninstall();
     console_routes();

@@ -12,6 +12,11 @@ When two issue files share a number, the file that reached `dev` first keeps it.
 - [0052](0052-nt35-setup-keyboard-stall.md): NT 3.5 text-mode Setup stopped accepting keys after the OEM driver loaded (emulator; fixed).
 - [0053](0053-nt40-demand-provider-resource-discard.md): NT 4.0 boot with demand-configured services, WDMHOST faults reading the boot provider's resource pages (emulator; the resource fix in design record 0101 was confirmed in a single emulator run).
 - [0051](0051-xp-floppy-journal-selection-rejected.md): Windows XP SP3, Setup stops with exit 2 when the USB floppy journal rejects its stored selection (emulator; open; task 11.41).
+- [0116](0116-nt3x-winwdm-host-not-registered.md): Windows NT 3.1 to 3.51, Setup says rdc-winwdm was not found after its Setup, whose host service is not registered (emulator; open in 0.2.1.0).
+- [0117](0117-xp-ehci-audio-behind-hs-hub-open-fails.md): Windows XP, USB audio behind a high speed hub on `rdcuehci.sys` does not open for playback (emulator; open).
+- [0118](0118-98se-ehci-audio-behind-hs-hub-no-playback.md): Windows 98 SE, USB audio behind a high speed hub on `rdcuehci.sys` does not play (emulator; open, cause not established).
+- [0119](0119-package-texts-0220.md): the 0.2.2.0 package, texts that are wrong or cut off (emulator and file reading; open, for the next version).
+- [0120](0120-98se-stuck-tree-start-and-plug-freeze.md): Windows 98 SE, in the xHCI stress leg the launch of a test program gave no output in some runs, and one run froze at the first plug (emulator; open, causes not established).
 
 ## Carried from xHCI98
 

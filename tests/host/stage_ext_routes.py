@@ -228,7 +228,8 @@ for route, names in {
             'othlist_fn_sync', 'othlist_fn_click', 'othlist_choice_box', 'othlist_choice_rows',
             'choice_page_has_rows',
             'summary_driver_choices', 'summary_fn_choices', 'rows_stack', 'st_comp_row'],
-    'ntw': ['reject', 'absent_err', 'key_start', 'end_code', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'write_driver',
+    'ntw': ['reject', 'absent_err', 'key_start', 'end_code', 'join', 'reading', 'plan_free', 'pkg_path', 'write_id', 'read_back', 'audio_def_name', 'write_driver',
+            'audio_connect', 'audio_other_marked', 'audio_entries_made', 'audio_disconnect', 'audio_key_path',
             'un_read', 'un_serial_ports', 'set_recorded',
             'audio_file_ok', 'audio_owned', 'audio_keys_absent', 'audio_file_name',
             'audio_source_state', 'audio_plan', 'net_current', 'host_start_reject', 'host_start_action', 'net_plan', 'plan_make', 'plan_say', 'boot_replace', 'rec_drop', 'gb_file', 'gb_out',
@@ -242,7 +243,7 @@ for route, names in {
             'inst_ntw_confirm', 'inst_ntw_apply'],
     'w95w': ['reject', 'join', 'rel95', 'src95', 'audio_read', 'package_read', 'audio_ask', 'sum_path', 'sums_prune', 'inf_new',
              'put_file_checked', 'put_inf_expected', 'remove_older_infs',
-             'audio_owned_path', 'audio_record', 'audio_install',
+             'audio_owned_path', 'record_full', 'audio_record', 'audio_install',
              'absent', 'w95_reg_text', 'ctl_read', 'prn_key', 'prn_subkeys', 'prn_owned', 'serial_port_ready', 'prn_plan', 'prn_unregister',
              'record_read_at', 'record_read', 'record_take_up',
              'remove_copies', 'native_net_recorded', 'retired_net_recorded',
@@ -253,9 +254,12 @@ for route, names in {
              'net_binding_used', 'net_remove_key', 'remove_net_protocol', 'remove_net_protocols',
              'remove_net_nodes', 'remove_retired_net', 'sum_recorded',
              'audio_remove', 'w95_skip_xhci_inf', 'package_sums',
+             'hid_target', 'hid_folder', 'hid_same', 'hid_kept', 'hid_probe', 'hid_legacy_remove',
+             'hid_remove_folder', 'hid_delete', 'hid_remove', 'hid_beside', 'hid_settle', 'hid_held', 'hid_hold',
+             'hid_beside_free', 'hid_install',
              'uninstall_plan', 'inst_w95_uninstall',
              'w95_env', 'set_check', 'inst_w95_read',
-             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only', 'serial_owed',
+             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only', 'class_file_owed', 'serial_owed', 'hid_owed',
              'net_cm_available', 'net_cm_required', 'net_plan95',
              'inst_w95_plan_out', 'inst_w95_ask', 'put_inf_new', 'record_failed',
              'native_net_stage', 'native_net_commit', 'inst_w95_run'],
@@ -281,8 +285,8 @@ for route, names in {
                      'FN_RECORD_CHARS', 'INST_ERROR_NO_DRIVER_SELECTED', 'INF_NT_NO_COMPAT', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
                      'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256', 'FN_TRUST_SERIAL_CAT_SHA256',
-                     'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256',
-                     'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256',
+                     'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256', 'FN_SERIAL_PORT_0200_SHA256',
+                     'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256', 'FN_SERIAL_INF_0200_SHA256',
                      'INST_FNAME_CHARS', 'INST_NAME_REC_CHARS']:
             if name.startswith('PRNMON') and not prnmon_feature(text):
                 continue
@@ -331,6 +335,7 @@ for route, names in {
         chunks.append(re.search(r'^struct _NTW_PREPARED \{.*?^\};',
                                 text, re.M | re.S).group())
         chunks.append('#define NTW_UN_SPARE 8')
+        chunks.append(re.search(r'^#define NTW_SOUND_MANUAL (?:.*\\\n)*.*$', text.replace('\r\n', '\n'), re.M).group())
         chunks.append(re.search(r'^#define NTW_SERIAL_PORTS[^\n]+', text, re.M).group())
     if route == 'w95w':
         chunks.append(re.search(r'^enum \{ W95_BY_NAME_KEEP_SERIAL.*?;$',
@@ -339,6 +344,8 @@ for route, names in {
         chunks.append(re.search(r'^#define RETIRED_NET_VALUE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^#define W95_PAGE[^\n]+', text, re.M).group())
         chunks.append(re.search(r'^#define W95_PRN_KEY[^\n]+', text, re.M).group())
+        chunks.append(re.search(r'^#define W95_HID_SKIP.*?^enum \{ HID_UNREAD[^\n]+',
+                                text, re.M | re.S).group())
         chunks.append(re.search(r'^typedef enum _W95_NET_OP \{.*?^\} W95_NET_OP;',
                                 text, re.M | re.S).group())
         held = re.search(r'^static unsigned char recBytes\[.*?^static DWORD recBytesLen;', text, re.M | re.S)
@@ -439,6 +446,11 @@ for route, names in {
 ntwf = (root / 'src/installer/rdcu_inst_ntwf.c').read_text(encoding='ascii')
 ntwf = ntwf[ntwf.index('int inst_ntwf_use('):]
 (stage / 'ext_ntwf_body.h').write_bytes(ntwf.replace('\n', '\r\n').encode('ascii'))
+
+wwdmw = (root / 'src/installer/rdcu_inst_wwdmw.c').read_text(encoding='ascii')
+wwdmw = '\n\n'.join(function(wwdmw, 'wwdmw', name) for name in (
+    'ww_absent', 'ww_value', 'ww_file', 'ww_file_fn', 'ww_check', 'inst_wwdm_95_image'))
+(stage / 'ext_wwdmw_body.h').write_bytes((wwdmw + '\n').replace('\n', '\r\n').encode('ascii'))
 
 eng = (root / 'src/installer/rdcu_inst_eng.c').read_text(encoding='ascii')
 wiz = (root / 'src/installer/rdcuwiz.c').read_text(encoding='ascii')
@@ -744,6 +756,37 @@ if class_dir.is_dir():
                 kept = f"lineage-{hashlib.sha256(blob).hexdigest()}.inf"
                 (stage / kept).write_bytes(blob)
                 lineage_rows.append(f'    {{ "{name}", "{kept}" }},')
+# Every released kit from 0.1.8.0 on: each of these INFs it carries must have
+# its digest in Setup's table, so a release that is not recorded there fails.
+# A new release folder therefore fails this suite until its rows are added.
+kit_names = lineage_names + ("rdcuser2.inf", "rdcuser9.inf", "rdcuvdu.inf")
+kits = 0
+for kit in sorted((root / "releases").iterdir()):
+    parts = kit.name.split(".")
+    if not kit.is_dir() or not all(x.isdigit() for x in parts) or tuple(map(int, parts)) < (0, 1, 8, 0):
+        continue
+    kits += 1
+    # The kit's own inventory says which of them it carries, so that a file
+    # missing from the folder fails too.
+    listed = {}
+    for line in (kit / "SHA256.TXT").read_text(encoding="ascii").splitlines():
+        digest, _, name = line.partition("  ")
+        if name.rsplit("/", 1)[-1].lower() in kit_names:
+            listed[name] = digest
+    if not listed:
+        raise SystemExit(f"{kit.name}: SHA256.TXT lists none of the INFs Setup knows by digest")
+    for name, digest in sorted(listed.items()):
+        blob = (kit / name).read_bytes()
+        if hashlib.sha256(blob).hexdigest() != digest:
+            raise SystemExit(f"{kit.name}/{name} is not the file SHA256.TXT lists")
+        leaf = name.rsplit("/", 1)[-1].lower()
+        kept = f"lineage-{digest}.inf"
+        (stage / kept).write_bytes(blob)
+        row = f'    {{ "{leaf}", "{kept}" }},'
+        if row not in lineage_rows:
+            lineage_rows.append(row)
+if not kits:
+    raise SystemExit("no released kit from 0.1.8.0 on under releases/")
 (stage / "lineage_infs.h").write_bytes(
     "".join(row + "\r\n" for row in lineage_rows).encode("ascii"))
 def c_inf(blob):
