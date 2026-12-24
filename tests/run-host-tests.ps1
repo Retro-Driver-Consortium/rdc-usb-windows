@@ -404,7 +404,7 @@ $suites = @(
     @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_ext_cut"; Src = "test_ext_cut.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c"; WindowsHeaders = $true },
     @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_vid"; Src = "test_vid.c ..\installer\rdcu_inst_vid.c" },
     @{ Name = "test_pdr"; Src = "/I..\installer test_pdr.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_parts"; Src = "test_parts.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_core.c" },

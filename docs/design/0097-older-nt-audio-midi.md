@@ -93,3 +93,120 @@ removal. Exercise the route's read, question and run with an audio-only
 selection, and confirm that declining audio ends a run with no other
 work. Windows 95 RTM, OSR2 and OSR2.5 guest readings with the external
 kit and both types of WinMM clients remain owed.
+
+## Sound connected by Setup on NT 3.1 to 4.0
+
+This section replaces, for NT 3.1 to 4.0, the two sentences above that
+direct the user to the kit's HOSTCTL wave install and midi install
+commands and that leave the registrations for the kit to manage on
+uninstall. The maintainers decided that the "USB audio and MIDI" choice
+makes sound work by itself. rdc-winwdm's HOSTCTL still makes and removes
+every Drivers32 entry, under its own rules (rdc-winwdm record 0181,
+section 15). Setup writes no Drivers32 value, copies no file of the kit
+and bundles none. The Windows 95 route does not change.
+
+### The mark
+
+Each hosted audio and MIDI driver key that Setup writes
+(Services\WDMHOST\Drivers\rdcuaud and ...\rdcumidi) gets the REG_DWORD
+value WinMM, 1, which is what HOSTCTL install writes for a driver whose
+INF has Class=Media. It is written and read back with the key and goes
+with the key. It is written whether or not the sound can be connected in
+this run, so that a later rdc-winwdm upgrade or repair, which runs
+HOSTCTL winmm auto, connects it.
+
+### Finding the kit's HOSTCTL
+
+The kit is found by what it can do and not by its version number. The
+folders looked at, in this order: the InstallLocation value of
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit, where
+there is one, and %SystemRoot%\WINWDM. In each folder, HOST\HOSTCTL.EXE
+and then HOSTCTL.EXE. A HOSTCTL.EXE can connect sound where
+
+- the file holds the text "HOSTCTL winmm auto", the line of its help for
+  that command (the two images carry no version resource), and
+- WDMWAVE.DLL is in the same folder, which is where HOSTCTL takes the
+  copy it puts into the system.
+
+rdc-winwdm 1.7 gives such a pair on NT 4.0. On NT 3.1 to 3.51 its Setup
+keeps HOSTCTL.EXE and no WDMWAVE.DLL; rdc-winwdm 1.8 keeps both in
+%SystemRoot%\WINWDM. An earlier kit's HOSTCTL has no winmm command.
+Where no pair is found Setup does not start any HOSTCTL, finishes as
+usual and says what to run.
+
+### Install and update
+
+After an install or update with the choice selected has written
+everything else and has not failed, Setup runs the pair's
+HOSTCTL winmm auto, hidden, and waits up to 120 seconds for it. A
+process that has not ended by then is ended by Setup, so that it cannot
+change anything later; HOSTCTL records what it makes before it makes it,
+so the uninstall still finds it.
+
+HOSTCTL's exit code does not say that everything is connected: with no
+free MIDI entry winmm auto still answers 0. Setup therefore reads the
+[Drivers32] section afterwards, as HOSTCTL does, and reports from what it
+finds there:
+
+- a wave and a midi entry name wdmwave.dll: sound and MIDI are connected;
+- a wave entry only: sound is connected and MIDI is not;
+- a wave entry, and HOSTCTL did not exit 0: HOSTCTL reported an error,
+  and the commands to run if sound or MIDI is missing;
+- no wave entry: the drivers are installed and their sound is not
+  connected, with the commands to run.
+
+Setup reads the registry key that NT maps the section to, which needs no
+import beyond those it has; HOSTCTL's writes go there. An entry typed into
+SYSTEM.INI alone, with no registry value, is not seen: the only effect is a
+report or an uninstall warning that does not count it.
+
+None of these changes Setup's own result. Setup never takes an entry
+itself and does not ask for one: HOSTCTL takes NT 3.1's wave and midi
+entries only when they are empty or name the system's mmdrv.dll with no
+device at all, so an existing sound card keeps its entry, and the user
+can still hand the wave entry over with HOSTCTL wave install, undone by
+HOSTCTL wave remove. The list of the plan says whether the run will
+connect sound.
+
+A run with the choice not selected changes neither an earlier mark nor
+any registration. A HOSTCTL wave install or midi install that the user
+ran earlier stays the user's: winmm auto adds only what is missing and
+records only what it added. rdc-winwdm's removal of a wave entry takes
+the mixer entry that its HOSTCTL recorded along with it.
+
+### Uninstall
+
+Only where the hosted audio and MIDI keys are to be removed (not on a
+system kept for USB boot), and only where no other key under Drivers has
+a WinMM value that is not 0; with such a key the entries stay for that
+driver. Where that cannot be told, the entries stay, and Setup says so and
+names the commands for the case that no other driver uses them. Where the host's key has a nonzero WinMMAuto, Setup runs the
+kit's HOSTCTL winmm remove before it deletes the keys, with the same
+limit on the wait. This needs no WDMWAVE.DLL. It takes back only what the
+automatic step made. A failure or a nonzero exit is said, the audio and
+MIDI keys are kept and the uninstall counts as failed, so that running it
+again retries. Where no HOSTCTL that has the command is found, the kit or
+its program is gone; Setup says so and goes on.
+
+After that, where a wave, midi or mixer entry still names wdmwave.dll
+(one the user made with HOSTCTL, or one that could not be taken back),
+Setup says which commands of the kit remove it.
+
+### Checks
+
+Host cases: the mark on both keys and no other; the candidate order and
+each way a candidate is refused; the three reports after winmm auto and a
+process that does not end; no HOSTCTL started without a pair; uninstall
+with and without another marked driver, without WinMMAuto, with a failing
+winmm remove, without HOSTCTL and with entries left over. Guest legs on NT 3.1, 3.50, 3.51 and 4.0, NTFS, with and without
+another sound card: install, restart, playback and capture without any
+typed command; uninstall leaves Drivers32 as it was.
+
+## A kit without its host service
+
+rdc-winwdm 1.7 and earlier make no WDMHOST service on NT 3.1 to 3.51:
+their guide has the user run HOSTCTL host register. Where Services\WDMHOST
+is absent on NT and the kit's %SystemRoot%\WINWDM\KIT.ID is there, Setup
+does not say that rdc-winwdm was not found: it says that the host service
+is not registered and names HOSTCTL host register and the kit's
+nt3-4\host\ folder, and changes nothing. This adds to design record 0054.

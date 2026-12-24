@@ -9144,12 +9144,17 @@ static int flat_inf_bytes(const char *from, const char *rel, char **bytes,
     return 1;
 }
 
-#define FN_SERIAL_INF_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
-#define FN_SERIAL_INF_PREVIOUS_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
+#define FN_SERIAL_INF_SHA256 "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369"
+#define FN_SERIAL_INF_PREVIOUS_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
+
+/* Release 0.2.0.0's files, two releases back. A pin move keeps the current and the
+   previous digest only: a release that drops out of those is added by hand. */
+#define FN_SERIAL_INF_0200_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
 
 static int serial_inf_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_INF_SHA256) ||
+           inst_eq(hash, FN_SERIAL_INF_0200_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_PREVIOUS_SHA256);
 }
 
@@ -34774,24 +34779,25 @@ static int w95_begin(void)
     char msg[1024];
     char line[512];
     const char *why;
+    int found;
 
-    msg[0] = '\0';
-    line[0] = '\0';
-    if (inst_wwdm_check(WWDM_SYS_95, msg, sizeof(msg), line,
-                        sizeof(line)) != WWDM_FOUND) {
-        logonly("%s\n", line);
+    found = inst_wwdm_check(WWDM_SYS_95, msg, sizeof(msg), line,
+                            sizeof(line)) == WWDM_FOUND;
+    logonly("%s\n", line);
+    if (!found && !opts.Uninstall) {
         refusal_out("%s\n", msg);
         return INST_EXIT_REFUSED;
     }
-    logonly("%s\n", line);
     wwdm_log_system();
     why = inst_w95_switches(&opts);
     if (why != NULL) {
         refusal_out("%s", why);
         return INST_EXIT_REFUSED;
     }
-    out("rdc-winwdm is installed: this package's drivers are installed "
-        "under it.\n\n");
+    if (found) {
+        out("rdc-winwdm is installed: this package's drivers are installed "
+            "under it.\n\n");
+    }
     memset(&w95Ops, 0, sizeof(w95Ops));
     w95Ops.Out = w95_out;
     w95Ops.Refuse = hosted_refusal;
@@ -37039,13 +37045,13 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "8d5ae3aa665517e2dcc7b1dca83d36439d420f648fcd2cdf690b2bdfdf8237ed"
-#define FN_TRUST_PAD_CAT_SHA256 "71fbdf2e1227ce3e1531d4c7396be64d02591e3dee863c8a63afa8671b18a8e7"
-#define FN_TRUST_MIDI_CAT_SHA256 "36feec8437af8b2ff8cc976ac9586e1c28a6ec087b268a3a44be8c7bd7864604"
-#define FN_TRUST_AUDIO_CAT_SHA256 "787fbd1e2b3bf9ef8243a852b2d9aaa4e469b2a24e849ae8725429faa72a7d3b"
+#define FN_TRUST_UAS_CAT_SHA256 "8149767261c789878c910220f5806d0f068d5b9022ca5171ad9ec121a69de041"
+#define FN_TRUST_PAD_CAT_SHA256 "3ecdd5aa84840a2e4dcc237abcd9831d45668719246a452d250434cac88a56a2"
+#define FN_TRUST_MIDI_CAT_SHA256 "21ffd8b162eaeaf7c46a52c86fc5be7333e411f954d1792efb6d1d4e0de21941"
+#define FN_TRUST_AUDIO_CAT_SHA256 "f0160bb68c0e7a4f888bbbbc6c437d6bc808326fec4595ad4df86eb4bdc34dd3"
 /* Zero until the pinned release carries USBDRV\serial\nt-x64; the signer
  * check still proves an installed 64-bit serial package. */
-#define FN_TRUST_SERIAL_CAT_SHA256 "ad0bfcc8a468b34e1e1fa4160266ed28102827833d2230853f88ca22bfb9a202"
+#define FN_TRUST_SERIAL_CAT_SHA256 "3b3e686ac27127a93d41c88c2d7675520d33aa621131f08555df30568af196c8"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -39296,6 +39302,8 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcuser2.inf", "befe536712a444b767b9b8bf7bfbaeedef41d6a5172b6da2fc119a81311b4e65" },
         /* The 0.2.0.0 release kit INF. */
         { "rdcuser2.inf", "f1aaf723ef68040eb7deadc220aec9b0ed69b552c5b21582a15f69bd3e6b0ee2" },
+        /* The 0.2.1.0 release kit INF. */
+        { "rdcuser2.inf", "8ac59dc1d5cdffe07623d06d7dc476cd2f91dd8877a727e8e476629d5458d55e" },
         { "rdcuaud.inf", "8cb175cdfe4702c1aa5c57984dc5f4473b237e2a19fd32fa15c2b734492f055e" },
         { "rdcuaud.inf", "362b89308fbaebf31c4b653081110e2f7830d0140f13dd2de4f6f6431c4b4bce" },
         /* FD 0.1.6.0 (254e12b4) and 0.1.8.0 (ee353977): floppy and network. */
@@ -39311,7 +39319,45 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcupad2.inf", "5e627df5bff27912f9ed3de3a343678dbf31f61eefb5b7b7dc3afd9406cbf90c" },
         { "rdcupadx.inf", "05bd9ad544858764b3ebab81794cf79f524328cfb4fcf2e9c771ba53d21bc659" },
         { "rdcumidi.inf", "52225fdb29d828026632ee9d4f39038160b156c023f01ecef02fcb7f803dbc21" },
-        { "rdcuaud.inf", "e22957e6b4d146044b2da160e9342b296fc15cf3a9fcdcc550763e982927203d" }
+        { "rdcuaud.inf", "e22957e6b4d146044b2da160e9342b296fc15cf3a9fcdcc550763e982927203d" },
+        /* The 0.1.8.0 release kit's 98 SE and ME serial INF. */
+        { "rdcuser9.inf", "be452387abd43c3b7146c00a6e19a2f0a6ec32c455665de75c302f4ce85491a8" },
+        /* The 0.2.0.0 release kit's other INFs, from its download. */
+        { "rdcuaud.inf", "e011faef7ba02c82817c457dc63a1b911b97682ed9b4f3a02a492c9171921d71" },
+        { "rdcucdc.inf", "bbadbbf3eaa9ff69bdd60473bd3957798bea62ed244f97b7d1ed3f5226b62bf0" },
+        { "rdcucdcm.inf", "45a9027122338cefb2d37d4fd870e3572720ca49993355ed9b35ff2ae5edaa3e" },
+        { "rdcuflpn.inf", "9ac389c173d370d6b475f0d56e66f05e08149b8fc2700672d9fb237aa54417e3" },
+        { "rdcumidi.inf", "b06503725db763c5431463c1a91f10a42075f8b4b3a0aad3f844ccbe15c453aa" },
+        { "rdcupad2.inf", "f8cdc9d7b5c9d92e2763682d055d2a226c8bc216abe7b50ff2a2e5a91ae58c2d" },
+        { "rdcupadx.inf", "db931cf0b0997a3406dad41026513dd796e4139215d9b250aff4817d50594ab3" },
+        { "rdcurnds.inf", "13ef94a5dc02e8d6d5d087104836960a2d3970ec88385d89f67f00b82f1b3fc6" },
+        { "rdcuser9.inf", "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695" },
+        /* The 0.2.1.0 release kit's other INFs, from its download. */
+        { "rdcuaud.inf", "ca78bceb30299bf1d225e9254579c138e20156b6846d023f4d8630d61a576b4c" },
+        { "rdcucdc.inf", "5377dc0946afa48590dcc6ddab2c76ca4d243f3646e0f2a1e459b1871272066f" },
+        { "rdcucdcm.inf", "6c2018d0a285b45536bf73f304ee7e3d186e3496c80d426416031752a59c469a" },
+        { "rdcuflpn.inf", "4498f0e6c29e5ce926a66338e7900e3f9d040f3f485a8a8ce997c14ed8ed49dc" },
+        { "rdcumidi.inf", "129da5885eea442c868ef7d3f4d1f8cca100555da7ad58299f23381a8d3e42f2" },
+        { "rdcupad2.inf", "f3ac6452a08f251c3f79cdebedd81abcb59fdcced6e91b2a653a34da8b0a62bd" },
+        { "rdcupadx.inf", "3432ae4a92dc0170750b4a390411f29ac2bfd46143b50585ef7bf685cafa33d9" },
+        { "rdcurnds.inf", "008b534ae8d061587b26e9d201d0352dcfdac2c6426828f3b1d12e8d605357bc" },
+        { "rdcuser9.inf", "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a" },
+        /* The 0.1.8.0 to 0.2.1.0 release kits' video INF. */
+        { "rdcuvdu.inf", "853b9958e75c133d183cbae41da459a9348825061ed558bc3521db4209d45964" },
+        { "rdcuvdu.inf", "50b04279d83e413051d838094d6d09dcc0b498397a557659f80377db66a36ab6" },
+        { "rdcuvdu.inf", "ca54e264396860b0036e17201de5bd87c0781c0add137026fc53c38ddab58fd0" },
+        { "rdcuvdu.inf", "84c6f7bfbcd056928e9c4ac2d23f11622c8f088fda47f88c612fa1f69cef9b19" },
+        /* The 0.2.2.0 release kit's INFs, from its download. */
+        { "rdcuser2.inf", "e678a4746de5aee76f4649218f6ef50c7e860b624f42267677609ff52a3f7eee" },
+        { "rdcuaud.inf", "35655aee18b12383ce805a4569b7ce26ea13a8346080fb4f5e24e606da08d403" },
+        { "rdcucdc.inf", "61fba30642a9405b4e86589edd7eacae38d74665fb70b3b892b5f2319c38937e" },
+        { "rdcucdcm.inf", "aa3c5c44b0e4df4d43ad1b0552085c74d9e9ccbf6dd51c7e449dfcc7a5bb1b2a" },
+        { "rdcuflpn.inf", "2396feeb05eb58fb0cfb010492dd3d44b356d3576d3ac4d77037baf5d4c017de" },
+        { "rdcumidi.inf", "0e810051b3a3c746dd92b88dcb9b20aa81563fa461d1fd1c67ae39d039ee75a1" },
+        { "rdcupad2.inf", "c92439fbd77e5eb1931adc1ed877d0d5c9d02c6fe163ee12463d5ed71ecd219f" },
+        { "rdcupadx.inf", "187c5550c4b3cccf24c5f09afa89d47ba429df49ec6aa70a2cf30d96f5c3aa1a" },
+        { "rdcurnds.inf", "f3adc2ad80df76bdd18c6212b645e981241f21f3399a6485d7ad5e0c6fc35d5b" },
+        { "rdcuvdu.inf", "973d13e053b7bbee1add3053014fce0b1a611c022f4e6edee4a1153842c780fc" }
     };
     char hash[65] = "";
     size_t i;
@@ -43249,13 +43295,16 @@ static int fn_apply_monitor_9x(const char *dst)
 }
 
 /* The cut fills this from the pinned function-driver release inventory. */
-#define FN_SERIAL_PORT_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
+#define FN_SERIAL_PORT_SHA256 "775385b74e63aa0c4a3d8d0423c1f0414d903af43d83afa646cccc8267e4ae74"
 
-#define FN_SERIAL_PORT_PREVIOUS_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
+#define FN_SERIAL_PORT_PREVIOUS_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
+
+#define FN_SERIAL_PORT_0200_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
 
 static int serial_port_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_PORT_SHA256) ||
+           inst_eq(hash, FN_SERIAL_PORT_0200_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_PREVIOUS_SHA256);
 }
 

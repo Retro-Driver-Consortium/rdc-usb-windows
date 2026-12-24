@@ -250,7 +250,9 @@ int inst_wwdm_judge(int kind, WWDM_SEEN *s, const char *SysRoot,
         return WWDM_NOT_READ;
     }
     if (s->Key != WWDM_PRESENT) {
-        return WWDM_NO_KEY;
+        /* rdc-winwdm 1.7 and earlier make no WDMHOST service on NT 3.1 to
+         * 3.51: the user registers it. */
+        return nt && s->Kit == WWDM_PRESENT ? WWDM_NO_HOST : WWDM_NO_KEY;
     }
     if (nt && s->Start == WWDM_UNREAD) {
         name2(Where, WCap, key, "\\Start");
@@ -341,6 +343,17 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
         cat(out, cap, parts);
         return;
     }
+    if (verdict == WWDM_NO_HOST) {
+        parts[0] = "rdc-winwdm is installed, but its host service is not "
+                   "registered: ";
+        parts[1] = w;
+        parts[2] = " is not in the registry. Run HOSTCTL host register from "
+                   "the nt3-4\\host\\ folder of the rdc-winwdm kit, then "
+                   "run this Setup again. Nothing has been changed.";
+        parts[3] = NULL;
+        cat(out, cap, parts);
+        return;
+    }
     switch (verdict) {
     case WWDM_NO_KEY:
         why = " is not in the registry";
@@ -376,7 +389,7 @@ void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
 {
     static const char *const names[] = {
         "found", "no key", "disabled", "no path", "bad path", "no file",
-        "not read"
+        "not read", "not registered"
     };
     const char *parts[8];
 
@@ -385,7 +398,7 @@ void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
     }
     out[0] = '\0';
     parts[0] = "winwdm: ";
-    parts[1] = (verdict >= 0 && verdict <= WWDM_NOT_READ) ? names[verdict] : "?";
+    parts[1] = (verdict >= 0 && verdict <= WWDM_NO_HOST) ? names[verdict] : "?";
     parts[2] = kind == WWDM_SYS_95 ? " (95; " : kind == WWDM_SYS_NT3 ? " (NT 3.x; "
                : kind == WWDM_SYS_NT4 ? " (NT 4.0; " : " (none; ";
     parts[3] = Where != NULL ? Where : "";

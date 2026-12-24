@@ -97,7 +97,8 @@ int inst_wwdm_serial_95(char *text, size_t cap)
     return inst_wwdm_version_from(text, WWDM_SERIAL_MAJOR, WWDM_SERIAL_MINOR);
 }
 
-int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
+static int ww_check(int kind, char *msg, size_t mcap, char *log, size_t lcap,
+                    char *image, size_t cap)
 {
     WWDM_SEEN s;
     const char *key = inst_wwdm_key(kind);
@@ -129,8 +130,30 @@ int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
     if (r == 0 || r >= sizeof(root)) {
         root[0] = '\0';
     }
+    if (nt && root[0] != '\0' && strlen(root) + sizeof("\\WINWDM\\KIT.ID") <=
+        sizeof(where)) {
+        strcpy(where, root);
+        strcat(where, "\\WINWDM\\KIT.ID");
+        s.Kit = ww_file(where);
+    }
     v = inst_wwdm_judge(kind, &s, root, ww_file_fn, NULL, where, sizeof(where));
-    inst_wwdm_text(kind, v, where, msg, mcap);
-    inst_wwdm_log_line(kind, v, where, log, lcap);
+    if (cap != 0) {
+        image[0] = '\0';
+        if (v == WWDM_FOUND && strlen(where) < cap) strcpy(image, where);
+    }
+    if (msg != NULL) inst_wwdm_text(kind, v, where, msg, mcap);
+    if (log != NULL) inst_wwdm_log_line(kind, v, where, log, lcap);
     return v;
+}
+
+int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
+{
+    return ww_check(kind, msg, mcap, log, lcap, NULL, 0);
+}
+
+int inst_wwdm_95_image(char *image, size_t cap)
+{
+    return cap != 0 &&
+           ww_check(WWDM_SYS_95, NULL, 0, NULL, 0, image, cap) == WWDM_FOUND &&
+           image[0] != '\0';
 }

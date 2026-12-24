@@ -29,3 +29,26 @@ No Windows 95 guest was started. Hardware INF binding, actual wave
 playback and capture, MIDI input and output, and removal with the
 external rdc-winwdm WinMM presentation remain owed on Windows 95 RTM,
 OSR2 and OSR2.5.
+
+## Guest readings with the released packages
+
+Emulator readings of rdc-usb-windows 0.2.1.0 (RDCUINST /audio) under
+rdc-winwdm 1.7 on Windows 95 OSR2 without the OSR 2.1 USB supplement,
+one run per device, the USB controllers present when Setup ran. They
+supersede the statement above that no Windows 95 guest was started, for
+OSR2 only. Windows 95 RTM and OSR2.5 were not read, nor was any real
+machine.
+
+| Device (controller) | Playback | Recording | MIDI out | Unplug and plug again |
+|---|---|---|---|---|
+| UAC 1.0 test model (UHCI) | opens; broken up | 1000 and 1500 Hz, full length, slow | notes received by the model | played and recorded again |
+| UAC 2.0 test model (EHCI) | opens; broken up | 1000 and 1500 Hz, full length, slow | notes received by the model | not read |
+| usb-audio, playback only (UHCI) | opens; broken up | none, as the device has none | none | not read |
+
+Playback was far slower than real time, and between a third and two
+thirds of the captured sound was silence. Recording 5 seconds took 24 to
+29 seconds. The cause is not diagnosed: the same tones on Windows NT 4.0
+played at full speed. Windows 95 opened its Update Device Driver Wizard
+for each device, at first use and again after plugging it in again; in the
+two runs marked not read the wizard was still open when the program
+looked for the device. MIDI input was not read.

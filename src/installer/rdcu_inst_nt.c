@@ -1198,6 +1198,74 @@ int inst_nt_audio_keys_gone(int audio, int midi)
     return audio == NTI_ABSENT && midi == NTI_ABSENT;
 }
 
+static int winmm_join(char *out, size_t cap, const char *dir,
+                      const char *name)
+{
+    size_t n = strlen(dir);
+    size_t m = strlen(name);
+    int slash = n != 0 && dir[n - 1] != '\\';
+
+    if (n + (size_t)slash + m >= cap) {
+        return 0;
+    }
+    memcpy(out, dir, n);
+    if (slash) {
+        out[n] = '\\';
+    }
+    memcpy(out + n + slash, name, m + 1);
+    return 1;
+}
+
+int inst_nt_winmm_place(int i, const char *arp, const char *win, char *out,
+                        size_t cap)
+{
+    char dir[NTI_PATH];
+
+    if (i < 0 || i >= NTI_WINMM_PLACES) {
+        return 0;
+    }
+    if (i < 2) {
+        if (arp[0] == '\0' || !winmm_join(dir, sizeof(dir), arp, "")) {
+            return 0;
+        }
+    } else if (!winmm_join(dir, sizeof(dir), win, "WINWDM")) {
+        return 0;
+    }
+    return winmm_join(out, cap, dir,
+                      (i & 1) ? "HOSTCTL.EXE" : "HOST\\HOSTCTL.EXE");
+}
+
+int inst_nt_winmm_image(const unsigned char *image, size_t len)
+{
+    static const char want[] = "HOSTCTL winmm auto";
+    size_t n = sizeof(want) - 1;
+    size_t i;
+
+    for (i = 0; n <= len && i <= len - n; i++) {
+        if (memcmp(image + i, want, n) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int inst_nt_winmm_dll(const char *hostctl, char *out, size_t cap)
+{
+    const char *slash = strrchr(hostctl, '\\');
+    size_t n;
+
+    if (slash == NULL) {
+        return 0;
+    }
+    n = (size_t)(slash - hostctl) + 1;
+    if (n + sizeof("WDMWAVE.DLL") > cap) {
+        return 0;
+    }
+    memcpy(out, hostctl, n);
+    memcpy(out + n, "WDMWAVE.DLL", sizeof("WDMWAVE.DLL"));
+    return 1;
+}
+
 int inst_nt_own_name(const char *name)
 {
     return nti_eq(name, "rdcuhdu.sys") || nti_eq(name, "hidclass.sys") ||

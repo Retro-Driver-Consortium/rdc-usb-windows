@@ -10,6 +10,8 @@ The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on
 
 The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.5 or later separately before running the ordinary installer. This package does not bundle or install it.
 
+On Windows NT 3.1 to 3.51 with rdc-winwdm 1.7 or earlier, the kit's Setup does not register the host service. After installing rdc-winwdm and restarting, run `HOSTCTL host register` from the kit's `nt3-4\host\` folder, then run this package's Setup. rdc-winwdm 1.8 and later register it.
+
 Before it changes anything, Setup looks for the host rdc-winwdm installs:
 
 - On Windows NT 3.1 to 4.0, its service `WDMHOST`, with a `Start` of 0 to 3, and the file its `ImagePath` names.
@@ -101,7 +103,7 @@ Windows 95's first release (build 950) has no USB support of its own; the instal
 
 USB network adapters (Ethernet and wireless) and USB video are not part of this package on these Windows.
 
-On NT 3.1 to 3.51, when rdc-winwdm's host starts with Windows, a secondary USB disk attached at startup gets no drive letter. Plug it in after Windows has started.
+On NT 3.51, a USB disk attached while Windows starts gets a drive letter, but it can be missing from the list of drives, for example in File Manager. Open it by its letter, for example `dir F:` at a command prompt.
 
 ## Installing Windows NT from the driver disk
 
@@ -215,18 +217,14 @@ In the console installer, choose **USB audio and MIDI** or run
 `/list /audio` to see the plan or `/noaudio` to skip this component
 for the current install or update. Restart Windows after installation.
 
-Use an rdc-winwdm kit with the hosted MIDI support from its design
-record 0049. From the kit's `nt3-4\host\` folder, run `HOSTCTL wave install` for audio
-and `HOSTCTL midi install` for MIDI. On NT 3.1, wave registration saves
-an existing primary wave driver, and MIDI registration requires a free
-primary MIDI slot.
+Setup connects sound and MIDI to Windows programs by itself with rdc-winwdm 1.7 or later on Windows NT 4.0, and with rdc-winwdm 1.8 or later on Windows NT 3.1 to 3.51. Restart Windows afterwards. On NT 3.1, which loads one wave and one MIDI driver, Setup leaves the driver of another sound card in place and says so.
+
+With an earlier rdc-winwdm, or where Setup says that sound is not connected, run `HOSTCTL wave install` for audio and `HOSTCTL midi install` for MIDI from the kit's `nt3-4\host\` folder. On NT 3.1, `HOSTCTL wave install` replaces the primary wave driver and `HOSTCTL wave remove` puts it back; MIDI needs a free primary MIDI slot.
 Reopen the application to select a hosted device.
 
 RDC USB uninstall uses its install record to remove the hosted USB
 drivers and staged INFs. Without a readable record, Setup leaves the
-hosted keys and files in place. The shared WinMM registrations can
-serve other hosted devices. To remove them separately, run `HOSTCTL wave remove`
-and `HOSTCTL midi remove` from the rdc-winwdm kit.
+hosted keys and files in place. Uninstalling takes back what Setup connected, unless another hosted sound driver uses it. What you connected yourself with HOSTCTL stays; remove it with `HOSTCTL wave remove` and `HOSTCTL midi remove` from the rdc-winwdm kit.
 
 WDMHOST copies the audio defaults to each matching device from the
 hosted INF. `RdcUsbAudioQueueMs` is 32, `RdcUsbAudioAltHoldMs` is 200,

@@ -214,6 +214,7 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0281](0281-upgrade-names-and-serial-ownership.md) | Upgrade names and serial ownership | Agreed | 17.4 |
 | [0282](0282-setup-device-list.md) | Allocate Setup's device list on first scan | Agreed | - |
 | [0283](0283-install-stall-evidence.md) | Capture install rig stall evidence | Directed rig work | 13.15, 11.34 |
+| [0284](0284-w95-hidclass-folder.md) | Place the Windows 95 HID class stand-in beside WINWDM | Proposed | 1209 |
 | [0286](0286-tree-legacy-nt-routes.md) | The Tree's legacy NT routes follow the host's replay | Proposed | 12.12 |
 | [0287](0287-w95-driver-index-refresh.md) | Windows 95: refresh the driver index after Setup's INF changes | Refuted and withdrawn: the prompt stays, the cause is unknown; nothing ships | issue 0082 |
 

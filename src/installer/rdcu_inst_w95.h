@@ -367,6 +367,12 @@ typedef struct W95_REC {
     int Net;
     int Usbd;               /* usbd.sys written by this install          */
     char UsbdPath[260];
+    char HidPath[260];
+    char HidHash[65];
+    char HidNextPath[260];  /* the stand-in being published: saved before its
+                               first file is written, so that a stopped run's
+                               files are known (design record 0284)       */
+    char HidNextHash[65];
     unsigned long UsbdSize;
     char UsbdHash[65];
     int Pending[2];         /* a give-back begun and not finished (design
@@ -380,8 +386,9 @@ typedef struct W95_REC {
 } W95_REC;
 
 /* The record as text, CRLF: "RDCUW95 1", one line per item ("CTL <id>",
- * "INF <path>", "SUM <name> <hash>", "USBD <size> <hash> <path>", and
- * "PEND <inf>" for each Pending, its INF's name), "END". 1 written; 0
+ * "INF <path>", "SUM <name> <hash>", "HID <hash> <path>", "HIDN <hash>
+ * <path>", "USBD <size> <hash> <path>", and "PEND <inf>" for each Pending,
+ * its INF's name), "END". 1 written; 0
  * where it does not fit cap. */
 int inst_w95_rec_text(const W95_REC *r, char *out, size_t cap);
 /* The record read back: 1 with r filled and Whole set; 0 for no record of

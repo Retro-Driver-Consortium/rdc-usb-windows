@@ -940,3 +940,28 @@ condition that its steps are tried in a guest first.
 
 64-bit Windows 7 is named as a serial system on the condition that its
 guest test passes. If it fails, only XP x64 is named.
+## Windows 95 HID class stand-in (record 0284)
+
+Approved by the maintainers as drafted.
+
+| Place | Approved wording |
+|---|---|
+| Setup, WINWDM unavailable | "USB HID is skipped because WINWDM or its StaticVxD path is unavailable." |
+| Setup plan, unreadable destination | "%s could not be read: USB HID is skipped." |
+| Setup, kept copy | "hidclass.sys: kept (%s)." |
+| Setup, destination | "hidclass.sys: put in %s." |
+| Setup plan, refresh | "hidclass.sys: refresh in %s." |
+| Setup, incompatible kept copy | "hidclass.sys: kept (%s). Its bytes do not match the package or install record. USB HID is skipped." |
+| Setup, failed legacy removal | "USB HID is skipped because the legacy hidclass.sys could not be removed." |
+| Setup plans, legacy removal | "  the legacy hidclass.sys in %s\SYSTEM32\DRIVERS will be removed where its bytes match the install record" |
+| Setup, failed publication | "hidclass.sys could not be put in %s: USB HID is skipped." |
+| Uninstall plan, receipted copy | "  hidclass.sys (%s), where its bytes match the install record" |
+| Setup or uninstall, receipted removal | "hidclass.sys: removed (%s)." |
+| Setup or uninstall, unreadable file | "%s could not be read: left as it is." |
+| Setup or uninstall, failed removal | "%s could not be removed (error %lu): delete it after the restart." |
+| Setup, unreadable package file | "%s could not be read. Setup stopped." |
+| Setup, full package record | "Cannot continue: the install's record cannot hold every file of this update beside the older copies still installed. Uninstall this package first, then run Setup again." |
+
+## Release 0.2.2.0 texts
+
+Approved by the maintainers: the changes list of `docs/using/release-notes-0.2.2.0.md`, `docs/using/release-notes.md` and section 1 of `docs/using/readme-0.2.2.0.txt`, and the readme's paragraph on `HOSTCTL host register` in section 2.

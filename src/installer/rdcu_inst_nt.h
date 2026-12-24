@@ -263,6 +263,21 @@ int inst_nt_audio_choice(int set, int select);
 int inst_nt_audio_owned(int state, int recorded, int matches);
 int inst_nt_audio_keys_gone(int audio, int midi);
 
+/* Record 0097, "Sound connected by Setup". The kit's HOSTCTL.EXE that can
+ * connect hosted sound is found by what it holds, not by a version. */
+#define NTI_WINMM_PLACES 4
+#define NTI_HC_NO_SOUND  3      /* HOSTCTL winmm auto: not connected */
+
+/* The i-th place looked at: the kit's Add/Remove InstallLocation (arp,
+ * "" where there is none), then win\WINWDM; HOST\ before the folder
+ * itself. 0 where the place does not exist or does not fit. */
+int inst_nt_winmm_place(int i, const char *arp, const char *win, char *out,
+                        size_t cap);
+/* 1 where the image holds HOSTCTL's help line for winmm auto. */
+int inst_nt_winmm_image(const unsigned char *image, size_t len);
+/* The WDMWAVE.DLL beside the HOSTCTL.EXE path. */
+int inst_nt_winmm_dll(const char *hostctl, char *out, size_t cap);
+
 /* What the Service Control Manager says of a service. */
 #define NTI_SCM_ABSENT  0   /* OpenService: ERROR_SERVICE_DOES_NOT_EXIST   */
 #define NTI_SCM_STOPPED 1   /* SERVICE_STOPPED                             */

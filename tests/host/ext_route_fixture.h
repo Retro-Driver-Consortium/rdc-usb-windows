@@ -59,9 +59,23 @@ typedef struct FX_FILE {
 #endif
 static FX_FILE files[FX_FILE_MAX];
 static int fileCount;
+/* One folder under two names: the first's files are the second's. */
+static const char *fxAlias[2];
+static const char *fx_real(const char *path)
+{
+    static char real[512];
+    size_t n = fxAlias[0] ? strlen(fxAlias[0]) : 0;
+
+    if (n == 0 || _strnicmp(path, fxAlias[0], n) != 0 ||
+        (path[n] != '\\' && path[n] != '\0')) return path;
+    strcpy(real, fxAlias[1]);
+    strcat(real, path + n);
+    return real;
+}
 static FX_FILE *fx_file(const char *path)
 {
     int i;
+    path = fx_real(path);
     for (i = 0; i < fileCount; i++)
         if (_stricmp(files[i].path, path) == 0) return &files[i];
     return NULL;
@@ -69,7 +83,7 @@ static FX_FILE *fx_file(const char *path)
 static FX_FILE *fx_add(const char *path, const char *sha)
 {
     FX_FILE *f = fx_file(path);
-    if (!f) { f = &files[fileCount++]; memset(f, 0, sizeof(*f)); strcpy(f->path, path); }
+    if (!f) { f = &files[fileCount++]; memset(f, 0, sizeof(*f)); strcpy(f->path, fx_real(path)); }
     f->state = 1; f->size = 17; strcpy(f->sha, sha);
     { char *p; for (p = f->sha; *p; p++) if (*p >= 'a' && *p <= 'f') *p -= 'a' - 'A'; }
     return f;

@@ -8,7 +8,7 @@ Emulator readings on Windows ME with the 0.1.2.0 build, a stick mounted and a la
 
 It can also end in a blue screen. A fatal exception 0D was read once on 0.2.1.0, after the stick was unplugged during a copy in a run of the same leg that had passed before; the same screen was stored during earlier work (`tests/guests/screen-templates/nonfatal-exception-me.png`). That the blue screen has the cause below is likely and not proven.
 
-A fatal exception 0E was read on 0.2.1.0's signed download (the release's `me-uas` install leg, one run), right after the stick was unplugged during a large copy: at `0028:C003C17E` in `IOS(01) + 186E`, called from `VFAT(01) + B166`. A removal variant recorded below ended in the same place. The stick was on this project's drivers, and the leg's steps before the pull had passed, disable, enable, remove and rescan among them. That it has the cause below is read from the symptom and not proven.
+A fatal exception 0E was read on 0.2.1.0's signed download (the release's `me-uas` install leg, one run), after the stick was unplugged during a large copy and a series of disk error messages: at `0028:C003C17E` in `IOS(01) + 186E`, called from `VFAT(01) + B166`. A removal variant recorded below ended in the same place. The stick was on this project's drivers, and the leg's steps before the pull had passed, disable, enable, remove and rescan among them. That it has the cause below is read from the symptom and not proven.
 
 ## Cause
 

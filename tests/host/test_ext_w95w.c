@@ -6,7 +6,11 @@
 #include "../installer/rdcu_inst_regstr.h"
 #define W95_PATH MAX_PATH
 #include "ext_w95w_types.h"
-static int failRename, failMidi, confirmed, question;
+static int failRename, failHidMove, hidMoveHeld, failMidi, confirmed, question;
+static const char *staticVxd, *lateHidHash;
+static int wwdmKey, hidFoldersRemoved;
+static DWORD staticVxdType;
+static HKEY const wwdmHandle = (HKEY)&wwdmKey;
 static const INST_W95_OPS *ops;
 static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
@@ -59,9 +63,12 @@ static int job(int j, const char *id, const char *d, const char *inf, const char
     bound = 0;
     helperCalls++; return helperVerdict;
 }
+/* The save with this number (1 the first) and every later one fail. */
+static int failSaveAt;
 static int record_write(void)
 {
     if (failSave) return 0;
+    if (failSaveAt && --failSaveAt == 0) { failSaveAt = 1; return 0; }
     saved = inst_w95_rec_text(&rec, record, sizeof(record)); return saved;
 }
 static int recUnread, recFiles, recMoveFails, recMoveNoBytes;
@@ -96,7 +103,11 @@ static BOOL fx_write(HANDLE h, const void *b, DWORD n, DWORD *w, void *o)
     inst_sha256(b, n, f->sha); f->size = n; *w = n; writes++; return TRUE;
 }
 static BOOL fx_handle(HANDLE h) { (void)h; return TRUE; }
-static DWORD fx_short(const char *p, char *b, DWORD n) { inst_copy(b, p, n); return strlen(b); }
+static DWORD fx_short(const char *p, char *b, DWORD n)
+{
+    inst_copy(b, fx_real(p), n);
+    return strlen(b);
+}
 static const char *readOnlyPath;    /* neither deleted nor written over */
 static int read_only(const char *p) { return readOnlyPath && _stricmp(p, readOnlyPath) == 0; }
 static BOOL fx_setattr(const char *p, DWORD a)
@@ -107,8 +118,8 @@ static BOOL fx_setattr(const char *p, DWORD a)
 static int fx_copy(const char *src, const char *to, int exclusive)
 {
     const FX_FILE *f = fx_file(src);
-    (void)exclusive;
-    CHECK(saved, "audio record saved before copy");
+    if (exclusive && file_state(to) != 0) return 0;
+    if (!exclusive) CHECK(saved, "audio record saved before copy");
     if (!f || f->state != 1 || read_only(to)) return 0;
     if (failMidi && strstr(src, "rdcumidi.sys")) return 0;
     if (failName && strstr(src, failName)) return 0;
@@ -118,8 +129,14 @@ static int fx_copy(const char *src, const char *to, int exclusive)
 static int fx_move(const char *src, const char *to)
 {
     FX_FILE *f = fx_file(src);
+    if (lateHidHash && strstr(to, "hidclass.sys") != NULL) {
+        fx_add(to, lateHidHash);
+        lateHidHash = NULL;
+    }
     if (!f || f->state != 1 || file_state(to) != 0) return 0;
     if (failRename && strstr(src, ".RD$")) return 0;
+    if (failHidMove && strstr(src, "\\hidclass.RD$")) return 0;
+    if (hidMoveHeld && strstr(src, "\\hidclass.RD~")) return 0;
     if (recFiles) {
         FX_FILE *d;
         if (recMoveFails || (recMoveFailFrom != NULL && strcmp(src, recMoveFailFrom) == 0))
@@ -150,7 +167,6 @@ static void fx_seterror(DWORD e) { attrError = e; }
 #define GetShortPathNameA fx_short
 #define SetFileAttributesA fx_setattr
 static int scan(void) { nCtl = 0; return 1; }
-static int record_full(void) { return 0; }
 /* recSwap: after the first read of that record file its bytes change. */
 static const char *recSwapPath;
 static char *recSwapTo;
@@ -350,6 +366,11 @@ static LONG fx_reg_open(HKEY h, const char *k, DWORD z, DWORD a, HKEY *out)
 {
     int i;
     (void)z; (void)a;
+    if (h == HKEY_LOCAL_MACHINE && inst_eq(k, inst_wwdm_key(WWDM_SYS_95))) {
+        if (wwdmKey != WWDM_PRESENT) return ERROR_FILE_NOT_FOUND;
+        *out = wwdmHandle;
+        return ERROR_SUCCESS;
+    }
     if (inst_eq(k, "Bindings") && h != HKEY_LOCAL_MACHINE) {
         if (protoFixture && h == &netNodes[3]) {
             *out = adapterBindings;
@@ -485,6 +506,15 @@ static LONG fx_reg_query(HKEY k, const char *n, DWORD *r, DWORD *type, BYTE *b, 
     const char *value = NULL;
     int i;
     (void)r;
+    if (k == wwdmHandle) {
+        if (!inst_eq(n, "StaticVxD") || staticVxd == NULL) return ERROR_FILE_NOT_FOUND;
+        need = (DWORD)strlen(staticVxd) + 1;
+        if (*size < need) return ERROR_MORE_DATA;
+        *type = staticVxdType;
+        *size = need;
+        memcpy(b, staticVxd, need);
+        return ERROR_SUCCESS;
+    }
     for (i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
         if (k == &protocols[i] && inst_eq(n, "Driver")) value = protocols[i].driver;
     }
@@ -651,6 +681,48 @@ static LONG fx_net_set(HKEY key, const char *name, DWORD reserved, DWORD type,
 #define RegCreateKeyExA fx_net_create
 #define RegSetValueExA fx_net_set
 static int net_binding_used(HKEY parent, const char *binding);
+static DWORD fx_wwdm_attrs(const char *path)
+{
+    attrError = ERROR_FILE_NOT_FOUND;
+    return file_state(path) == 1 ? FILE_ATTRIBUTE_NORMAL : 0xFFFFFFFFUL;
+}
+#undef GetFileAttributesA
+#define GetFileAttributesA fx_wwdm_attrs
+#define REG_EXPAND_SZ WWDM_REG_EXPAND_SZ
+#include "ext_wwdmw_body.h"
+#undef GetFileAttributesA
+#define GetFileAttributesA fx_attrs
+
+static DWORD fx_full_path(const char *dir, DWORD cap, char *full, char **base)
+{
+    (void)base;
+    inst_copy(full, dir, cap);
+    return strlen(dir);
+}
+#define GetFullPathNameA fx_full_path
+
+static UINT fx_system(char *path, UINT cap)
+{
+    inst_copy(path, "C:\\WIN\\SYSTEM", cap);
+    return strlen(path);
+}
+#define GetSystemDirectoryA fx_system
+
+static int fx_hid_rmdir(const char *dir)
+{
+    size_t len = strlen(dir);
+    int i;
+
+    for (i = 0; i < fileCount; i++) {
+        if (files[i].state && _strnicmp(dir, files[i].path, len) == 0 &&
+            files[i].path[len] == '\\') return 0;
+    }
+    hidFoldersRemoved++;
+    return fx_rmdir(dir);
+}
+#undef RemoveDirectoryA
+#define RemoveDirectoryA fx_hid_rmdir
+
 #include "ext_w95w_body.h"
 static void reset(void)
 {
@@ -681,7 +753,13 @@ static void reset(void)
     prnDriver = NULL; prnSub = 0; prnDeletes = 0;
     recUnread = recFiles = recMoveFails = recMoveNoBytes = 0; recMoveFailFrom = recSwapPath = NULL;
     bound = helperCalls = changed = wrongLoader = 0;
-    nInfNew = failRename = confirmed = question = 0;
+    staticVxd = lateHidHash = NULL;
+    fxAlias[0] = NULL;
+    failSaveAt = 0;
+    staticVxdType = REG_SZ;
+    hidFoldersRemoved = 0;
+    wwdmKey = WWDM_ABSENT;
+    nInfNew = failRename = failHidMove = hidMoveHeld = confirmed = question = 0;
     ctlState = 1; record[0] = 0; helperVerdict = INST_DI_V_INSTALLED;
     failMidi = audioAvailable = audioSelected = 0;
     strcpy(root, "C:\\PKG"); strcpy(winDir, "C:\\WIN");
@@ -1890,6 +1968,9 @@ static void serial_port_95_leftovers(void)
     for (mode = 0; mode < 4; mode++) {
         reset();
         base_package();
+        wwdmKey = WWDM_PRESENT;
+        staticVxd = "C:\\WIN\\WINWDM\\WINWDM.386";
+        fx_add(staticVxd, "WINWDM image");
         for (k = 0; k < 6; k++) {
             src95(from, sizeof(from), name[k]);
             fx_add(from, current);
@@ -2193,6 +2274,603 @@ static void first_release_text(void)
     ops = before;
 }
 
+static void hid_package(const char *hash)
+{
+    char from[W95_PATH];
+
+    base_package();
+    src95(from, sizeof(from), "rdcuhdu.inf");
+    fx_add(from, hash);
+    src95(from, sizeof(from), "rdcuhdu.sys");
+    fx_add(from, hash);
+    src95(from, sizeof(from), "hidclass.sys");
+    fx_add(from, hash);
+    CHECK(package_read(0), "read the complete HID package");
+    usbdHow = W95_USBD_KEEP;
+    options.Yes = 1;
+}
+
+#define HID_DEST "D:\\Other Kit\\hidclass.sys"
+#define HID_FORMER "E:\\Former Kit\\hidclass.sys"
+#define HID_LEGACY "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.sys"
+
+static void hid_ready(const char *hash, const char *vxd)
+{
+    reset();
+    hid_package(hash);
+    wwdmKey = WWDM_PRESENT;
+    staticVxd = vxd;
+    fx_add(vxd, "WINWDM image");
+}
+
+static int hid_bytes(const char *path, const char *hash)
+{
+    char actual[65];
+    return file_hash(path, actual, NULL) && inst_eq(actual, hash);
+}
+
+/* Every state a stop can leave after the HIDN row is saved: the next run
+ * finishes it, and an uninstall in its place leaves nothing of Setup's. */
+static void hid_stopped_runs(const char *hash, const char *other)
+{
+    static const char vxd[] = "D:\\Other Kit\\ALT.386";
+    static const char temp[] = "D:\\Other Kit\\hidclass.RD$";
+    static const char aside[] = "D:\\Other Kit\\hidclass.RD~";
+    static const struct { int cur, dest, aside, temp; } row[] = {
+        /* cur: 0 none, 1 this path, 2 the former folder. Files: 0 absent,
+         * 1 old bytes, 2 new bytes, 3 partial. */
+        { 0, 0, 0, 0 }, { 0, 0, 0, 3 }, { 0, 0, 0, 2 }, { 0, 2, 0, 0 },
+        { 1, 1, 0, 0 }, { 1, 1, 0, 3 }, { 1, 0, 1, 2 }, { 1, 2, 1, 0 },
+        { 1, 2, 0, 0 }, { 2, 0, 0, 2 }, { 2, 2, 0, 0 }
+    };
+    const char *bytes[4];
+    int i, j;
+
+    bytes[0] = NULL; bytes[1] = other; bytes[2] = hash; bytes[3] = "partial";
+    for (i = 0; i < sizeof(row) / sizeof(row[0]); i++) for (j = 0; j < 3; j++) {
+        hid_ready(hash, vxd);
+        if (row[i].cur) {
+            strcpy(rec.HidPath, row[i].cur == 1 ? HID_DEST : HID_FORMER);
+            strcpy(rec.HidHash, other);
+            if (row[i].cur == 2) fx_add(HID_FORMER, other);
+        }
+        strcpy(rec.HidNextPath, HID_DEST);
+        strcpy(rec.HidNextHash, hash);
+        CHECK(record_write(), "save the rows of the stopped run");
+        if (row[i].dest) fx_add(HID_DEST, bytes[row[i].dest]);
+        if (row[i].aside) fx_add(aside, bytes[row[i].aside]);
+        if (row[i].temp) fx_add(temp, bytes[row[i].temp]);
+        if (j == 1) {
+            options.List = 1;
+            CHECK(uninstall_plan(0) == INST_EXIT_DONE &&
+                  strstr(output, "hidclass.sys (" HID_DEST ")") != NULL,
+                  "the uninstall plan names the open publication");
+            options.List = 0;
+        } else {
+            /* 2: WINWDM is gone at the rerun, so only the settling runs. */
+            if (j == 2) fx_delete(vxd);
+            CHECK(inst_w95_run() == INST_EXIT_DONE, "the next run completes");
+            CHECK(record_read(0) == 1 && !rec.HidNextPath[0], "the publication is settled");
+            CHECK(file_state(temp) == 0 && file_state(aside) == 0,
+                  "nothing is left beside the stand-in");
+            if (j == 0) {
+                CHECK(hid_bytes(HID_DEST, hash) && file_state(HID_FORMER) == 0 &&
+                      inst_eq(rec.HidPath, HID_DEST) && inst_eq(rec.HidHash, hash),
+                      "the next run publishes the package and owns it");
+            } else if (row[i].cur == 1 && row[i].dest != 2) {
+                CHECK(hid_bytes(HID_DEST, other) && inst_eq(rec.HidHash, other),
+                      "the old copy is put back without WINWDM's path");
+            }
+        }
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE, "uninstall after the stop");
+        CHECK(file_state(HID_DEST) == 0 && file_state(temp) == 0 &&
+              file_state(aside) == 0 && file_state(HID_FORMER) == 0,
+              "the uninstall leaves none of Setup's files");
+    }
+
+    /* The last save fails: the saved rows still cover the new file. */
+    for (i = 1; i <= 2; i++) {
+        hid_ready(hash, vxd);
+        fx_add(HID_DEST, other);
+        strcpy(rec.HidPath, HID_DEST);
+        strcpy(rec.HidHash, other);
+        CHECK(record_write(), "save the receipt");
+        failSaveAt = i;
+        CHECK(inst_w95_run() == INST_EXIT_FAILED, "a failed save stops the run");
+        failSaveAt = 0;
+        CHECK(hid_bytes(HID_DEST, i == 1 ? other : hash), "the stand-in is never missing");
+        CHECK(record_read(0) == 1 && (rec.HidNextPath[0] != 0) == (i == 2),
+              "the rows on disk name what was published");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(HID_DEST) == 0,
+              "the uninstall removes it by those rows");
+    }
+
+    /* The former folder's copy is in use. */
+    hid_ready(hash, vxd);
+    fx_add(HID_FORMER, other);
+    strcpy(rec.HidPath, HID_FORMER);
+    strcpy(rec.HidHash, other);
+    CHECK(record_write(), "save the former receipt");
+    inUse = HID_FORMER;
+    CHECK(inst_w95_run() == INST_EXIT_STEPS && hid_bytes(HID_DEST, hash) &&
+          file_state("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys") == 1,
+          "the new folder serves USB HID while the former copy is in use");
+    CHECK(record_read(0) == 1 && inst_eq(rec.HidPath, HID_FORMER) &&
+          inst_eq(rec.HidNextPath, HID_DEST), "both copies stay recorded");
+    inUse = NULL;
+    CHECK(inst_w95_run() == INST_EXIT_DONE && file_state(HID_FORMER) == 0 &&
+          record_read(0) == 1 && inst_eq(rec.HidPath, HID_DEST) &&
+          !rec.HidNextPath[0], "the next run removes the former copy");
+
+    /* One folder by its long and 8.3 names, the stand-in there or not. */
+    for (i = 0; i < 3; i++) {
+        hid_ready(hash, vxd);
+        fxAlias[0] = "D:\\OTHERK~1";
+        fxAlias[1] = "D:\\Other Kit";
+        if (i) fx_add(HID_DEST, i == 1 ? other : hash);
+        strcpy(rec.HidPath, "D:\\OTHERK~1\\hidclass.sys");
+        strcpy(rec.HidHash, i == 1 ? other : hash);
+        CHECK(record_write(), "save the receipt under the 8.3 name");
+        CHECK(inst_w95_run() == INST_EXIT_DONE && hid_bytes(HID_DEST, hash) &&
+              record_read(0) == 1 && inst_eq(rec.HidHash, hash),
+              "the other name of the live file is not a former copy");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(HID_DEST) == 0,
+              "either name removes it at the uninstall");
+    }
+
+    /* Files beside the stand-in that no row names. */
+    for (i = 0; i < 4; i++) {
+        const char *beside = i & 1 ? temp : aside;
+        hid_ready(hash, vxd);
+        fx_add(beside, i & 2 ? hash : other);
+        if (i & 2) {
+            fx_add(HID_DEST, other);
+            strcpy(rec.HidPath, HID_DEST);
+            strcpy(rec.HidHash, other);
+            CHECK(record_write(), "save the receipt");
+        }
+        CHECK(inst_w95_run() == (i & 2 ? INST_EXIT_DONE : INST_EXIT_FAILED),
+              "without a receipted copy USB HID is skipped");
+        CHECK(hid_bytes(beside, i & 2 ? hash : other) &&
+              (i & 2 ? hid_bytes(HID_DEST, other) : file_state(HID_DEST) == 0),
+              "a foreign file beside the stand-in is not touched");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(beside) == 1,
+              "the uninstall leaves it too");
+    }
+
+    /* The earlier package's recovery copies in SYSTEM32\DRIVERS. */
+    for (i = 0; i < 4; i++) {
+        static const char bak[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.RD~";
+        static const char tmp[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.RD$";
+        hid_ready(hash, vxd);
+        fx_add(bak, other);
+        fx_add(tmp, i == 1 ? "partial" : other);
+        if (i == 2) fx_add(HID_DEST, "foreign");
+        if (i == 3) { fx_add(HID_LEGACY, other); fx_delete(pageSrc); }
+        CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", other) && record_write(),
+              "save the earlier package's SUM");
+        options.List = 1;
+        CHECK(inst_w95_plan_out() == INST_EXIT_DONE &&
+              (strstr(output, "the legacy hidclass.sys in") != NULL) == (i != 2),
+              "the plan names the legacy removal only where it can happen");
+        options.List = 0;
+        CHECK((inst_w95_run() == INST_EXIT_FAILED) == (i == 3), "run over the legacy copies");
+        CHECK(record_read(0) == 1 && sum_recorded("hidclass.sys") == (i >= 2),
+              "the SUM stays while the migration is not complete");
+        CHECK(file_state(bak) == (i >= 2) && file_state(tmp) == (i >= 1) &&
+              file_state(HID_LEGACY) == (i == 3),
+              "only recorded bytes go, and only after the new stand-in is recorded");
+    }
+
+    /* StaticVxD in SYSTEM32\DRIVERS: the legacy copy is the stand-in. */
+    for (j = 0; j < 6; j++) {
+        static const char bak[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.RD~";
+        i = j % 3;
+        hid_ready(hash, "C:\\WIN\\SYSTEM32\\DRIVERS\\WINWDM.386");
+        if (j >= 3) {       /* named through the folder's 8.3 name */
+            fxAlias[0] = "C:\\WIN~1\\SYSTEM32\\DRIVERS";
+            fxAlias[1] = "C:\\WIN\\SYSTEM32\\DRIVERS";
+            staticVxd = "C:\\WIN~1\\SYSTEM32\\DRIVERS\\WINWDM.386";
+        }
+        fx_add(i == 2 ? bak : HID_LEGACY, i == 1 ? hash : other);
+        CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", i == 1 ? hash : other) &&
+              record_write(), "save the SUM of the copy in use");
+        CHECK(inst_w95_run() == INST_EXIT_DONE && hid_bytes(HID_LEGACY, hash) &&
+              file_state(bak) == 0 && record_read(0) == 1 &&
+              inst_eq(fx_real(rec.HidPath), HID_LEGACY) && !sum_recorded("hidclass.sys"),
+              "the SUM row becomes the receipt and the stand-in stays");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(HID_LEGACY) == 0,
+              "the uninstall removes the adopted copy");
+    }
+
+    /* The minidriver in use, or not the recorded bytes, at the uninstall:
+     * with the stand-in in WINWDM's folder, then the legacy copy alone. */
+    for (i = 0; i < 4; i++) {
+        static const char mini[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+        const char *at = i & 2 ? HID_LEGACY : HID_DEST;
+        hid_ready(hash, vxd);
+        CHECK(inst_w95_rec_sum(&rec, "rdcuhdu.sys", hash), "record the minidriver");
+        if (i & 2) {
+            CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", other), "record the legacy copy");
+        } else {
+            strcpy(rec.HidPath, HID_DEST);
+            strcpy(rec.HidHash, other);
+        }
+        fx_add(at, other);
+        fx_add(mini, i & 1 ? "changed" : hash);
+        CHECK(record_write(), "save the record");
+        if (!(i & 1)) inUse = mini;
+        CHECK(inst_w95_uninstall() == INST_EXIT_STEPS && file_state(mini) == 1 &&
+              hid_bytes(at, other), "the stand-in stays with its minidriver");
+        CHECK(strstr(output, "is kept for the next uninstall") != NULL,
+              "the record with its receipt stays too");
+        inUse = NULL;
+        if (i & 1) fx_delete(mini);
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(mini) == 0 &&
+              file_state(at) == 0, "the next uninstall removes both");
+    }
+
+    /* The changed minidriver stays and the record is all that still names:
+     * an unreadable stand-in, an unreadable legacy copy, a legacy recovery
+     * copy alone, or an open publication whose leftover is in use or cannot be
+     * looked up. */
+    for (i = 0; i < 6; i++) {
+        static const char mini[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+        static const char *const left[] = { HID_DEST, HID_LEGACY,
+            "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.RD~",
+            "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.RD$",
+            "D:\\Other Kit\\hidclass.RD$",
+            "D:\\Other Kit\\hidclass.RD$" };
+        hid_ready(hash, vxd);
+        fx_add(mini, "changed");
+        fx_add(left[i], other);
+        if (i == 0) {
+            strcpy(rec.HidPath, HID_DEST);
+            strcpy(rec.HidHash, other);
+        } else if (i < 4) {
+            CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", other), "record the legacy copy");
+        } else {
+            strcpy(rec.HidNextPath, HID_DEST);
+            strcpy(rec.HidNextHash, hash);
+            if (i == 4) inUse = left[i];
+        }
+        CHECK(record_write(), "save the record");
+        if (i < 2 || i == 5) fx_file(left[i])->state = -1;
+        CHECK_EQ(inst_w95_uninstall(), INST_EXIT_STEPS, "a covered file is a step left");
+        CHECK(file_state(left[i]) != 0 &&
+              strstr(output, "is kept for the next uninstall") != NULL,
+              "the record stays with the file it covers");
+        inUse = NULL;
+        if (i < 2 || i == 5) fx_file(left[i])->state = 1;
+        fx_delete(mini);
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && file_state(left[i]) == 0,
+              "the next uninstall removes it");
+    }
+
+    /* After the new bytes are in place a .RD$ is not Setup's, and a .RD~
+     * in a folder the receipt does not name is not either. */
+    {
+        static const char temp[] = "D:\\Other Kit\\hidclass.RD$";
+        static const char bak[] = "D:\\Other Kit\\hidclass.RD~";
+
+        hid_ready(hash, vxd);
+        fx_add(HID_FORMER, other);
+        fx_add(HID_DEST, hash);
+        fx_add(temp, "mine");
+        fx_add(bak, other);
+        strcpy(rec.HidPath, HID_FORMER);
+        strcpy(rec.HidHash, other);
+        strcpy(rec.HidNextPath, HID_DEST);
+        strcpy(rec.HidNextHash, hash);
+        CHECK(record_write(), "save both rows");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE &&
+              file_state(HID_FORMER) == 0 && file_state(HID_DEST) == 0,
+              "the stand-ins go by their rows");
+        CHECK(file_state(temp) == 1 && file_state(bak) == 1,
+              "the files Setup cannot show it wrote stay");
+    }
+
+    /* A stopped publication into a new folder, and a minidriver that stays:
+     * the former stand-in is not removed yet. */
+    {
+        static const char mini[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+
+        hid_ready(hash, vxd);
+        fx_add(mini, "changed");
+        fx_add(HID_FORMER, other);
+        fx_add(HID_DEST, hash);
+        strcpy(rec.HidPath, HID_FORMER);
+        strcpy(rec.HidHash, other);
+        strcpy(rec.HidNextPath, HID_DEST);
+        strcpy(rec.HidNextHash, hash);
+        CHECK(record_write(), "save both rows");
+        CHECK(inst_w95_uninstall() == INST_EXIT_STEPS &&
+              file_state(HID_FORMER) == 1 && file_state(HID_DEST) == 1,
+              "both stand-ins stay while the minidriver does");
+        fx_delete(mini);
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE &&
+              file_state(HID_FORMER) == 0 && file_state(HID_DEST) == 0,
+              "the next uninstall removes both");
+    }
+}
+
+/* Setup run again with nothing ticked. */
+static void hid_owed_work(const char *hash, const char *other)
+{
+    static const char mini[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcuhdu.inf";
+    enum { WHOLE, NO_CONTROLLER, MISSING, FOREIGN, OLD, OPEN, LEGACY,
+           NO_IMAGE, OLD_INF, NO_WINWDM, OWED_CASES };
+    int i;
+
+    for (i = 0; i < OWED_CASES; i++) {
+        int owed = i >= MISSING && i != FOREIGN && i != NO_WINWDM;
+
+        hid_ready(hash, "D:\\Other Kit\\ALT.386");
+        fx_add(HID_DEST, hash);
+        fx_add(mini, hash);
+        fx_add(inf, hash);
+        strcpy(rec.HidPath, HID_DEST);
+        strcpy(rec.HidHash, i == OLD ? other : hash);
+        if (i == MISSING) fx_delete(HID_DEST);
+        if (i == FOREIGN || i == OLD) fx_add(HID_DEST, i == OLD ? other : "foreign");
+        if (i == OPEN) {
+            strcpy(rec.HidNextPath, HID_DEST);
+            strcpy(rec.HidNextHash, hash);
+        }
+        if (i == LEGACY)
+            CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", other), "keep a legacy SUM");
+        if (i == NO_IMAGE) fx_delete(mini);
+        if (i == OLD_INF) fx_add(inf, other);
+        if (i == NO_WINWDM) wwdmKey = WWDM_ABSENT;
+        nCtl = i != NO_CONTROLLER;
+        memset(&ctls[0], 0, sizeof(ctls[0]));
+        ctls[0].Ctrl.Owner = STK_O_OURS;
+        CHECK(record_write(), "save the receipt");
+        output[0] = 0;
+        CHECK_EQ(hid_owed(), owed, "USB HID work left by an earlier run");
+        CHECK(output[0] == 0, "looking for work says nothing");
+        CHECK_EQ(inst_w95_plan_out(), owed ? -1 : INST_EXIT_DONE, "the plan's no-work check");
+        confirmed = 0;
+        CHECK_EQ(inst_w95_ask(), owed ? -1 : INST_EXIT_DONE, "the no-work check before the run");
+        CHECK_EQ(confirmed, owed, "ask only where there is work");
+        if (owed) {
+            CHECK_EQ(inst_w95_run(), INST_EXIT_DONE, "do the work");
+            nCtl = 1;
+            CHECK(!hid_owed(), "the work is done once");
+        }
+    }
+}
+
+static void hid_class_95(void)
+{
+    static const char *const paths[][2] = {
+        { "C:\\WIN\\WINWDM\\WINWDM.386", "C:\\WIN\\WINWDM\\hidclass.sys" },
+        { "D:\\Other Kit\\ALT.386", "D:\\Other Kit\\hidclass.sys" },
+        { "E:\\WINWDM.386", "E:\\hidclass.sys" },
+        { "WINWDM.386", "" },
+        { "C:WINWDM.386", "" }
+    };
+    static const char vxd[] = "D:\\Other Kit\\ALT.386";
+    static const char dest[] = "D:\\Other Kit\\hidclass.sys";
+    static const char temp[] = "D:\\Other Kit\\hidclass.RD$";
+    static const char aside[] = "D:\\Other Kit\\hidclass.RD~";
+    static const char former[] = "E:\\Former Kit\\hidclass.sys";
+    static const char legacy[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\hidclass.sys";
+    static const char mini[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuhdu.sys";
+    static const char inf[] = "C:\\WIN\\INF\\OTHER\\rdcuhdu.inf";
+    char from[W95_PATH], longVxd[W95_PATH], hash[65], other[65], actual[65];
+    unsigned int i;
+    enum {
+        NEW_COPY, KEEP_PACKAGE, KEEP_RECEIPT, KEEP_FOREIGN, REFRESH, MOVED,
+        MOVED_CHANGED, NO_KEY, NO_VALUE, NO_VXD, EXPAND_VALUE,
+        STALE_TEMP, PARTIAL_TEMP, LATE_FOREIGN, LATE_PACKAGE, BAD_SUM, CASES
+    };
+
+    for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        reset();
+        wwdmKey = WWDM_PRESENT;
+        staticVxd = paths[i][0];
+        fx_add(staticVxd, "WINWDM image");
+        CHECK(hid_target(from) == (i < 3), "only absolute StaticVxD paths resolve");
+        if (i < 3) CHECK(strcmp(from, paths[i][1]) == 0, "use the VxD's folder");
+    }
+    reset();
+    strcpy(longVxd, "D:\\");
+    i = W95_PATH - (unsigned int)strlen("hidclass.sys");
+    memset(longVxd + 3, 'x', i - 4);
+    strcpy(longVxd + i - 1, "\\A.386");
+    staticVxd = longVxd;
+    wwdmKey = WWDM_PRESENT;
+    fx_add(staticVxd, "WINWDM image");
+    CHECK(inst_wwdm_95_image(from, sizeof(from)), "the VxD path itself fits");
+    CHECK(!hid_target(from), "reject a folder and HID name reaching MAX_PATH");
+
+    inst_sha256((const unsigned char *)"package", 7, hash);
+    inst_sha256((const unsigned char *)"other", 5, other);
+    for (i = 0; i < CASES; i++) {
+        int usable = i != KEEP_FOREIGN && (i < NO_KEY || i > EXPAND_VALUE) &&
+                     i != PARTIAL_TEMP && i != LATE_FOREIGN && i != STALE_TEMP;
+        int owned = i == NEW_COPY || i == REFRESH || i == MOVED ||
+                    i == MOVED_CHANGED || i == BAD_SUM;
+
+        reset();
+        hid_package(hash);
+        wwdmKey = i == NO_KEY ? WWDM_ABSENT : WWDM_PRESENT;
+        staticVxd = i == NO_VALUE ? NULL : vxd;
+        if (i != NO_VXD) fx_add(vxd, "WINWDM image");
+        if (i == EXPAND_VALUE) staticVxdType = REG_EXPAND_SZ;
+        if (i == KEEP_PACKAGE) fx_add(dest, hash);
+        if (i == KEEP_FOREIGN || i == KEEP_RECEIPT || i == REFRESH) fx_add(dest, other);
+        if (i == KEEP_RECEIPT || i == REFRESH || i == MOVED || i == MOVED_CHANGED) {
+            strcpy(rec.HidPath, i == REFRESH ? dest : former);
+            strcpy(rec.HidHash, other);
+            if (i != REFRESH) fx_add(former, i == MOVED_CHANGED ? hash : other);
+        }
+        if (i == NEW_COPY || i == REFRESH) {
+            fx_add(legacy, i == NEW_COPY ? hash : other);
+            CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", hash), "add legacy SUM");
+        }
+        if (i == STALE_TEMP) fx_add(temp, other);
+        if (i == PARTIAL_TEMP) failCopy = 1;
+        if (i == LATE_FOREIGN || i == LATE_PACKAGE)
+            lateHidHash = i == LATE_FOREIGN ? other : hash;
+        if (i == BAD_SUM) fx_delete(pageSrc);
+        if (rec.HidPath[0] || rec.SumCount) CHECK(record_write(), "save prior receipt");
+        if (i == KEEP_FOREIGN || i == REFRESH) {
+            options.List = 1;
+            CHECK(inst_w95_plan_out() == INST_EXIT_DONE, "print the HID install plan");
+            if (i == KEEP_FOREIGN) {
+                CHECK(strstr(output, "Its bytes do not match") != NULL &&
+                      strstr(output, "The class driver rdcuhdu.inf") == NULL,
+                      "the plan omits the minidriver for an incompatible stand-in");
+            } else {
+                CHECK(strstr(output, "hidclass.sys: refresh in") != NULL &&
+                      strstr(output, "The class driver rdcuhdu.inf") != NULL,
+                      "the plan shows both the refresh and the minidriver");
+                CHECK(strstr(output, "the legacy hidclass.sys in") != NULL,
+                      "the install plan lists the legacy SUM removal");
+            }
+            options.List = 0;
+            output[0] = '\0';
+        }
+
+        {
+            int code = inst_w95_run();
+
+            CHECK((code == INST_EXIT_FAILED) == (i == PARTIAL_TEMP || i == STALE_TEMP || i == BAD_SUM),
+                  "copy and SUM failures are reported");
+        }
+        CHECK(file_state(mini) == (usable && i != BAD_SUM) &&
+              file_state(inf) == (usable && i != BAD_SUM),
+              "stage USB HID only with an accepted stand-in and recorded package");
+        CHECK(file_state(temp) == (i == STALE_TEMP),
+              "discard Setup's partial copy and keep a file no row names");
+        CHECK(file_state(former) == (i == MOVED_CHANGED || i == KEEP_RECEIPT),
+              "remove only the matching old copy when changing the receipt");
+        CHECK(record_read(0) == 1, "read back the install receipt");
+        CHECK(!rec.HidNextPath[0], "no publication is left open");
+        if (owned) {
+            CHECK(inst_eq(rec.HidPath, dest) && inst_eq(rec.HidHash, hash),
+                  "record the full path and new hash");
+            CHECK(file_hash(dest, actual, NULL) && inst_eq(actual, hash),
+                  "publish current package bytes");
+        } else if (i == KEEP_RECEIPT) {
+            CHECK(inst_eq(rec.HidPath, former) && inst_eq(rec.HidHash, other),
+                  "matching bytes at another path do not move the receipt");
+        } else {
+            CHECK(!rec.HidPath[0], "do not claim an unreceipted kept copy");
+        }
+        CHECK(file_state(legacy) == (i == REFRESH) && !sum_recorded("hidclass.sys"),
+              "retire the legacy SUM and keep only a changed legacy copy");
+        if (i >= NO_KEY && i <= EXPAND_VALUE)
+            CHECK(strstr(output, W95_HID_SKIP) != NULL, "explain the StaticVxD skip");
+        if (i == KEEP_FOREIGN || i == LATE_FOREIGN)
+            CHECK(file_hash(dest, actual, NULL) && inst_eq(actual, other) &&
+                  strstr(output, "Its bytes do not match") != NULL,
+                  "explain the skip and preserve the incompatible destination");
+        if (i == BAD_SUM) {
+            CHECK(strstr(output, "Setup stopped.") != NULL &&
+                  strstr(output, "nothing is changed") == NULL,
+                  "a package SUM error after publication reports that setup stopped");
+        }
+        if (i != REFRESH) fx_delete(vxd);
+        hidFoldersRemoved = 0;
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE, "uninstall uses the saved path");
+        CHECK(hidFoldersRemoved == ((owned || i == KEEP_RECEIPT) &&
+              i != REFRESH),
+              "remove an empty receipted folder and keep a populated one");
+        CHECK(file_state(dest) == (!owned &&
+              (usable || i == KEEP_FOREIGN || i == LATE_FOREIGN)),
+              "remove the owned copy and keep foreign or changed bytes");
+    }
+
+    reset();
+    hid_package(hash);
+    wwdmKey = WWDM_PRESENT;
+    staticVxd = vxd;
+    fx_add(vxd, "WINWDM image");
+    fx_add(legacy, hash);
+    CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", hash) && record_write(),
+          "save the legacy SUM before the blocked removal");
+    inUse = legacy;
+    CHECK(inst_w95_run() == INST_EXIT_STEPS &&
+          strstr(output, W95_HID_LEGACY_SKIP) != NULL,
+          "explain that a blocked legacy removal skips USB HID");
+    CHECK(file_state(legacy) == 1 && file_state(mini) == 0 &&
+          file_state(inf) == 0 && record_read(0) == 1 &&
+          sum_recorded("hidclass.sys"), "retain the legacy file and its SUM");
+    CHECK(file_state(dest) == 1 && inst_eq(rec.HidPath, dest),
+          "the new stand-in is there with its receipt before the old one goes");
+
+    for (i = 0; i < 3; i++) {
+        reset();
+        hid_package(hash);
+        wwdmKey = WWDM_PRESENT;
+        staticVxd = vxd;
+        fx_add(vxd, "WINWDM image");
+        fx_add(dest, other);
+        strcpy(rec.HidPath, dest);
+        strcpy(rec.HidHash, other);
+        CHECK(record_write(), "save receipt before the interrupted refresh");
+        /* The copy, the rename into place, then the rename back too. */
+        failCopy = i == 0;
+        failHidMove = i != 0;
+        hidMoveHeld = i == 2;
+        CHECK((inst_w95_run() == INST_EXIT_FAILED) == (i != 1),
+              "a failed refresh with usable bytes goes on");
+        if (i == 2) {
+            CHECK(file_state(dest) == 0 && file_state(aside) == 1 &&
+                  file_state(mini) == 0 && record_read(0) == 1 &&
+                  inst_eq(rec.HidNextPath, dest) && inst_eq(rec.HidHash, other),
+                  "both rows cover the file set aside");
+        } else {
+            CHECK(file_hash(dest, actual, NULL) && inst_eq(actual, other) &&
+                  file_state(temp) == 0 && file_state(aside) == 0 &&
+                  record_read(0) == 1 && inst_eq(rec.HidHash, other) &&
+                  !rec.HidNextPath[0], "a failed refresh leaves the old copy in place");
+        }
+        failCopy = failHidMove = hidMoveHeld = 0;
+        CHECK(inst_w95_run() == INST_EXIT_DONE, "the next run finishes the refresh");
+        CHECK(file_hash(dest, actual, NULL) && inst_eq(actual, hash) &&
+              file_state(temp) == 0 && file_state(aside) == 0 &&
+              file_state(inf) == 1 && file_state(mini) == 1 &&
+              record_read(0) == 1 && inst_eq(rec.HidHash, hash) &&
+              !rec.HidNextPath[0], "the next run publishes and records the new bytes");
+    }
+    hid_stopped_runs(hash, other);
+    hid_owed_work(hash, other);
+
+    for (i = 0; i < 3; i++) {
+        reset();
+        options.Yes = 1;
+        fx_add(legacy, i == 1 ? other : hash);
+        if (i != 2) {
+            CHECK(inst_w95_rec_sum(&rec, "hidclass.sys", hash) && record_write(),
+                  "save the legacy SUM before uninstall");
+        }
+        options.List = 1;
+        CHECK(uninstall_plan(0) == INST_EXIT_DONE, "print the HID uninstall plan");
+        CHECK((strstr(output, "the legacy hidclass.sys in") != NULL) == (i != 2),
+              "the uninstall plan lists legacy removal only with a SUM row");
+        options.List = 0;
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE, "uninstall the legacy package");
+        CHECK(file_state(legacy) == (i != 0),
+              "uninstall removes only a legacy copy whose SUM matches");
+    }
+
+    for (i = 0; i < 2; i++) {
+        reset();
+        options.Yes = 1;
+        strcpy(rec.HidPath, i ? "C:\\WIN\\SYSTEM\\hidclass.sys" : "C:\\WIN\\hidclass.sys");
+        strcpy(rec.HidHash, hash);
+        fx_add(rec.HidPath, hash);
+        CHECK(record_write(), "save receipt in a protected folder");
+        CHECK(inst_w95_uninstall() == INST_EXIT_DONE && hidFoldersRemoved == 0,
+              "keep the Windows and SYSTEM directories");
+    }
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
@@ -2205,6 +2883,7 @@ int main(void)
     front.RemoveSerialPorts = serial_ports_removed;
     front.SerialHost = 1;
     front.SelfName = "RDCUINST.EXE";
+    hid_class_95();
     serial_uninstall_scan();
     native_net_install();
     native_net_vxd_run();
