@@ -546,6 +546,8 @@ static const char *steps_why(const char *id);
 #define INST_STEPS_TEXT 16384
 static char stepsText[INST_STEPS_TEXT];
 static int stepsCapture;    /* out() also appends to stepsText            */
+static const char *vmdLeft; /* what is left to do in SYSTEM.INI, or NULL   */
+static int vmdDone;         /* its mouse line was put right: a restart     */
 
 static DEVREC *devs;
 static int devCap;          /* the entries devs holds room for        */
@@ -647,6 +649,12 @@ static int sys_9x_withdraw(void);
 static int stor_hash(const char *path, char hex[65]);
 static int vxd_check_package(const VXDDESC *d);
 static int pfw_mode(int uninstall);
+static int pfw_run_mode(void);
+static int tb_there(void);
+static int tb_image_9x(void);
+static int pfwOnly;         /* the VxD placed runs its decode pass alone:
+                               set before pfw_run                      */
+static int ehciNone9x;      /* ehci_run_9x put its driver on no controller */
 static int pfw_run(int mode);
 static void pfw_question(void);
 static int pfw_kind(void);
@@ -9144,17 +9152,19 @@ static int flat_inf_bytes(const char *from, const char *rel, char **bytes,
     return 1;
 }
 
-#define FN_SERIAL_INF_SHA256 "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369"
-#define FN_SERIAL_INF_PREVIOUS_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
+#define FN_SERIAL_INF_SHA256 "1c19e65142d159c2a0d4c73fdff18251882a58a4b2ed407f6429e5a9c2790ba6"
+#define FN_SERIAL_INF_PREVIOUS_SHA256 "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369"
 
-/* Release 0.2.0.0's files, two releases back. A pin move keeps the current and the
+/* Release 0.2.0.0's and 0.2.1.0's files. A pin move keeps the current and the
    previous digest only: a release that drops out of those is added by hand. */
 #define FN_SERIAL_INF_0200_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
+#define FN_SERIAL_INF_0210_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
 
 static int serial_inf_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_INF_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_0200_SHA256) ||
+           inst_eq(hash, FN_SERIAL_INF_0210_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_PREVIOUS_SHA256);
 }
 
@@ -16370,6 +16380,10 @@ static int steps_9x(const char *dir)
             stale9xFail[i].Desc[0] ? stale9xFail[i].Desc : stale9xFail[i].Id,
             stale9xWhy[i]);
     }
+    if (vmdLeft != NULL) {
+        any = 1;
+        out("\n%s\n", vmdLeft);
+    }
     if (stale9xMoreRun) {
         any = 1;
         out("\nMore old entries of this package's USB devices are left than "
@@ -17757,6 +17771,12 @@ static int sys_9x_take_back(const char *dst, const char *tmp)
     if (r != INST_VE_ABSENT && r != INST_VE_UAS_DELETE) {
         return 0;
     }
+    /* On the disk before the copy goes: after a power cut the line would
+     * else put what is left of the copy over the file. */
+    if (file_exists(ini, NULL) && file_exists(tmp, NULL) &&
+        !inst_jrnw_flush_name(ini, 0)) {
+        return 0;
+    }
     logonly("placed9x: the queued replacement of %s taken back\n", dst);
     return !file_exists(tmp, NULL) || delete_file(tmp);
 }
@@ -17818,6 +17838,255 @@ static int sys_9x_queue(const char *src, const char *dst, const char *tmp,
     }
     logonly("placed9x: WININIT.INI [rename] %s=%s\n", sd, st);
     return 1;
+}
+
+/* ---- SYSTEM.INI's mouse line (design record 0292) ------------------------ */
+
+static const char vmdFailed[] =
+    "SYSTEM.INI could not be changed. Before you restart, change its line "
+    "mouse=*vmd to mouse=*vmouse, msmouse.vxd, or a USB mouse can stop "
+    "Windows.";
+
+static const char vmdQueued[] =
+    "SYSTEM.INI is put right when Windows starts. Restart Windows, then run "
+    "Setup again.";
+
+static int vmdSeen;     /* the plan found the line and could read the file */
+
+/* The file read whole, and with INST_VMD_FIX the text it is to have:
+ * INST_VMD_*, or -1 when it cannot be read. The caller frees both. */
+static int vmd_read(char *ini, size_t cap, char **text, DWORD *size,
+                    char **fixed, DWORD *fixedSize)
+{
+    static const char own[] = INST_VMD_OWN;
+    char win[INST_PATH_CHARS];
+    unsigned long at = 0;
+    unsigned long n = 0;
+    int r;
+
+    *text = NULL;
+    *fixed = NULL;
+    ini[0] = '\0';
+    if (GetWindowsDirectoryA(win, sizeof(win)) == 0) {
+        return -1;
+    }
+    join(ini, cap, win, "SYSTEM.INI");
+    /* 9x keeps profile writes in a cache. */
+    WritePrivateProfileStringA(NULL, NULL, NULL, ini);
+    *text = read_file(ini, size);
+    if (*text == NULL) {
+        return -1;
+    }
+    r = inst_vmd_line(*text, *size, &at, &n);
+    if (r != INST_VMD_FIX) {
+        return r;
+    }
+    *fixedSize = *size - n + sizeof(own) - 1;
+    *fixed = (char *)malloc(*fixedSize + 1);
+    if (*fixed == NULL) {
+        return -1;
+    }
+    memcpy(*fixed, *text, at);
+    memcpy(*fixed + at, own, sizeof(own) - 1);
+    memcpy(*fixed + at + sizeof(own) - 1, *text + at + n, *size - at - n);
+    (*fixed)[*fixedSize] = '\0';
+    return r;
+}
+
+/* These bytes from the start of the file, and its end there; on the disk
+ * when it returns. 1 written. */
+static int vmd_put(HANDLE h, const char *text, DWORD size)
+{
+    DWORD put = 0;
+    int ok = SetFilePointer(h, 0, NULL, FILE_BEGIN) == 0 &&
+             WriteFile(h, text, size, &put, NULL) && put == size &&
+             SetEndOfFile(h);
+
+    return FlushFileBuffers(h) && ok;
+}
+
+/* 1 when the open file holds these bytes and no others. */
+static int vmd_holds(HANDLE h, const char *text, DWORD size)
+{
+    DWORD n = 0;
+    char *now = GetFileSize(h, NULL) == size ? (char *)malloc(size + 1) : NULL;
+    int same = now != NULL && SetFilePointer(h, 0, NULL, FILE_BEGIN) == 0 &&
+               ReadFile(h, now, size, &n, NULL) && n == size &&
+               memcmp(now, text, size) == 0;
+
+    free(now);
+    return same;
+}
+
+/* The new text whole in the side file and queued over SYSTEM.INI. */
+static int vmd_queue(const char *ini, const char *side, const char *fixed,
+                     DWORD fixedSize)
+{
+    HANDLE h = CreateFileA(side, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    int ok = 0;
+
+    if (h != INVALID_HANDLE_VALUE) {
+        ok = vmd_put(h, fixed, fixedSize) && vmd_holds(h, fixed, fixedSize);
+        ok = CloseHandle(h) && ok;
+    }
+    return ok && sys_9x_entry(ini, side) == INST_VE_ABSENT &&
+           sys_9x_queue(NULL, ini, side, 0);
+}
+
+/* The new text over SYSTEM.INI. Windows does not start without that file,
+ * and 98 and ME have no rename that replaces one: the new text is first
+ * whole in SYSTEM.IN$ and queued in WININIT.INI, which is carried out
+ * before Windows reads SYSTEM.INI. A stop while the file is written ends in
+ * the new text. The file is held from the comparison with what was read to
+ * its last byte, so that no other program's change goes under. 1 done, 0
+ * nothing changed, -1 the queue stays and only a restart settles it. */
+static int vmd_write(const char *ini, const char *side, const char *text,
+                     DWORD size, const char *fixed, DWORD fixedSize)
+{
+    DWORD attrs = GetFileAttributesA(ini);
+    int only = attrs != 0xFFFFFFFFUL &&
+               (attrs & FILE_ATTRIBUTE_READONLY) != 0;
+    HANDLE h;
+    int r = 0;
+
+    /* The side file of a run that was stopped goes first. */
+    if (!sys_9x_take_back(ini, side) ||
+        (only && !SetFileAttributesA(ini, attrs &
+                                     ~(DWORD)FILE_ATTRIBUTE_READONLY))) {
+        return 0;
+    }
+    h = CreateFileA(ini, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        if (vmd_holds(h, text, size) &&
+            vmd_queue(ini, side, fixed, fixedSize)) {
+            r = vmd_put(h, fixed, fixedSize) && vmd_holds(h, fixed, fixedSize)
+                ? 1 : vmd_put(h, text, size) && vmd_holds(h, text, size)
+                ? 0 : -1;
+        }
+        if (!CloseHandle(h) && r == 1) {
+            r = -1;
+        }
+    }
+    if (only && r >= 0) {
+        SetFileAttributesA(ini, attrs);
+    }
+    if (r >= 0 && !sys_9x_take_back(ini, side) &&
+        sys_9x_entry(ini, side) != INST_VE_ABSENT) {
+        r = -1;
+    }
+    /* Not kept from before the write by the profile cache. */
+    WritePrivateProfileStringA(NULL, NULL, NULL, ini);
+    return r;
+}
+
+/* SYSTEM.INI waits for the next start to be whole. The run ends: what it
+ * would still do to WININIT.INI could lose the one whole copy. */
+static void vmd_wait(void)
+{
+    logonly("SYSTEM.INI: put in its place at the next start\n");
+    flagChanged = 1;
+    flagRestart = 1;
+    flagSteps = 1;
+    vmdLeft = vmdQueued;
+    out("%s\n", vmdLeft);
+    step(INST_STEP_LEFT, "%s", vmdLeft);
+}
+
+/* 1 when an earlier run left it so: an install or uninstall then ends
+ * before its first change. Another program's line for SYSTEM.INI beside
+ * this one's copy waits for the start too. */
+static int vmd_waits(void)
+{
+    char win[INST_PATH_CHARS];
+    char ini[INST_PATH_CHARS];
+    char side[INST_PATH_CHARS];
+
+    if (GetWindowsDirectoryA(win, sizeof(win)) == 0) {
+        return 0;
+    }
+    join(ini, sizeof(ini), win, "SYSTEM.INI");
+    sys_9x_side(ini, ".IN$", side, sizeof(side));
+    if (!file_exists(side, NULL) ||
+        sys_9x_entry(ini, side) == INST_VE_ABSENT) {
+        return 0;
+    }
+    vmd_wait();
+    return 1;
+}
+
+/* Before any driver: a USB mouse can start in this run, and Windows 98 then
+ * stops while *vmd is loaded. The next start has the right line. 0 when the
+ * run is to end (vmd_wait). */
+static int vmd_run(void)
+{
+    char ini[INST_PATH_CHARS];
+    char side[INST_PATH_CHARS];
+    char *text;
+    char *fixed;
+    DWORD size = 0;
+    DWORD fixedSize = 0;
+    HANDLE lock;
+    int state = vmd_read(ini, sizeof(ini), &text, &size, &fixed, &fixedSize);
+    int r = 0;
+
+    if (state != INST_VMD_NONE) {
+        logonly("SYSTEM.INI: mouse=*vmd: %s\n",
+                state == INST_VMD_FIX ? "to be put right" :
+                state == INST_VMD_LEFT ? "left as it is" : "not read");
+    }
+    /* Read for the plan and not now: another program has it. */
+    if ((state == INST_VMD_FIX || (state < 0 && vmdSeen)) && go_on()) {
+        sys_9x_side(ini, ".IN$", side, sizeof(side));
+        step(INST_STEP_BEGIN, "SYSTEM.INI");
+        lock = state == INST_VMD_FIX ? sys_9x_lock() : NULL;
+        if (lock != NULL) {
+            r = vmd_write(ini, side, text, size, fixed, fixedSize);
+            sys_9x_unlock(lock);
+        }
+        if (r == 1) {
+            vmdDone = 1;
+            out("Windows' own mouse line put back in SYSTEM.INI\n");
+            step(INST_STEP_DONE, "Windows' own mouse line put back in "
+                 "SYSTEM.INI");
+            flagChanged = 1;
+            flagRestart = 1;
+        } else if (r == 0) {
+            vmdLeft = vmdFailed;
+            out("%s\n", vmdLeft);
+            flagSteps = 1;
+            step(INST_STEP_LEFT, "%s", vmdLeft);
+        } else {
+            vmd_wait();
+        }
+    }
+    free(fixed);
+    free(text);
+    return r >= 0;
+}
+
+const char *inst_eng_vmd_plan(void)
+{
+    char ini[INST_PATH_CHARS];
+    char *text;
+    char *fixed;
+    DWORD size = 0;
+    DWORD fixedSize = 0;
+    int state;
+
+    if (envNow.Nt || envNow.Minor == 0) {
+        return NULL;
+    }
+    state = vmd_read(ini, sizeof(ini), &text, &size, &fixed, &fixedSize);
+    free(fixed);
+    free(text);
+    if (state >= 0) {
+        vmdSeen = state == INST_VMD_FIX;
+    }
+    return state != INST_VMD_FIX ? NULL :
+           "SYSTEM.INI has the line mouse=*vmd, which stops USB mice. Setup "
+           "puts Windows' own line back: mouse=*vmouse, msmouse.vxd";
 }
 
 /* The run replaces a resident image already in place (record 26 section
@@ -18726,6 +18995,9 @@ static int plan_9x(void)
             "install folder,\nadds that copy to DevicePath (where the "
             "hardware wizards search), and\ninstalls each device's "
             "driver through Windows' own device installer.\n\n");
+        if (inst_eng_vmd_plan() != NULL) {
+            out("%s\n\n", inst_eng_vmd_plan());
+        }
     }
     (void)tmp_orphan_9x(0);
     return -1;
@@ -18917,6 +19189,9 @@ static int run_install_9x(void)
     INST_U32 before;
     unsigned mask;
 
+    if (vmd_waits()) {
+        return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
+    }
     /* Withdraw the old trigger before any route can ask for a restart. */
     if (!uas_boot_logon_enabled() && !stScreens && !uas_boot_trigger(NULL)) {
         out("The previous UAS disk check could not be withdrawn.\n");
@@ -19007,6 +19282,9 @@ static int run_install_9x(void)
                                          "Package in %s and on DevicePath",
              srcDir);
     }
+    if (!vmd_run()) {
+        return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
+    }
     /* The upgrade from xHCI98 (design record 0056, section 2.3). */
     if (!upg_stage1()) {
         flagFailed = 1;
@@ -19025,7 +19303,9 @@ static int run_install_9x(void)
     ehci_run_9x();      /* design record 0002, section 8.13 */
     ehci_own_write();   /* record 0015, section 6.4; question 1778 */
     ehci_handback_run();    /* question 171's handback, where decided  */
-    pfw_run(pfw_mode(0));
+    pfwOnly = inst_pfw_decode_only(pfw_mode(0), pfw_run_mode(),
+                                   tb_there() || tb_image_9x());
+    pfw_run(pfw_run_mode());
     /* A run cancelled before here writes no value, as the NT run's stop
      * skips them: since task 45.54 a first install's controller takes the
      * answers (XhciSilentInstall's list merge among them), and a stop
@@ -23975,6 +24255,9 @@ static int run_uninstall_9x(void)
     HANDLE m = NULL;
     int r;
 
+    if (!opts.List && vmd_waits()) {
+        return inst_exit_code(0, flagFailed, flagRestart, flagSteps);
+    }
     if (!opts.List) {
         m = sys_9x_lock();
         if (m == NULL) {
@@ -26250,13 +26533,29 @@ static void tb_question(void)
     tb_apply(tbInclude);
 }
 
+/* 1 when a Thunderbolt driver of this project is installed now. */
+static int tb_there(void)
+{
+    int i;
+
+    for (i = 0; i < devCount; i++) {
+        if (inst_tb_installed_dev(devs[i].Present, devs[i].RegOnly,
+                                  devs[i].Service, devs[i].Upper,
+                                  devs[i].UpperBytes, dev_ids(&devs[i]).Hw,
+                                  dev_ids(&devs[i]).HwBytes,
+                                  devs[i].Inf == INST_INF_CM)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The decision's inputs (record 23 section 8.5): whether a controller is
  * present (tbNhiPresent), what Enter or /yes gives, whether a Thunderbolt
  * driver is installed now, and whether the question is asked. Returns the
  * decision when it is not asked. */
 static int tb_decide(int *asked, int *def, int *installed)
 {
-    int i;
     int include;
 
     tb_apply(1);
@@ -26265,16 +26564,7 @@ static int tb_decide(int *asked, int *def, int *installed)
      * sections 5.3.6 and 5.3.9); tbNhiPresent stays the NHI's alone. */
     tbAlone = inst_tb_alone(osKind == INST_OS_CMONLY, usbInclude,
                             opts.CmOnly);
-    *installed = 0;
-    for (i = 0; i < devCount; i++) {
-        if (inst_tb_installed_dev(devs[i].Present, devs[i].RegOnly,
-                                  devs[i].Service, devs[i].Upper,
-                                  devs[i].UpperBytes, dev_ids(&devs[i]).Hw,
-                                  dev_ids(&devs[i]).HwBytes,
-                                  devs[i].Inf == INST_INF_CM)) {
-            *installed = 1;
-        }
-    }
+    *installed = tb_there();
     /* Installed now: the default is yes (record 26 section 5.3.8), but
      * where Secure Boot would refuse the connection manager (read here:
      * the plan, which reads it too, comes after the question). */
@@ -27370,6 +27660,18 @@ static int pfw_mode(int uninstall)
                          haveCm && tbInclude, pfwChoice);
 }
 
+/* The mode the run acts by: with a USB controller driver in the run the
+ * VxD is placed without the Thunderbolt support too (design record 0290).
+ * The box, its question and the Summary stay the Thunderbolt support's. */
+static int pfw_run_mode(void)
+{
+    /* On 98 and ME a USB driver that this run could not put on any
+     * controller brings no VxD. */
+    return inst_pfw_usb_mode(pfw_mode(0), pfw_kind(), pfw_have(), opts.NoPfw,
+                             (usbInclude && !infFailedRun[INST_INF_XHCI]) ||
+                             (ehci_in() && !ehciNone9x));
+}
+
 /* 1 when the static-VxD key holds the two values this installer writes
  * (record 32 section 5.1): StaticVxD the file's name, Start binary 00. */
 static int pfw_key_is_set(void)
@@ -27448,28 +27750,139 @@ static void pfw_line_value(void)
     flagRestart = 1;
 }
 
+/* 1 when 98's or ME's driver directory has the connection manager's image,
+ * or cannot be read: its controller can be absent until something is
+ * plugged into its port. */
+static int tb_image_9x(void)
+{
+    char path[INST_PATH_CHARS];
+
+    return !inst_win_path(path, sizeof(path),
+                          "SYSTEM32\\DRIVERS\\rdcucm.sys") ||
+           file_state(path) != 0;
+}
+
+/* RdcUsbPfwDecodeOnly in the static-VxD key: 1 where the VxD is there for
+ * the USB controllers alone, else none (design record 0290, section 3).
+ * Every path that leaves the VxD registered comes here. The registry's
+ * result; a failure is said. */
+static LONG pfw_only_value(void)
+{
+    HKEY k;
+    DWORD cur = 0;
+    DWORD type = 0;
+    DWORD n = sizeof(cur);
+    DWORD one = 1;
+    LONG r;
+    int there;
+
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_PFW_VXD_KEY, 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, &k);
+    if (r == ERROR_SUCCESS) {
+        r = RegQueryValueExA(k, "RdcUsbPfwDecodeOnly", NULL, &type,
+                             (BYTE *)&cur, &n);
+        there = r != ERROR_FILE_NOT_FOUND;
+        if (pfwOnly ? r == ERROR_SUCCESS && type == REG_DWORD && n == 4 &&
+                      cur == 1 : !there) {
+            RegCloseKey(k);
+            return ERROR_SUCCESS;
+        }
+        r = pfwOnly ? RegSetValueExA(k, "RdcUsbPfwDecodeOnly", 0, REG_DWORD,
+                                     (const BYTE *)&one, sizeof(one)) :
+                      RegDeleteValueA(k, "RdcUsbPfwDecodeOnly");
+        RegCloseKey(k);
+    }
+    if (r != ERROR_SUCCESS) {
+        out("RdcUsbPfwDecodeOnly could not be set: error %ld.\n", (long)r);
+        flagFailed = 1;
+        return r;
+    }
+    logonly("rdcupfw: HKLM\\%s RdcUsbPfwDecodeOnly %s\n", INST_PFW_VXD_KEY,
+            pfwOnly ? "= 1" : "deleted");
+    flagChanged = 1;
+    flagRestart = 1;
+    return ERROR_SUCCESS;
+}
+
 /* The static-VxD key written (a key already as this installer writes it
  * is left). 0 when it could not be (said). */
 static int pfw_key_write(void)
 {
+    static const char *const name[2] = { "StaticVxD", "Start" };
     HKEY k;
     LONG w;
     BYTE zero = 0;
+    BYTE old[2][INST_PATH_CHARS];
+    BYTE oldOnly[INST_PATH_CHARS];
+    DWORD type[2];
+    DWORD size[2];
+    LONG was[2];
+    DWORD typeOnly = 0;
+    DWORD sizeOnly = sizeof(oldOnly);
+    LONG wasOnly = ERROR_FILE_NOT_FOUND;
+    LONG b;
+    DWORD made = 0;
+    int i;
 
     if (pfw_key_is_set()) {
         pfw_line_value();
-        return 1;
+        return pfw_only_value() == ERROR_SUCCESS;
     }
     w = RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_PFW_VXD_KEY, 0, NULL, 0,
-                        KEY_SET_VALUE, NULL, &k, NULL);
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &k, &made);
     if (w == ERROR_SUCCESS) {
-        w = RegSetValueExA(k, "StaticVxD", 0, REG_SZ,
-                           (const BYTE *)INST_PFW_FILE,
-                           (DWORD)strlen(INST_PFW_FILE) + 1);
+        wasOnly = RegQueryValueExA(k, "RdcUsbPfwDecodeOnly", NULL, &typeOnly,
+                                   oldOnly, &sizeOnly);
+        if (wasOnly != ERROR_FILE_NOT_FOUND) {
+            w = wasOnly;        /* not read: nothing is written over it */
+        }
+        for (i = 0; i < 2 && w == ERROR_SUCCESS; i++) {
+            size[i] = sizeof(old[i]);
+            was[i] = RegQueryValueExA(k, name[i], NULL, &type[i], old[i],
+                                      &size[i]);
+            if (was[i] != ERROR_FILE_NOT_FOUND) {
+                w = was[i];
+            }
+        }
+        if (w != ERROR_SUCCESS) {
+            RegCloseKey(k);
+        }
+    }
+    if (w == ERROR_SUCCESS) {
+        /* Which passes run comes first: without it the VxD runs all. */
+        w = pfw_only_value();
+        if (w == ERROR_SUCCESS) {
+            w = RegSetValueExA(k, "StaticVxD", 0, REG_SZ,
+                               (const BYTE *)INST_PFW_FILE,
+                               (DWORD)strlen(INST_PFW_FILE) + 1);
+        }
         if (w == ERROR_SUCCESS) {
             w = RegSetValueExA(k, "Start", 0, REG_BINARY, &zero, 1);
         }
+        if (w != ERROR_SUCCESS) {
+            /* Nothing half written: each as it was. */
+            b = wasOnly == ERROR_SUCCESS ?
+                    RegSetValueExA(k, "RdcUsbPfwDecodeOnly", 0, typeOnly,
+                                   oldOnly, sizeOnly) :
+                    RegDeleteValueA(k, "RdcUsbPfwDecodeOnly");
+            if (b != ERROR_SUCCESS && b != ERROR_FILE_NOT_FOUND) {
+                logonly("rdcupfw: RdcUsbPfwDecodeOnly not put back: error "
+                        "%ld\n", (long)b);
+            }
+        }
+        for (i = 0; w != ERROR_SUCCESS && i < 2; i++) {
+            b = was[i] == ERROR_SUCCESS ?
+                    RegSetValueExA(k, name[i], 0, type[i], old[i], size[i]) :
+                    RegDeleteValueA(k, name[i]);
+            if (b != ERROR_SUCCESS && b != ERROR_FILE_NOT_FOUND) {
+                logonly("rdcupfw: %s not put back: error %ld\n", name[i],
+                        (long)b);
+            }
+        }
         RegCloseKey(k);
+        if (w != ERROR_SUCCESS && made == REG_CREATED_NEW_KEY) {
+            (void)RegDeleteKeyA(HKEY_LOCAL_MACHINE, INST_PFW_VXD_KEY);
+        }
     }
     if (w != ERROR_SUCCESS) {
         out("RDCUPFW.VXD's static-VxD key could not be saved (HKLM\\%s: "
@@ -27581,7 +27994,7 @@ static int pfwsys_run_locked(int mode)
 static int pfw_run(int mode)
 {
     static const char begin[] =
-        "RDCUPFW.VXD, PCI windows above 4 GB closed at start";
+        "RDCUPFW.VXD, PCI settings corrected at start";
     INST_VSDFACTS f;
     char file[80];
     char pend[80];
@@ -27715,7 +28128,19 @@ static void pfw_question(void)
     def = pfw_default(&shown, &open);
     if (!shown || !open) {
         pfwChoice = 0;
-        if (shown) {
+        if (shown && pfw_run_mode() != INST_VSD_INACTIVE) {
+            /* This run installs it with the USB drivers, or removes it by
+             * /nordcupfw: not left out with the Thunderbolt support. */
+            if (opts.List && pfw_run_mode() == INST_VSD_SELECTED) {
+                out("(/list) RDCUPFW.VXD would be installed with the USB "
+                    "drivers: at each start it\nkeeps the address the BIOS "
+                    "gave a USB controller.\n\n");
+            } else if (opts.List) {
+                out("(/list) RDCUPFW.VXD would not be installed "
+                    "(/nordcupfw). Setup's own copy, if\nthere, would be "
+                    "removed.\n\n");
+            }
+        } else if (shown) {
             /* Asked for or not, it follows the Thunderbolt support: said,
              * not dropped in silence. */
             out("Find controllers and devices above 4 GB (%s): comes with the"
@@ -32970,7 +33395,7 @@ void inst_eng_usage(void)
 "  /drv:<id>, /nodrv:<id>  select or clear a function-driver choice\n"
 "                Both ids control the same choice. Prefix either id with -\n"
 "                after /drv: to clear it.\n"
-"                Gamepad, printer, serial: rdcupad, rdcuprn, rdcuser.\n"
+"                Printer, serial: rdcuprn, rdcuser.\n"
 "  /uas, /nouas  select or clear the shared UAS choice\n"
 "  /storage, /nostorage  select or clear the storage choice where offered;\n"
 "                       starts unticked when NUSB storage is detected\n"
@@ -34754,8 +35179,9 @@ static int w95_pfw_mailbox_ready(void)
            (f.Entry == INST_VE_EXACT && f.Tmp == INST_VF_PENDING && f.PkgIsPending);
 }
 
-static int w95_pfw_run(int mode, int needMailbox)
+static int w95_pfw_run(int mode, int needMailbox, int decodeOnly)
 {
+    pfwOnly = decodeOnly;
     if (!pfw_run(mode)) {
         return flagSteps && !flagFailed && !runCancelled ?
                INST_EXIT_STEPS : INST_EXIT_FAILED;
@@ -36108,7 +36534,12 @@ static void fn_read_files(void)
     for (i = 0; i < INST_FN_COUNT; i++) {
         int m = fn_mfr_index(i);
         fnMissing[i] = i < INST_CLS_COUNT && clsBase[i] == INST_CLS_NOPACK;
-        if (inst_fn_release(i) && inst_fn_for(i, &envNow)) {
+        /* Design record 0288: the game pad row is for removal only, whatever
+         * the folder Setup runs from holds. */
+        if (i == INST_FN_GAMEPAD) {
+            fnMissing[i] = 1;
+        }
+        if (i != INST_FN_GAMEPAD && inst_fn_release(i) && inst_fn_for(i, &envNow)) {
             char path[INST_PATH_CHARS];
             const char *file;
             int k;
@@ -36607,6 +37038,11 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
          !fnRecoveryBlocked[INST_FN_MIDI])) {
         return 0;
     }
+    /* No line for the game pad driver where there is none to offer. */
+    if (row == INST_FN_GAMEPAD && !fnRecoveryBlocked[row] &&
+        (fnMissing[row] || !inst_fn_for(row, &envNow))) {
+        return 0;
+    }
     if (usbInclude && row == INST_FN_STORAGE && fn_storage_withdraw()) {
         inst_copy(line, fnStorageWithdraw, cap);
         return 1;
@@ -36784,7 +37220,6 @@ void inst_eng_choice_test_os(int nt, int major, int minor, int arch)
 int inst_eng_fn_basic_line(int row, char *line, size_t cap)
 {
     static const char *const basic[] = {
-        "CD/DVD: left out, not carried in this family",
         "HID: left out, not carried in this family"
     };
     if (!fnReady || row < 0 || row >= (int)(sizeof(basic) / sizeof(basic[0]))) {
@@ -37045,13 +37480,14 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "8149767261c789878c910220f5806d0f068d5b9022ca5171ad9ec121a69de041"
+#define FN_TRUST_UAS_CAT_SHA256 "118007db927363a3008d1fec929a2b05640f89a65940bfea0c13ac98f5a08ba7"
+/* Of the last game pad catalog carried, for the removal (design record 0288). */
 #define FN_TRUST_PAD_CAT_SHA256 "3ecdd5aa84840a2e4dcc237abcd9831d45668719246a452d250434cac88a56a2"
-#define FN_TRUST_MIDI_CAT_SHA256 "21ffd8b162eaeaf7c46a52c86fc5be7333e411f954d1792efb6d1d4e0de21941"
-#define FN_TRUST_AUDIO_CAT_SHA256 "f0160bb68c0e7a4f888bbbbc6c437d6bc808326fec4595ad4df86eb4bdc34dd3"
+#define FN_TRUST_MIDI_CAT_SHA256 "f3ad380fe9c74127f1adf12ad2cc3866872ef62612ad6ab77792bf7e6608b9d4"
+#define FN_TRUST_AUDIO_CAT_SHA256 "2c18859387b5d807d5839b1310eea810e7dae355346d9f9b882b737c305e0233"
 /* Zero until the pinned release carries USBDRV\serial\nt-x64; the signer
  * check still proves an installed 64-bit serial package. */
-#define FN_TRUST_SERIAL_CAT_SHA256 "3b3e686ac27127a93d41c88c2d7675520d33aa621131f08555df30568af196c8"
+#define FN_TRUST_SERIAL_CAT_SHA256 "bbbeb8f40b4519464573ce87b26c62055e9877cd7602aa18561428a15d384bdf"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -37195,13 +37631,13 @@ static void cls_install(void)
                 (serialPortBlocked || !inst_fn_for(k, &envNow))) {
                 continue;
             }
+            if (k == INST_FN_GAMEPAD) {
+                continue;
+            }
             if (!fnChoice.Tick[k]) {
                 if (k >= INST_CLS_COUNT && inf_only_name(k) == NULL) {
                     flagSteps |= !inf_only_clear_9x(k);
                 }
-                continue;
-            }
-            if (k == INST_FN_GAMEPAD) {
                 continue;
             }
             rel = fn_9x_offer(k);
@@ -39357,6 +39793,7 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcupad2.inf", "c92439fbd77e5eb1931adc1ed877d0d5c9d02c6fe163ee12463d5ed71ecd219f" },
         { "rdcupadx.inf", "187c5550c4b3cccf24c5f09afa89d47ba429df49ec6aa70a2cf30d96f5c3aa1a" },
         { "rdcurnds.inf", "f3adc2ad80df76bdd18c6212b645e981241f21f3399a6485d7ad5e0c6fc35d5b" },
+        { "rdcuser9.inf", "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369" },
         { "rdcuvdu.inf", "973d13e053b7bbee1add3053014fce0b1a611c022f4e6edee4a1153842c780fc" }
     };
     char hash[65] = "";
@@ -43295,16 +43732,18 @@ static int fn_apply_monitor_9x(const char *dst)
 }
 
 /* The cut fills this from the pinned function-driver release inventory. */
-#define FN_SERIAL_PORT_SHA256 "775385b74e63aa0c4a3d8d0423c1f0414d903af43d83afa646cccc8267e4ae74"
+#define FN_SERIAL_PORT_SHA256 "8c9d9b408ff92847b9cbba03f7914c54d4d942775e3c8e155591ffa5f5263580"
 
-#define FN_SERIAL_PORT_PREVIOUS_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
+#define FN_SERIAL_PORT_PREVIOUS_SHA256 "775385b74e63aa0c4a3d8d0423c1f0414d903af43d83afa646cccc8267e4ae74"
 
 #define FN_SERIAL_PORT_0200_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
+#define FN_SERIAL_PORT_0210_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
 
 static int serial_port_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_PORT_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_0200_SHA256) ||
+           inst_eq(hash, FN_SERIAL_PORT_0210_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_PREVIOUS_SHA256);
 }
 
@@ -43656,6 +44095,11 @@ static void fn_install_row(int row)
     }
     if (fnRecoveryBlocked[row]) {
         clsKeepOld |= moving();
+        return;
+    }
+    /* Design record 0288: this package carries no game pad driver. A run of
+     * Setup takes nothing of an earlier one's from a pad; the uninstall does. */
+    if (row == INST_FN_GAMEPAD && remove) {
         return;
     }
     if (row == INST_FN_UAS) {
@@ -44812,7 +45256,7 @@ static int have_disk_offer(const char *local, const char *rel)
     for (i = 0; i < INST_CLS_COUNT; i++) {
         if (inst_eq(local, instCls[i].Inf)) return inst_fn_for(i, &envNow);
     }
-    for (row = INST_FN_GAMEPAD; row <= INST_FN_SERIAL; row++) {
+    for (row = INST_FN_GAMEPAD + 1; row <= INST_FN_SERIAL; row++) {
         const char *file;
         for (i = 0; (file = inst_fn_release_file(row, &envNow, i)) != NULL; i++) {
             if (inst_eq(local, file)) return 1;
@@ -47071,6 +47515,7 @@ static void ehci_run_9x(void)
     if (!ehci_in()) {
         return;
     }
+    ehciNone9x = 1;
     ehci_inf_path(inf, sizeof(inf));
     for (k = 0; k < stkCount; k++) {
         DEVREC *d;
@@ -47131,7 +47576,12 @@ static void ehci_run_9x(void)
         if (!go_on()) {
             return;
         }
-        if (!auto_restage_ehci(stkId[k], inf)) {
+        if (stkCtrl[k].Owner == STK_O_OURS) {
+            ehciNone9x = 0;     /* its driver is there already */
+        }
+        if (auto_restage_ehci(stkId[k], inf)) {
+            ehciNone9x = 0;
+        } else {
             out("Installing the RDC EHCI driver on %s ...\n", name);
             out_flush();
             helperRan = 1;
@@ -47140,6 +47590,7 @@ static void ehci_run_9x(void)
             o = inst_di_outcome(INST_DI_INSTALL, v);
             logonly("ehci: %s helper verdict %d, outcome %d\n", d->Id, v, o);
             if (o == INST_DI_OUT_OK || o == INST_DI_OUT_RESTART) {
+                ehciNone9x = 0;
                 flagChanged = 1;
                 if (o == INST_DI_OUT_RESTART) {
                     flagRestart = 1;
@@ -54454,6 +54905,9 @@ int inst_eng_end(int code, int *line)
         last = INST_FINAL_UPGRADE_DRIVER;
         upgNeedsDriver = 0;
         out("\n%s\n", inst_final_text(last));
+        if (vmdDone) {
+            out("%s\n", inst_final_text(INST_FINAL_UNFINISHED));
+        }
     } else if (!opts.SelfTest) {
         if (!opts.Uninstall && (hlprInstalled || hlprRestart)) {
             code = inst_final_hlpr(flagChanged, opts.List, code, hlprRestart,

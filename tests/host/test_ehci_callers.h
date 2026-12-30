@@ -447,13 +447,15 @@ static void test_quiet_callers(void)
     QuietDeferral = 1;
     Stopping = WorkerWaits = WorkerInitReads = CaseWork = 0;
     WorkerBootstrap = TRUE;
-    PollTimerArm();
+    PollTimerArm(FALSE);
     CHECK(PollDue == -10000000L, "VMM timer arms for one second during bootstrap");
+    PollTimerArm(TRUE);
+    CHECK(PollDue == -(LONGLONG)POLL_PERIOD_MS * 10000, "but keeps its pace while a thread waits for the gate");
     WorkerThread(NULL);
     WorkerBootstrap = FALSE;
     CHECK(WorkerWaits == 4 && WorkerInitReads == 2 && CaseWork > 1,
           "VMM worker resumes service and stops reading the init state");
-    PollTimerArm();
+    PollTimerArm(FALSE);
     CHECK(PollDue == -(LONGLONG)POLL_PERIOD_MS * 10000, "VMM timer returns to its normal period");
 
     QuietDeferral = 1;
@@ -467,7 +469,7 @@ static void test_quiet_callers(void)
     OnNt = TRUE;
     QuietDeferral = 0;
     Stopping = WorkerWaits = WorkerInitReads = CaseWork = 0;
-    PollTimerArm();
+    PollTimerArm(FALSE);
     CHECK(PollDue == -(LONGLONG)POLL_PERIOD_MS * 10000, "NT timer starts at its normal period");
     WorkerThread(NULL);
     CHECK(WorkerWaits == 2 && WorkerInitReads == 0 && CaseWork != 0,
@@ -486,7 +488,8 @@ static void reset_gate_caller(PIRP irp, unsigned int limit)
     irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
     irp->IoStatus.Information = 19;
     memset(&CoreState, 0, sizeof(CoreState));
-    (void)RdcuEhciCoreGateEnter(&CoreState);
+    memset(&GateOtherWaiter, 0, sizeof(GateOtherWaiter));
+    (void)RdcuEhciCoreGateEnter(&CoreState, &GateOtherWaiter);
     CoreOwner = &GateOtherThread;
     CoreHoldLogged = TRUE;  /* this episode has already been logged */
     GateWaitAnswers = NULL;

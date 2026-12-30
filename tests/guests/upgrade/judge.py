@@ -10,7 +10,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inf_media import LINE_CHARS, SPACE, absolute_folder, projected_matches
 from package_input import (Package, archive_matches, certificate_thumbprint, digest, file_sha,
-                           image_version, inf_version, package_problem, unchanged_files)
+                           image_version, inf_version, package_problem, unchanged_files, drops_game_pad)
 from profiles import (NEW_MODEL, WIN9X_GUESTS, XP_SERIAL_CHILD, disks, drivers, lists_new_model,
                       new_model_enabled, previous_bindings, release_path, replacement_files,
                       serial_port_image, xp_serial_split)
@@ -452,6 +452,86 @@ def consumed(root, roles):
     return True
 
 
+def unqueued(root, roles):
+    """A kept driver's image is in no pending rename or deletion, when Setup ends or after the restart."""
+    names = {ntpath.basename(r.image).lower() for r in roles if r.image}
+    if not names:
+        return True
+    reads = []
+    for log in ("CWIN.TXT", "BWIN.TXT"):
+        path = root / "logs" / log
+        if not path.is_file():
+            reads.append(None)
+            continue
+        active, clean = False, True
+        for line in read_text(path).lower().splitlines():
+            line = line.strip()
+            if line.startswith("["):
+                active = line == "[rename]"
+            elif active and "=" in line and not line.startswith(";"):
+                if any(ntpath.basename(side.strip().strip('"')) in names for side in line.split("=", 1)):
+                    clean = False
+        reads.append(clean)
+    return all_read(reads)
+
+
+def nt_pending(path):
+    """The (source, destination) pairs queued in an export of the Session Manager key, lower case;
+    None where it was not read whole."""
+    if not path.is_file():
+        return None
+    try:
+        text = read_text(path).replace("\r\n", "\n")
+        encoding = "utf-16-le" if text.startswith("Windows Registry Editor") else "cp1252"
+        # regedit ends an export with an empty line.
+        if not text.endswith("\n\n"):
+            return None
+        section = re.search(r"(?im)^\[[^\n]*\\control\\session manager\]\n((?:[^\n]+\n)*)\n", text)
+        if not section:
+            return None
+        pairs = []
+        for line in re.sub(r"\\\n[ \t]*", "", section[1]).split("\n"):
+            if not line.lower().startswith('"pendingfilerenameoperations'):
+                continue
+            value = re.fullmatch(r'"pendingfilerenameoperations2?"=hex\(7\):((?:[0-9a-f]{2},)*[0-9a-f]{2})',
+                                 line, re.I)
+            if not value:
+                return None
+            data = bytes(int(byte, 16) for byte in value[1].split(",")).decode(encoding).lower()
+            # An empty queue can be written as one terminator.
+            if data.strip("\0") and not data.endswith("\0\0"):
+                return None
+            strings = data.split("\0")
+            pairs += [(source, target.lstrip("!")) for source, target in zip(strings[::2], strings[1::2]) if source]
+        return pairs
+    except UnicodeDecodeError:
+        return None
+
+
+def nt_unqueued(root, images, kept):
+    """No installed driver file is queued to be removed or renamed away, a kept one for nothing, and
+    none to be replaced after the restart.
+
+    Limits: a file is known by its name under system32\\drivers, and the roles only the candidate
+    ships are not watched. An export nt_pending() answers None for reads as not read: the check
+    is then incomplete, unless the other export shows a violation."""
+    def installed(path, names):
+        # Windows' own driver folder: a staged file of the same name elsewhere is not the installed one.
+        return "\\system32\\drivers\\" in path and ntpath.basename(path) in names
+
+    reads = []
+    for log, after_restart in (("CPFRO.REG", False), ("BPFRO.REG", True)):
+        pairs = nt_pending(root / "logs" / log)
+        if pairs is None:
+            reads.append(None)
+            continue
+        reads.append(not any(
+            installed(source, images) or installed(source, kept) or
+            installed(target, images) and after_restart or installed(target, kept)
+            for source, target in pairs))
+    return all_read(reads)
+
+
 def stale_free(root, previous, candidate, roles, nodes, folders):
     unread = False
     for node in nodes.values():
@@ -680,7 +760,10 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
             checks["new-model-binds"] = new_model_binds(root, after, candidate.read(NEW_MODEL.inf))
     candidate_roles = {row.role: row for row in drivers(name, candidate)}
     # Keep the row even when the candidate omits it, so identity fails on its missing files.
-    final_roles = [candidate_roles.get(row.role, row) for row in roles]
+    # A driver the candidate no longer carries (design record 0288): its Setup leaves the
+    # earlier one on the device, which must still be that one and still start.
+    kept = {r.role for r in roles if r.role == "gamepad" and drops_game_pad(candidate.inventory)}
+    final_roles = [row if row.role in kept else candidate_roles.get(row.role, row) for row in roles]
     final = {r.role: role_nodes(after, r) for r in final_roles}
     # Windows 2000 and XP can replace the image in place and retain the bound INF.
     previous_inf = previous if leg["os"] in ("xp", "2000") else None
@@ -688,6 +771,11 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
     for role in final_roles:
         earlier = {n.instance: n for n in baseline[role.role]}
         current = {n.instance: n for n in final[role.role]}
+        if role.role in kept:
+            replaced[role.role] = (earlier.keys() == current.keys() and
+                                   all_read(identity(root, previous, role, n, previous_folders)
+                                            for n in current.values()))
+            continue
         replaced[role.role] = (earlier.keys() == current.keys() and
                                all_read(identity(root, candidate, role, n, candidate_folders,
                                                  previous=None if xp_serial and role.role == "serial" else previous_inf)
@@ -715,13 +803,22 @@ def assess(leg, root, previous, candidate, checks=None, notes=None):
             notes.append("candidate-only binding not established for " + row.role)
         replacement = all_read((replacement, fresh))
     if nine:
-        replacement = all_read((replacement, consumed(root, final_roles)))
+        replacement = all_read((replacement, consumed(root, final_roles),
+                                unqueued(root, [r for r in final_roles if r.role in kept])))
+    else:
+        images = {ntpath.basename(n.image_path).lower()
+                  for r in final_roles for n in final[r.role] if n.image_path}
+        images |= {ntpath.basename(r.image) for r in final_roles if r.image}
+        replacement = all_read((replacement, nt_unqueued(
+            root, images, {ntpath.basename(r.image) for r in final_roles if r.role in kept})))
     if name == "10x64-restage":
         probe = root / "logs" / "BNOUS.TXT"
         no_rdc_uas = None if not probe.is_file() else read_text(probe).strip() == "0 0"
         checks["inbox-uas-retained"] = all_read((replaced["uas"], no_rdc_uas, not any(
             node.service == "rdcuas" for node in after.values())))
-    stale_roles = final_roles + [XP_SERIAL_CHILD] if xp_serial else final_roles
+    stale_roles = [r for r in final_roles if r.role not in kept]
+    if xp_serial:
+        stale_roles.append(XP_SERIAL_CHILD)
     leftovers = stale_free(root, previous, candidate, stale_roles, after, candidate_folders)
     port_image = serial_port_image(name, candidate)
     if port_image or xp_serial:

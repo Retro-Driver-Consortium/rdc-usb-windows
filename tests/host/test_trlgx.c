@@ -622,11 +622,12 @@ static ULONG RdcuSvcRegRead32(PVOID window, ULONG offset)
         }
         return descriptorReads++ == 0 ? 0x80000004UL : 4;
     }
-    CHECK(offset == 0 || offset == 4, "read the EHCI header or HCSPARAMS");
+    CHECK((offset & 3) == 0 && offset <= 0x60, "read the EHCI window's registers");
     if (offset == 0) {
         return failAt == START_PROBE ? RAM_HEADER : 0x01000020UL;
     }
-    return 4;
+    /* HCSPARAMS of four ports, HCCPARAMS, USBSTS halted, the rest 0 */
+    return offset == 4 ? 4 : offset == 8 ? 0x6871UL : offset == 0x24 ? 0x1000UL : 0;
 }
 static ULONG RootPorts(PRDCU_EHCI_EXT ext) { (void)ext; return 4; }
 static int HcStart(PRDCU_EHCI_EXT ext)
@@ -801,7 +802,7 @@ static void test_ehci_start_failure(void)
         { START_HEADER, RDCU_SFR_STEP_OTHER, STATUS_NO_SUCH_DEVICE, RDCU_SFR_AT_PCI },
         { START_ALLOC, RDCU_SFR_STEP_OTHER, STATUS_INSUFFICIENT_RESOURCES, RDCU_SFR_AT_STATE },
         { START_MAP, RDCU_SFR_STEP_MAP, STATUS_INSUFFICIENT_RESOURCES, 0 },
-        { START_PROBE, RDCU_SFR_STEP_CAPS, STATUS_DEVICE_CONFIGURATION_ERROR, RAM_HEADER },
+        { START_PROBE, RDCU_SFR_STEP_WINDOW, STATUS_DEVICE_CONFIGURATION_ERROR, RAM_HEADER },
         { START_CREATE, RDCU_SFR_STEP_CAPS, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)-2 },
         { START_CONTROLLER, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)-3 },
         { START_GONE, RDCU_SFR_STEP_CONTROLLER, STATUS_DEVICE_CONFIGURATION_ERROR, (ULONG)USB_ERR_NODEV },
@@ -1163,7 +1164,8 @@ static void test_sfr_steps(void)
         "the controller did not halt or reset",
         "the controller's capabilities or version were refused",
         "the controller's initialisation failed",
-        "another step of the start failed"
+        "another step of the start failed",
+        "the registers at the address Windows gave are not the controller's"
     };
     static const struct {
         unsigned long Code;

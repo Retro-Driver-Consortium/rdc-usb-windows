@@ -3120,6 +3120,20 @@ TR_U32 tr_eject_cr(TR_U32 cr, TR_U32 vetoType)
     return cr == 0 && vetoType != 0 ? INST_CR_REMOVE_VETOED : cr;
 }
 
+TR_U32 tr_door_next(int nt, TR_U32 major, TR_U32 asked, TR_U32 err)
+{
+    if (!nt) {
+        return asked == 0 ? TR_ACC_READ_WRITE : 0;
+    }
+    if (major >= 5) {
+        return 0;
+    }
+    if (asked == 0) {
+        return err == TR_ERR_NOT_SUPPORTED ? TR_ACC_READ : 0;
+    }
+    return asked == TR_ACC_READ ? TR_ACC_READ_WRITE : 0;
+}
+
 /* PNP_VETO_TYPE (cfg.h): the three answers whose text names the drive. */
 #define TR_VETO_WINDOWS_APP     3UL
 #define TR_VETO_WINDOWS_SERVICE 4UL
@@ -3127,8 +3141,19 @@ TR_U32 tr_eject_cr(TR_U32 cr, TR_U32 vetoType)
 #define TR_VETO_DEVICE          6UL
 #define TR_VETO_DRIVER          7UL
 
+/* What a refusal calls a device: `what`, or plain words where Windows has
+ * no name for it and `what` is only its instance ID. */
+static const char *tr_usb_called(const char *what, int disk)
+{
+    if (strchr(what, '\\') == NULL) {
+        return what;
+    }
+    return disk ? "the USB disk" : "the USB device";
+}
+
 int tr_usb_answer_nt(TR_U32 cr, TR_U32 vetoType, const char *vetoName,
-                     int vetoInSet, const char *what, char *out, size_t cap)
+                     int vetoInSet, const char *what, TR_U32 major, int disk,
+                     char *out, size_t cap)
 {
     const char *text;
     int withName;
@@ -3143,7 +3168,16 @@ int tr_usb_answer_nt(TR_U32 cr, TR_U32 vetoType, const char *vetoName,
     if (outcome == INST_EJ_DONE) {
         return outcome;
     }
-    if (cr == INST_CR_REMOVE_VETOED && vetoType == TR_VETO_OUTSTANDING) {
+    if (cr == INST_CR_REMOVE_VETOED && major < 5 &&
+        (vetoType == TR_VETO_DEVICE || vetoType == TR_VETO_DRIVER)) {
+        tr_sprintf(out, cap,
+                   disk ? "Windows refused: %s is still in use, or data could "
+                          "not be saved to it. Close its files and check the "
+                          "files you copied last. Then try again."
+                        : "Windows refused: %s is still in use. Close the "
+                          "programs that use it and try again.",
+                   tr_usb_called(what, disk));
+    } else if (cr == INST_CR_REMOVE_VETOED && vetoType == TR_VETO_OUTSTANDING) {
         tr_sprintf(out, cap, "Windows refused: a program is using %s. Close "
                              "it and try again.", what);
     } else if (cr == INST_CR_REMOVE_VETOED && vetoInSet &&
@@ -3177,7 +3211,8 @@ int tr_usb_answer_nt(TR_U32 cr, TR_U32 vetoType, const char *vetoName,
     return outcome;
 }
 
-int tr_usb_answer9x(TR_U32 cr, const char *what, char *out, size_t cap)
+int tr_usb_answer9x(TR_U32 cr, const char *what, int disk, char *out,
+                    size_t cap)
 {
     const char *text;
     int outcome = inst_eject9x_query(cr, &text);
@@ -3190,9 +3225,14 @@ int tr_usb_answer9x(TR_U32 cr, const char *what, char *out, size_t cap)
         return outcome;
     }
     if (cr == INST_CR_REMOVE_VETOED) {
-        tr_sprintf(out, cap, "Windows refused: %s is in use. A program may "
-                             "have a file open on it, or a DOS box may be "
-                             "using it. Close it and try again.", what);
+        tr_sprintf(out, cap,
+                   disk ? "Windows refused: %s is still in use, or data could "
+                          "not be saved to it. Close its files and any DOS box "
+                          "that uses it, and check the files you copied last. "
+                          "Then try again."
+                        : "Windows refused: %s is in use. A program may "
+                          "have a file open on it, or a DOS box may be "
+                          "using it. Close it and try again.", what);
         return outcome;
     }
     tr_sprintf(out, cap, "%s", text);

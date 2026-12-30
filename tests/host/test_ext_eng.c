@@ -3116,6 +3116,10 @@ static const char *fn_9x_offer(int row);
 static const char *fn_copy_inf(const char *dir, const char *name, int row);
 static void fn_gamepad_9x(void);
 static int fn_available(int row);
+static int ehciNone9x, pfwOnly;
+static const char *vmdLeft;
+static int vmd_waits(void) { return 0; }
+static int tb_there(void) { return 0; }
 static int sys_9x_queue(const char *src, const char *dst, const char *tmp, int copy)
 {
     queue9x++;
@@ -5720,13 +5724,13 @@ static void test_function_plan(void)
         rows++;
         p += len + (end != NULL);
     }
-    CHECK_EQ(rows, INST_FN_COUNT, "the Summary omits the two internal rows and adds two Basic decisions");
+    CHECK_EQ(rows, INST_FN_COUNT - 1, "the Summary omits the two internal rows and adds one Basic decision");
     CHECK(strstr(summary.text, "- rdcuaud and rdcumidi:") &&
           !strstr(summary.text, "\n- rdcumidi:") && !strstr(summary.text, "rdcuuac1"),
           "the Summary has one Audio and MIDI line and no test-set line");
-    CHECK(strstr(summary.text, "- CD/DVD: left out, not carried in this family\n") &&
+    CHECK(!strstr(summary.text, "CD/DVD: left out") &&
           strstr(summary.text, "- HID: left out, not carried in this family\n"),
-          "the log's CD/DVD and HID decisions appear in the wizard Summary");
+          "the wizard Summary has the log's HID decision and no CD/DVD line");
     CHECK(strstr(summary.text, "- rdcurtsm: staged for Windows to bind\n") != NULL,
           "the wizard actually reports the selected manufacturer row");
     CHECK(strstr(summary.text, "- rdcuas: left out: not carried in this package\n") != NULL,
@@ -6022,7 +6026,9 @@ static void test_release_offers(void)
             }
             CHECK(inst_fn_release_file(row, &envNow, count) == NULL, "only applicable media members");
             fn_read_files();
-            CHECK(fn_available(row), "the complete set becomes individually checkable");
+            /* The game pad row is for removal only (design record 0288). */
+            CHECK(fn_available(row) == (row != INST_FN_GAMEPAD),
+                  "the complete set becomes individually checkable, but for the game pad");
             if (envNow.Nt) {
                 const char *const dir[] = { "C:\\PKG\\nt-x86", "C:\\PKG\\nt-x64" };
                 strcpy(pkgDir, dir[envNow.Arch == INST_ARCH_AMD64]);
@@ -6032,7 +6038,8 @@ static void test_release_offers(void)
                       "NT media contains the complete set for SetupCopyOEMInf");
                 fnReleaseRow = -1;
             } else {
-                CHECK(offer_9x_selected(fn_9x_offer(row)), "9x uses its selected INF on DevicePath");
+                CHECK(offer_9x_selected(fn_9x_offer(row)) == (row != INST_FN_GAMEPAD),
+                      "9x uses its selected INF on DevicePath, but for the game pad");
                 if (row == INST_FN_SERIAL) {
                     for (k = 0; k < count; ++k) {
                         file = inst_fn_release_file(row, &envNow, k);
@@ -6293,6 +6300,42 @@ static void test_release_reuse(void)
     CHECK_EQ(copies, 4, "an older INF-only gamepad selection is staged again");
 }
 
+/* Design record 0288: a run of Setup takes no earlier game pad driver back. */
+static void test_release_gamepad_retired(void)
+{
+    char line[INST_PATH_CHARS + 128];
+    char kept[sizeof(releaseSelection[0])];
+
+    reset(1);
+    releaseFixture = 1;
+    envNow.Major = 6;
+    envNow.Minor = 0;
+    envNow.Arch = INST_ARCH_AMD64;
+    fnChoice.Tick[INST_FN_GAMEPAD] = 1;
+    api.CopyOem = release_stage_copy;
+    release_source(srcDir, INST_FN_GAMEPAD);
+    fn_install_row(INST_FN_GAMEPAD);
+    inst_copy(kept, releaseSelection[INST_FN_GAMEPAD], sizeof(kept));
+    journalValues = 1;
+
+    fnChoice.Tick[INST_FN_GAMEPAD] = 0;
+    fn_install_row(INST_FN_GAMEPAD);
+    CHECK(kept[0] && inst_eq(releaseSelection[INST_FN_GAMEPAD], kept),
+          "an unticked game pad row keeps the earlier package");
+    fnChoice.Tick[INST_FN_GAMEPAD] = 1;
+    envNow.Minor = 1;
+    fn_install_row(INST_FN_GAMEPAD);
+    CHECK(inst_eq(releaseSelection[INST_FN_GAMEPAD], kept),
+          "a Windows the row does not serve keeps the earlier package");
+
+    envNow.Minor = 0;
+    fnReady = 1;
+    fnHad[INST_FN_GAMEPAD] = 1;
+    fnMissing[INST_FN_GAMEPAD] = 1;
+    CHECK(!inst_eng_fn_line(INST_FN_GAMEPAD, NULL, line, sizeof(line)),
+          "a package without the game pad driver shows no line for it");
+}
+
 static void test_release_hash_failure(void)
 {
     char sys[INST_PATH_CHARS];
@@ -6536,8 +6579,8 @@ static void test_release_upgrade(void)
         }
         fn_install_row(INST_FN_GAMEPAD);
         if (keep == 2) {
-            CHECK(!releaseSelection[INST_FN_GAMEPAD][0] && strstr(output, "rdcupad: removed."),
-                  "untick exercises a successful withdrawal before checking media");
+            CHECK(releaseSelection[INST_FN_GAMEPAD][0] && !strstr(output, "rdcupad: removed."),
+                  "an unticked game pad row is not withdrawn by a run of Setup");
         }
         CHECK(file_state("C:\\LEGACY\\1BB14B62\\RDCUINST.LST") &&
               file_state(otherList) == (keep != 0) &&
@@ -8663,7 +8706,7 @@ static void test_serial_port_file(void)
     static const char media[] = "C:\\RDC\\USBDRV\\98-ME\\rdcusrpd.vxd";
     static const char source[] = "C:\\PKG\\USBDRV\\serial\\98-me\\rdcusrpd.vxd";
     static const char *const owned[] = { FN_SERIAL_PORT_SHA256, FN_SERIAL_PORT_PREVIOUS_SHA256,
-                                         FN_SERIAL_PORT_0200_SHA256 };
+                                         FN_SERIAL_PORT_0200_SHA256, FN_SERIAL_PORT_0210_SHA256 };
     char what[80];
     int i;
 
@@ -8704,8 +8747,14 @@ static void test_serial_port_file(void)
           inst_eq(FN_SERIAL_INF_0200_SHA256,
                   "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"),
           "release 0.2.0.0's digests, as its MANIFEST has them");
+    CHECK(inst_eq(FN_SERIAL_PORT_0210_SHA256,
+                  "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127") &&
+          inst_eq(FN_SERIAL_INF_0210_SHA256,
+                  "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"),
+          "release 0.2.1.0's digests, as its MANIFEST has them");
     CHECK(serial_inf_shipped(FN_SERIAL_INF_SHA256) && serial_inf_shipped(FN_SERIAL_INF_PREVIOUS_SHA256) &&
-          serial_inf_shipped(FN_SERIAL_INF_0200_SHA256) && !serial_inf_shipped(oldHash),
+          serial_inf_shipped(FN_SERIAL_INF_0200_SHA256) && serial_inf_shipped(FN_SERIAL_INF_0210_SHA256) &&
+          !serial_inf_shipped(oldHash),
           "the serial INF of every release that shipped it is recognized");
     reset(0);
     fx_add(path, FN_SERIAL_PORT_SHA256);
@@ -10378,8 +10427,9 @@ static void test_copy_all(void)
         { 4, "floppy", "rdcuflpn.inf" }, { 2, "ptp", "rdcuptpm.inf" },
         { 1, "printer", "rdcuprn.inf" }, { 1, "printer", "rdcuprn.sys" },
         { 1, "printer", "rdcuprmn.dll" }, { 2, "printer", "rdcuprnm.inf" },
-        { 3, "gamepad", "rdcupad9.inf" }, { 4, "gamepad", "rdcupadx.inf" },
-        { 7, "gamepad", "rdcupad.sys" }, { 7, "midi", "rdcumidi.inf" },
+        /* Leftover game pad files are copied nowhere (design record 0288). */
+        { 0, "gamepad", "rdcupad9.inf" }, { 0, "gamepad", "rdcupadx.inf" },
+        { 0, "gamepad", "rdcupad.sys" }, { 7, "midi", "rdcumidi.inf" },
         { 7, "midi", "rdcumidi.sys" }, { 7, "serial", "rdcuser.sys" },
         { 3, "serial", "rdcuser9.inf" }, { 3, "serial", "rdcusrpd.vxd" },
         { 4, "serial", "rdcuser2.inf" }, { 4, "serial", "rdcuserc.inf" },
@@ -11071,7 +11121,7 @@ static void test_w95_pfw_mailbox(void)
     w95PfwFacts.Dest = INST_VF_FILE;
     w95PfwFacts.Entry = INST_VE_ABSENT;
     w95PfwRegistered = 1;
-    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_FAILED,
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1, 0), INST_EXIT_FAILED,
              "an older registered VxD without the queued upgrade blocks networking");
 
     flagFailed = 0;
@@ -11079,7 +11129,7 @@ static void test_w95_pfw_mailbox(void)
     w95PfwFacts.Entry = INST_VE_EXACT;
     w95PfwFacts.Tmp = INST_VF_PENDING;
     w95PfwFacts.PkgIsPending = 1;
-    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_RESTART,
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1, 0), INST_EXIT_RESTART,
              "a registered old VxD with the package upgrade queued allows networking");
 
     flagRestart = 0;
@@ -11087,10 +11137,10 @@ static void test_w95_pfw_mailbox(void)
     w95PfwFacts.Tmp = INST_VF_ABSENT;
     w95PfwFacts.PkgIsPending = 0;
     w95PfwFacts.PkgIsFile = 1;
-    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_DONE,
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1, 0), INST_EXIT_DONE,
              "the registered package VxD already in SYSTEM allows networking");
     w95PfwRegistered = 0;
-    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1), INST_EXIT_FAILED,
+    CHECK_EQ(w95_pfw_run(INST_VSD_SELECTED, 1, 0), INST_EXIT_FAILED,
              "the package VxD without static registration blocks networking");
 }
 
@@ -17811,6 +17861,7 @@ int main(void)
     test_nt_audio_midi_carry();
     test_nt_midi_oem_reuse();
     test_release_reuse();
+    test_release_gamepad_retired();
     test_release_hash_failure();
     test_release_withdrawal();
     test_release_media_bounds();

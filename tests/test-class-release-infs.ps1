@@ -8,7 +8,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo "scripts\driverver.ps1")
 $files = Get-ClassReleaseFiles $script:ClassReleasePin
 $manifest = Get-ClassReleaseInfHashes $files
-if ($manifest.Count -ne 35) { throw "Expected 35 pinned release INF references, found $($manifest.Count)" }
+if ($manifest.Count -ne 31) { throw "Expected 31 pinned release INF references, found $($manifest.Count)" }
 
 $root = Join-Path (Resolve-Path -LiteralPath $WorkDir).Path ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $root | Out-Null

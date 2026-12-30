@@ -1532,6 +1532,9 @@ function Test-OfferTree([string]$Pkg) {
                 $path = $row.Fam[$i]
                 if ($path -notlike 'USBDRV\*') { continue }
                 $rel = $path.Replace('\', '/')
+                # Setup still knows an earlier release's game pad files; no
+                # package carries one (design record 0288).
+                if ($rel -clike 'USBDRV/gamepad/*') { continue }
                 if ((Split-Path -Leaf (Split-Path -Parent $path)) -ne $offerFamilies[$i] -or
                     -not $declared.ContainsKey($rel)) {
                     Fail "instPkgFiles names $rel for $($offerFamilies[$i]), but the package declares no such offer for that family"

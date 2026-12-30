@@ -64,7 +64,7 @@ typedef struct INST_W95_OPS {
     void (*Changed)(void);
     /* Validate the package VxD, or run its owned-file transaction. */
     int (*PfwRead)(const char *packageRoot, int *present);
-    int (*PfwRun)(int mode, int needMailbox);
+    int (*PfwRun)(int mode, int needMailbox, int decodeOnly);
     const INST_OPTS *Opts;
     const char *SelfName;   /* the program's own file name               */
     const char *Version;    /* the package's version, a.b.c.d            */

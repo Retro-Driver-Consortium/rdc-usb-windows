@@ -322,12 +322,10 @@ function Test-WwInf {
             }
         }
         $ids = Get-ModelIds $s
-        if ($ids.Count -ne 2 -or $ids["RDCUMS\GENDISK"] -ne "child" -or
-            $ids["RDCUMS\GENCDROM"] -ne "nodriver") {
-            $errs.Add("the Windows 95 storage-unit INF must bind the disk to [Child] and the CD to [NoDriver]")
-        }
-        if (-not $s.ContainsKey("nodriver") -or $s["nodriver"].Count -ne 0) {
-            $errs.Add("[NoDriver] must be present and empty")
+        if ($ids.Count -ne 3 -or $ids["RDCUMS\GENDISK"] -ne "child" -or
+            $ids["RDCUMS\GENCDROM2"] -ne "child" -or
+            $ids["RDCUMS\GENCDROM"] -ne "child") {
+            $errs.Add("the Windows 95 storage-unit INF must bind the disk and the CD to [Child]")
         }
         if ((@(Get-Values $s "child" "AddReg") -join ",") -ine "Child.AddReg" -or
             "HKR,,DevLoader,,*IOS" -notin $s["child.addreg"] -or

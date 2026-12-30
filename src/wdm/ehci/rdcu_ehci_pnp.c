@@ -58,18 +58,23 @@ NTSYSAPI NTSTATUS NTAPI ZwWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, 
    section 7). Since design record 0023, section 3.2 (question 660), it is a
    gate, still named CoreMutex in the comments that say who holds it: its
    state (RDCU_EHCI_CGATE) under the spin lock CoreGate, and a
-   synchronization event, CoreWake, that each release sets. A thread waits
+   synchronization event for each waiting thread, on its stack, of which
+   each release sets the first one's (design record 0291). A thread waits
    for the gate (CoreEnter); a DPC only tries it (CoreTry), and a try that
    finds it held leaves a mark, so that the release queues PollDpc to make
    the poll the DPC could not. Every caller of RdcuEhciPollAll holds it.
    CoreOwner is the thread holding it, NULL while a DPC does, so a thread
    that holds it runs the device layer's work at once (WdmRunInWorker)
    instead of waiting on itself. CoreGate is innermost: nothing is called
-   under it. */
+   under it but KeSetEvent. A waiter takes CoreGate again before its record
+   goes, so an event set under it is still there. */
 static KSPIN_LOCK CoreGate;
 static RDCU_EHCI_CGATE CoreState;
 static BOOLEAN CoreHoldLogged; /* under CoreGate */
-static KEVENT CoreWake;
+typedef struct _CORE_WAITER {
+    RDCU_EHCI_CWAITER W;    /* first: the queue's pointer is the record's */
+    KEVENT Wake;
+} CORE_WAITER;
 static PKTHREAD volatile CoreOwner;
 /* The poll DPC queued by a release that found a DPC's mark (record 0023,
    section 5): one for the image. PollClosed is set at the unload, after
@@ -161,11 +166,44 @@ static BOOLEAN PollQueue(void)
     return PollClosed == 0 && KeInsertQueueDpc(&PollDpc, NULL, NULL);
 }
 
-/* The release of the gate by a thread or a DPC: the wake set after the
-   gate is free, so a waiter that found it held and has not yet waited
-   finds the event set, and the poll DPC queued when a DPC's try was
-   missed while it was held. IRQL: <= DISPATCH_LEVEL; the gate held,
-   released. */
+/* The priority a woken waiter gains until it has run (KeSetEvent). A gate
+   kept for it is of no use to anyone while a busy program keeps it from
+   running; as much as a sound driver gives. */
+#define CORE_WAKE_BOOST 8
+
+/* The first waiter's wake, where R asks for it. IRQL: DISPATCH_LEVEL;
+   CoreGate held. */
+static void CoreWakeFirst(int R)
+{
+    if (R & RDCU_EHCI_CGATE_WAKE) {
+        (void)KeSetEvent(&((CORE_WAITER *)CoreState.First)->Wake, CORE_WAKE_BOOST, FALSE);
+    }
+}
+
+/* The timer's look at the first waiter. Answers whether a thread waits, so
+   that the timer keeps its pace for it. IRQL: DISPATCH_LEVEL; no lock
+   held. */
+static BOOLEAN CoreTick(void)
+{
+    KIRQL irql;
+    BOOLEAN waits;
+    int r;
+
+    KeAcquireSpinLock(&CoreGate, &irql);
+    r = RdcuEhciCoreGateTick(&CoreState);
+    CoreWakeFirst(r);
+    waits = (BOOLEAN)(CoreState.First != NULL);
+    KeReleaseSpinLock(&CoreGate, irql);
+    if (r & RDCU_EHCI_CGATE_QUEUE) {
+        (void)PollQueue();
+    }
+    return waits;
+}
+
+/* The release of the gate by a thread or a DPC: the first waiter woken
+   with the gate free, so one that queued and has not yet waited finds its
+   event set, and the poll DPC queued when a DPC's try was missed. IRQL:
+   <= DISPATCH_LEVEL; the gate held, released. */
 static void CoreRelease(void)
 {
     KIRQL irql;
@@ -173,10 +211,8 @@ static void CoreRelease(void)
 
     KeAcquireSpinLock(&CoreGate, &irql);
     r = RdcuEhciCoreGateLeave(&CoreState);
+    CoreWakeFirst(r);
     KeReleaseSpinLock(&CoreGate, irql);
-    if (r & RDCU_EHCI_CGATE_WAKE) {
-        (void)KeSetEvent(&CoreWake, 0, FALSE);
-    }
     if (r & RDCU_EHCI_CGATE_QUEUE) {
         (void)PollQueue();
     }
@@ -186,27 +222,62 @@ enum { CorePass, CoreRequest, CoreRundown };
 
 /* IRQL: PASSIVE_LEVEL; CoreMutex not held. The result is TRUE with
    ownership, or FALSE without it. CoreRundown preserves the existing
-   wait for paths that cannot release their objects before taking it. */
+   wait for paths that cannot release their objects before taking it. A
+   thread that must wait keeps its place in the queue across waits that end
+   early, and leaves the queue before it answers FALSE. */
 static BOOLEAN CoreEnter(unsigned int Caller)
 {
     unsigned int limit = Caller == CoreRequest ? 600000U : 100U;
     KIRQL irql;
     LARGE_INTEGER due;
     unsigned int unsatisfied = 0;
+    CORE_WAITER me;
+    unsigned int turns = 0;
     int r;
 
+    me.W.Queued = 0;
+    KeInitializeEvent(&me.Wake, SynchronizationEvent, FALSE);
     for (;;) {
+        BOOLEAN log = FALSE;
+        BOOLEAN stop = FALSE;
+        int owed = 0;
+
         KeAcquireSpinLock(&CoreGate, &irql);
-        r = RdcuEhciCoreGateEnter(&CoreState);
+        r = RdcuEhciCoreGateEnter(&CoreState, &me.W);
         if (r == RDCU_EHCI_CGATE_TAKEN) {
             CoreHoldLogged = FALSE;
+        } else if (CoreState.Turns != turns) {
+            /* the limit is for one hold: the queue moves */
+            turns = CoreState.Turns;
+            unsatisfied = 0;
+        } else if (unsatisfied == limit) {
+            /* tried once more after the last delay, under this lock */
+            log = CoreState.Held && !CoreHoldLogged;
+            if (log) {
+                CoreHoldLogged = TRUE;
+            }
+            /* A lifetime transition still needs ownership. */
+            stop = Caller != CoreRundown;
+            if (stop) {
+                owed = RdcuEhciCoreGateGiveUp(&CoreState, &me.W);
+                CoreWakeFirst(owed);
+            }
         }
         KeReleaseSpinLock(&CoreGate, irql);
         if (r == RDCU_EHCI_CGATE_TAKEN) {
             break;
         }
+        if (log) {
+            UsbLog(LOG_ERR, "core gate: %u unsatisfied waits\n", unsatisfied);
+        }
+        if (stop) {
+            if (owed & RDCU_EHCI_CGATE_QUEUE) {
+                (void)PollQueue();
+            }
+            return FALSE;
+        }
         if (unsatisfied < limit &&
-            KeWaitForSingleObject(&CoreWake, Executive, KernelMode, FALSE,
+            KeWaitForSingleObject(&me.Wake, Executive, KernelMode, FALSE,
                                   NULL) == STATUS_SUCCESS) {
             unsatisfied = 0;
             continue;
@@ -214,22 +285,8 @@ static BOOLEAN CoreEnter(unsigned int Caller)
         /* NTKERN can return immediately while the owner is still in. */
         due.QuadPart = -10000L;
         (void)KeDelayExecutionThread(KernelMode, FALSE, &due);
-        if (unsatisfied < limit && ++unsatisfied == limit) {
-            BOOLEAN log;
-
-            KeAcquireSpinLock(&CoreGate, &irql);
-            log = CoreState.Held && !CoreHoldLogged;
-            if (log) {
-                CoreHoldLogged = TRUE;
-            }
-            KeReleaseSpinLock(&CoreGate, irql);
-            if (log) {
-                UsbLog(LOG_ERR, "core gate: %u unsatisfied waits\n", unsatisfied);
-            }
-            if (Caller != CoreRundown) {
-                return FALSE;
-            }
-            /* The lifetime transition still needs ownership. */
+        if (unsatisfied < limit) {
+            unsatisfied++;
         }
     }
     CoreOwner = KeGetCurrentThread();
@@ -244,8 +301,9 @@ static void CoreLeave(void)
 }
 
 /* A DPC's try of the gate: TRUE when it is now held by the DPC (CoreOwner
-   left NULL), FALSE when another holds it, the mark left for that one's
-   release. IRQL: DISPATCH_LEVEL; no lock held. */
+   left NULL), FALSE when another holds it or it is kept for the first
+   waiter, the mark left for that one's release. IRQL: DISPATCH_LEVEL; no
+   lock held. */
 static BOOLEAN CoreTry(void)
 {
     KIRQL irql;
@@ -613,11 +671,11 @@ static volatile LONG PollTimerClosing;
 static KEVENT PollTimerEnded;
 
 /* IRQL: <= DISPATCH_LEVEL; no lock held. */
-static void PollTimerArm(void)
+static void PollTimerArm(BOOLEAN Waits)
 {
     LARGE_INTEGER due;
 
-    due.QuadPart = -(LONGLONG)(RdcuEhciQuietPace(QuietDeferral != 0, POLL_PERIOD_MS) * 10000UL);
+    due.QuadPart = -(LONGLONG)(RdcuEhciQuietPace(QuietDeferral != 0 && !Waits, POLL_PERIOD_MS) * 10000UL);
     (void)KeSetTimer(&PollTimer, due, &PollTimerDpc);
 }
 
@@ -625,6 +683,7 @@ static void PollTimerArm(void)
 static VOID NTAPI PollTimerRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
 {
     ULONG passAt;
+    BOOLEAN waits;
 
     (void)Dpc;
     (void)Context;
@@ -634,6 +693,7 @@ static VOID NTAPI PollTimerRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID A
         (void)KeSetEvent(&PollTimerEnded, 0, FALSE);
         return;
     }
+    waits = CoreTick();
     /* the worker's stamp read before the clock, so that on more than one
        processor a stamp written after the clock was read cannot be newer
        than it and wrap the age */
@@ -641,7 +701,7 @@ static VOID NTAPI PollTimerRoutine(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID A
     if (RdcuEhciTimerPolls(OsTimeMs(), passAt, POLL_STALL_MS)) {
         DpcPoll(TRUE);
     }
-    PollTimerArm();
+    PollTimerArm(waits);
 }
 
 /* Armed at DriverEntry, once the worker exists. On 2000 and XP the image
@@ -663,7 +723,7 @@ static void PollStart(void)
     KeInitializeTimer(&PollTimer);
     KeInitializeDpc(&PollTimerDpc, PollTimerRoutine, NULL);
     PollTimerArmed = TRUE;
-    PollTimerArm();
+    PollTimerArm(FALSE);
 }
 
 #if defined(RDCU_EHCI_FLAVOUR_QEMU)
@@ -1188,11 +1248,11 @@ static BOOLEAN CoreAdd(PRDCU_EHCI_EXT Fdo)
             const char *probeType = type == RDCU_EHCI_HC_OHCI ? "OHCI" : "EHCI";
 
             UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x do not answer as %s registers (%08x); "
-                   "not written, not started: the range may be system memory\n", bus, dev, fn, Fdo->MmioRaw,
+                   "not written, not started: the range may be another device's or system memory\n", bus, dev, fn, Fdo->MmioRaw,
                    probeType, probe);
             MmUnmapIoSpace(h->Window, h->WindowLen);
             ExFreePool(h);
-            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_CAPS, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, probe,
+            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_WINDOW, (ULONG)STATUS_DEVICE_CONFIGURATION_ERROR, probe,
                                   ExtWindow(Fdo, &win));
             return FALSE;
         }
@@ -4008,7 +4068,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     OnNt = (side == RDCU_EHCI_PLAT_NT) ? TRUE : FALSE;
     QuietDeferral = (side == RDCU_EHCI_PLAT_VMM) ? 1 : 0;
     KeInitializeSpinLock(&CoreGate);
-    KeInitializeEvent(&CoreWake, SynchronizationEvent, FALSE);
     KeInitializeEvent(&WorkerExited, NotificationEvent, FALSE);
     /* the system's own cancelled status: 0xC0010000 on 2000 and XP (the
        NT kernel), 0x00010000 on 98 SE and ME (rdcu_ehci_usbdi.h) */

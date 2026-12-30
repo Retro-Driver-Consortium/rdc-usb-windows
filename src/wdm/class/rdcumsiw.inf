@@ -23,11 +23,8 @@ HKR,,Icon,,-9
 
 [Models]
 %Disk%=Child,RDCUMS\GenDisk
-%CdRom%=NoDriver,RDCUMS\GenCdRom
-
-; No DevLoader, no PortDriver, no file: the device is installed and left
-; without a driver.
-[NoDriver]
+%CdRom%=Child,RDCUMS\GenCdRom2
+%CdRom%=Child,RDCUMS\GenCdRom
 
 [Child]
 AddReg=Child.AddReg

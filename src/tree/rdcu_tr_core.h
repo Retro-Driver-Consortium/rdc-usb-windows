@@ -920,9 +920,13 @@ int tr_usb_recheck(const char *parentNow, const char *parentThen,
  * its drive letters ("F:", "F:, G:"), or its name when it has none.
  * NT: CM_Request_Device_EjectA's answer, its veto type and veto name;
  * vetoInSet 1 when the veto name is a devnode of the device's own set (a
- * volume refusing for an open file or folder, as XP reports it). */
+ * volume refusing for an open file or folder, as XP reports it).
+ * major is the system's; disk 1 for a device with a disk. Before NT 5.0 a
+ * driver's refusal has no name and no cause, and the storage driver also
+ * refuses where data could not be saved: a disk's text names both. */
 int tr_usb_answer_nt(TR_U32 cr, TR_U32 vetoType, const char *vetoName,
-                     int vetoInSet, const char *what, char *out, size_t cap);
+                     int vetoInSet, const char *what, TR_U32 major, int disk,
+                     char *out, size_t cap);
 
 /* CM_Request_Device_EjectA's answer as the outcome tables read it: Windows
  * XP answers a vetoed request CR_SUCCESS with the veto type set (read on
@@ -930,9 +934,21 @@ int tr_usb_answer_nt(TR_U32 cr, TR_U32 vetoType, const char *vetoName,
  * success into CR_REMOVE_VETOED. The caller sets the type to 0 first. */
 TR_U32 tr_eject_cr(TR_U32 cr, TR_U32 vetoType);
 
+/* A driver's device whose open failed: the access to ask for next, or 0
+ * for no further try. `asked` is the access that failed (0 at first) and
+ * err its GetLastError. The Tree's requests need no access. On NT before
+ * 5.0 rdcuxhci.sys' hubs answer an open that asks for none "not
+ * supported"; 98 SE and ME may want a mask. */
+#define TR_ACC_READ             0x80000000UL    /* GENERIC_READ           */
+#define TR_ACC_READ_WRITE       0xC0000000UL    /* and GENERIC_WRITE      */
+#define TR_ERR_NOT_SUPPORTED    50UL            /* ERROR_NOT_SUPPORTED    */
+TR_U32 tr_door_next(int nt, TR_U32 major, TR_U32 asked, TR_U32 err);
+
 /* 98 SE and ME: CM_Query_Remove_SubTree's answer. CR_REMOVE_VETOED names
- * no cause, so the text claims none. */
-int tr_usb_answer9x(TR_U32 cr, const char *what, char *out, size_t cap);
+ * no cause, so the text claims none; a disk's names both causes, a file
+ * open and data that could not be saved. */
+int tr_usb_answer9x(TR_U32 cr, const char *what, int disk, char *out,
+                    size_t cap);
 
 /* Text for a console: every line longer than width broken at the last
  * space before it (a word longer than the line is cut, between characters

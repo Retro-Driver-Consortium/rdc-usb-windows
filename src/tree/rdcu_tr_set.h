@@ -53,7 +53,8 @@
 #define TRS_EFF_LIST        0   /* a value of Accept, else AbsentDef        */
 #define TRS_EFF_NONZERO     1   /* any value but 0 is 1                     */
 #define TRS_EFF_ONE         2   /* only 1 is on; anything else is 0         */
-#define TRS_EFF_RANGE       3   /* in Lo to Hi (and its step), else AbsentDef */
+#define TRS_EFF_RANGE       3   /* in Lo to Hi (and its step), else AbsentDef,
+                                 or Accept where the row has one         */
 #define TRS_EFF_CLAMP       4   /* held to the nearer of Lo and Hi          */
 #define TRS_EFF_ZERODEF     5   /* 0 is AbsentDef, above Hi is Hi           */
 #define TRS_EFF_HIGH        6   /* above Hi is Hi                            */

@@ -501,6 +501,8 @@ const char *tr_sfr_step_words(TR_U32 step)
         return "the controller's initialisation failed";
     case RDCU_SFR_STEP_OTHER:
         return "another step of the start failed";
+    case RDCU_SFR_STEP_WINDOW:
+        return "the registers at the address Windows gave are not the controller's";
     default:
         return NULL;
     }
@@ -897,6 +899,10 @@ void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
                           (unsigned long)s->Detail);
             }
         }
+        break;
+    case RDCU_SFR_STEP_WINDOW:
+        tr_printf(t, "  Detail:        read %08lX there; nothing was written\n",
+                  (unsigned long)s->Detail);
         break;
     case RDCU_SFR_STEP_MAP:
         if (xhci && s->Detail == RDCU_SFR_AT_BAR_HIGH) {

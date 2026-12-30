@@ -5078,6 +5078,11 @@ static void summary_fill(HWND dlg)
                 tb_add(&t, line);
             }
         }
+        if (!toolsOnly && inst_eng_vmd_plan() != NULL) {
+            _snprintf(line, sizeof(line) - 1, "- %s\n", inst_eng_vmd_plan());
+            line[sizeof(line) - 1] = '\0';
+            tb_add(&t, line);
+        }
         if (tbChoice && netShown) {
             const char *nl = inst_eng_net_plan();
             if (nl != NULL) {

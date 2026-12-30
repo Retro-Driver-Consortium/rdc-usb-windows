@@ -129,6 +129,7 @@ typedef char RdcuSfrSizeCheck[(RDCU_SFR_BYTES <= RDCU_SFR_MAX_BYTES) ? 1 : -1];
  *                DETAIL2 its InitStatus; rdcuehci: DETAIL the driver's
  *                start answer
  *   RES_NO_MEMORY rdcuehci: DETAIL its window pick (RDCU_EHCI_PICK_*)
+ *   WINDOW       rdcuehci: DETAIL the value refused there
  *   MAP          xHCI DETAIL RDCU_SFR_AT_BAR_HIGH for an unreachable BAR
  *   OTHER        DETAIL where (RDCU_SFR_AT_*); for BRIDGE, DETAIL2 has
  *                the packed BDF in 31:16 and PCI Command in 15:0
@@ -150,7 +151,9 @@ typedef char RdcuSfrSizeCheck[(RDCU_SFR_BYTES <= RDCU_SFR_MAX_BYTES) ? 1 : -1];
 #define RDCU_SFR_STEP_CONTROLLER    13UL  /* another step of the
                                              controller's initialisation  */
 #define RDCU_SFR_STEP_OTHER         14UL
-#define RDCU_SFR_STEP_LAST          14UL
+#define RDCU_SFR_STEP_WINDOW        15UL  /* other registers, or RAM, at the
+                                             address Windows gave         */
+#define RDCU_SFR_STEP_LAST          15UL
 
 /* Host refusal details. */
 #define RDCU_SFR_AT_UNKNOWN         0UL
@@ -321,6 +324,7 @@ typedef char RdcuSfrSizeCheck[(RDCU_SFR_BYTES <= RDCU_SFR_MAX_BYTES) ? 1 : -1];
      : (s) == RDCU_SFR_STEP_HALT_RESET  ? "halt or reset"                 \
      : (s) == RDCU_SFR_STEP_CAPS        ? "capabilities or version"       \
      : (s) == RDCU_SFR_STEP_CONTROLLER  ? "controller initialisation"     \
+     : (s) == RDCU_SFR_STEP_WINDOW      ? "not the controller's registers" \
                                         : "other")
 
 /*

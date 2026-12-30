@@ -5,11 +5,12 @@
  * bridges, and logs any xHCI controller whose register BAR lies above
  * 4 GB (design record 0017, section 3.5).
  *
- * Sys_Critical_Init: the step (rdcu_pfw_scan.c's PfwRun), interrupts
- * disabled, then the interrupt-line pass (PfwLines, section 12.10), its
- * switch RdcUsbPfwNhiLine read first with VMM's _RegOpenKey,
- * _RegQueryValueEx and _RegCloseKey, and the version read with
- * Get_VMM_Version. These are the only VMM services this message calls.
+ * Sys_Critical_Init, interrupts disabled: RdcUsbPfwDecodeOnly read; where
+ * it is 1 the decode pass alone (PfwDecode, design record 0290), else the
+ * step (rdcu_pfw_scan.c's PfwRun), the decode pass, and the interrupt-line
+ * pass (PfwLines, section 12.10), its switch RdcUsbPfwNhiLine read first.
+ * VMM's _RegOpenKey, _RegQueryValueEx, _RegCloseKey and Get_VMM_Version
+ * are the only VMM services this message calls.
  * Device_Init: the result written once to the registry (section 6),
  * the pass's part of it, RdcUsbPfwLines and RdcUsbPfwLineSwitch, included.
  * Every other message: nothing. The VxD returns success to VMM in every
@@ -137,6 +138,11 @@ void PfwTrace(void)
             PfwRes.Switch.QueryRc, PfwRes.Switch.Type);
     PfwLine("switch length/raw/setting", PfwRes.Switch.Length,
             PfwRes.Switch.Raw, PfwRes.Switch.Setting);
+    for (i = 0; i < PfwRes.NDec; i++) {
+        PfwLine("decode bus/devfn/outcome", PfwRes.Dec[i].Bus,
+                PfwRes.Dec[i].DevFn, PfwRes.Dec[i].Outcome);
+        PfwLine(" decode bar", PfwRes.Dec[i].Bar, 0, 0);
+    }
     for (i = 0; i < PfwRes.NLines; i++) {
         PfwLine("line bus/devfn/role", PfwRes.Lines[i].Bus,
                 PfwRes.Lines[i].DevFn, PfwRes.Lines[i].Role);
@@ -207,6 +213,8 @@ void PfwLog(void)
     PfwBinary(key, "RdcUsbPfwLines", PfwRes.Lines,
               PfwRes.NLines * sizeof(PFW_LINE_REC));
     PfwBinary(key, "RdcUsbPfwLineSwitch", &PfwRes.Switch, sizeof(PFW_SWITCH));
+    PfwBinary(key, "RdcUsbPfwDecode", PfwRes.Dec,
+              PfwRes.NDec * sizeof(PFW_DEC_REC));
     for (n = 0; PfwStamp[n] != 0; n++) {
         ;
     }
@@ -219,33 +227,40 @@ void PfwLog(void)
     PFW_LINE("log rc/result/closed", PfwLogRc, PfwRes.Result, PfwRes.Closed);
 }
 
-/* Record 32 section 12.10 step 1: RdcUsbPfwNhiLine from the VxD's own key,
- * every result code kept for the log; PfwSwitchSetting decides. */
-void PfwReadSwitch(void)
+/* The dword `name` from the VxD's own key, every result code kept. */
+void PfwReadValue(const char *name, PFW_SWITCH *s)
 {
     PFW_U32 key;
     PFW_U32 type;
     PFW_U32 bytes;
     PFW_U32 raw;
-    PFW_U32 rc;
 
     key = 0;
     type = 0;
     bytes = 4;
     raw = 0;
-    rc = PfwRegOpenKey(PFW_HKEY_LOCAL_MACHINE,
+    s->QueryRc = 0;
+    s->Type = 0;
+    s->Length = 0;
+    s->Raw = 0;
+    s->OpenRc = PfwRegOpenKey(PFW_HKEY_LOCAL_MACHINE,
                        "System\\CurrentControlSet\\Services\\VxD\\RDCUPFW",
                        &key);
-    PfwRes.Switch.OpenRc = rc;
-    if (rc == 0) {
+    if (s->OpenRc == 0) {
         /* The reserved argument NULL, as the DDK's own callers pass it. */
-        PfwRes.Switch.QueryRc = PfwRegQueryValueEx(key, "RdcUsbPfwNhiLine",
-                                                   0, &type, &raw, &bytes);
+        s->QueryRc = PfwRegQueryValueEx(key, name, 0, &type, &raw, &bytes);
         PfwRegCloseKey(key);
-        PfwRes.Switch.Type = type;
-        PfwRes.Switch.Length = bytes;
-        PfwRes.Switch.Raw = raw;
+        s->Type = type;
+        s->Length = bytes;
+        s->Raw = raw;
     }
+}
+
+/* Record 32 section 12.10 step 1: RdcUsbPfwNhiLine; PfwSwitchSetting
+ * decides. */
+void PfwReadSwitch(void)
+{
+    PfwReadValue("RdcUsbPfwNhiLine", &PfwRes.Switch);
     PfwRes.Switch.Setting = PfwSwitchSetting(PfwRes.Switch.OpenRc,
                                              PfwRes.Switch.QueryRc,
                                              PfwRes.Switch.Type,
@@ -262,14 +277,22 @@ int PfwCtrl(PFW_U32 msg)
 {
     if (msg == PFW_SYS_CRITICAL_INIT) {
         PFW_U32 vmmVersion;
+        PFW_SWITCH only;
 
         PFW_LINE("sys_critical_init order", PFW_INIT_ORDER, 0, 0);
         PfwMboxPublish(&RDCUPFW_DDB, &PfwMailbox);
         vmmVersion = PfwGetVmmVersion() & 0xFFFFUL;
         PFW_LINE("vmm version", vmmVersion, 0, 0);
-        PfwRun(&PfwRes);
-        PfwReadSwitch();
-        PfwLines(&PfwRes, vmmVersion);
+        PfwReadValue("RdcUsbPfwDecodeOnly", &only);
+        if (PfwDecodeOnly(&only)) {
+            PfwRes.Result |= PFW_RES_DECODE_ONLY;
+            PfwDecode(&PfwRes);
+        } else {
+            PfwRun(&PfwRes);
+            PfwDecode(&PfwRes);
+            PfwReadSwitch();
+            PfwLines(&PfwRes, vmmVersion);
+        }
         PFW_TRACE();
     } else if (msg == PFW_DEVICE_INIT) {
         PFW_LINE("device_init", 0, 0, 0);

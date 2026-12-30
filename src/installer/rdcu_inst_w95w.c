@@ -1741,12 +1741,65 @@ static int pfw_mode95(int needMailbox)
                          !ops->Opts->NoPfw);
 }
 
+/* The mode the run acts by (inst_pfw_usb_mode; design record 0290): a USB
+ * controller this run installs, or one this project's driver has. The
+ * plan's box stays the Thunderbolt support's. */
+static int pfw_run_mode95(void)
+{
+    int usbIn = 0;
+    int i;
+
+    for (i = 0; i < nCtl; i++) {
+        usbIn |= ctls[i].Ctrl.Type != W95_T_CM &&
+                 (ctls[i].Install || ctls[i].Ctrl.Owner == STK_O_OURS);
+    }
+    return inst_pfw_usb_mode(pfwMode, INST_PFW_SYS_9X, pfwPresent,
+                             ops->Opts->NoPfw, usbIn);
+}
+
+/* 1 when that VxD is to run its decode pass alone. */
+static int pfw_decode_only95(void)
+{
+    char path[W95_PATH];
+    int tb;
+    int i;
+
+    /* Its image is there while its controller is not. */
+    join(path, sizeof(path), winDir, "SYSTEM32\\DRIVERS\\rdcucm.sys");
+    tb = file_state(path) != 0;
+    for (i = 0; i < nCtl; i++) {
+        tb |= ctls[i].Ctrl.Type == W95_T_CM &&
+              (ctls[i].Install || ctls[i].Ctrl.Owner == STK_O_OURS);
+    }
+    return inst_pfw_decode_only(pfwMode, pfw_run_mode95(), tb);
+}
+
+/* A run with nothing to install, remove or record: it ends with nothing
+ * changed, RDCUPFW.VXD too. */
+static int nothing_to_do(void)
+{
+    return planned == 0 && !audioSelected && !gbAny &&
+           !retired_net_recorded() && !nativeNet.Value && !nativeNet.Write &&
+           !cm_stage_only() && !serial_owed() && !hid_owed() &&
+           pfwMode != INST_VSD_SELECTED && pfwMode != INST_VSD_DESELECTED &&
+           !ops->Opts->NoTbNet;
+}
+
 static void pfw_plan(void)
 {
     if (pfwMode == INST_VSD_SELECTED) {
         say("  [x] Find controllers and devices above 4 GB (RDCUPFW.VXD)\n");
     } else if (pfwMode == INST_VSD_DESELECTED) {
         say("  [ ] Find controllers and devices above 4 GB (RDCUPFW.VXD)\n");
+    } else if (!ops->Opts->List || nothing_to_do()) {
+        return;
+    } else if (pfw_run_mode95() == INST_VSD_SELECTED) {
+        say("(/list) RDCUPFW.VXD would be installed with the USB drivers: at "
+            "each start it\nkeeps the address the BIOS gave a USB "
+            "controller.\n");
+    } else if (pfw_run_mode95() == INST_VSD_DESELECTED) {
+        say("(/list) RDCUPFW.VXD would not be installed (/nordcupfw). Setup's "
+            "own copy, if\nthere, would be removed.\n");
     }
 }
 
@@ -2258,11 +2311,7 @@ int inst_w95_ask(void)
         }
     }
     if (!audio_ask()) return INST_EXIT_REFUSED;
-    if (planned == 0 && !audioSelected &&
-        !gbAny && !retired_net_recorded() && !nativeNet.Value &&
-        !nativeNet.Write && !cm_stage_only() && !serial_owed() && !hid_owed() &&
-        pfwMode != INST_VSD_SELECTED &&
-        pfwMode != INST_VSD_DESELECTED && !ops->Opts->NoTbNet) {
+    if (nothing_to_do()) {
         if (audioAvailable && !ops->Opts->Yes && !ops->Opts->NoAudio) {
             no_work();
         }
@@ -4151,8 +4200,9 @@ int inst_w95_run(void)
             return inst_exit_code(0, failed, restart, steps);
         }
     }
-    if (failed == 0 && pfwMode == INST_VSD_SELECTED) {
-        int code = ops->PfwRun(pfwMode, pfwMailbox);
+    if (failed == 0 && pfw_run_mode95() == INST_VSD_SELECTED) {
+        int code = ops->PfwRun(INST_VSD_SELECTED, pfwMailbox,
+                               pfw_decode_only95());
 
         failed += code == INST_EXIT_FAILED;
         restart |= code == INST_EXIT_RESTART;
@@ -4223,13 +4273,13 @@ int inst_w95_run(void)
     }
     if (!failed && allOk && !steps) {
         restart |= nativeNet.Write;
-        if (pfwMode == INST_VSD_DESELECTED) {
+        if (pfw_run_mode95() == INST_VSD_DESELECTED) {
             int code;
 
             if (!net_removal_ready(0)) {
                 return net_pfw_refuse();
             }
-            code = ops->PfwRun(pfwMode, 0);
+            code = ops->PfwRun(INST_VSD_DESELECTED, 0, 0);
             failed += code == INST_EXIT_FAILED;
             restart |= code == INST_EXIT_RESTART;
             steps += code == INST_EXIT_STEPS;
@@ -4489,7 +4539,7 @@ static int uninstall_plan(int take)
             INST_MW_KEY);
     }
     if (ops->Opts->List) {
-        (void)ops->PfwRun(INST_VSD_UNINSTALL, 0);
+        (void)ops->PfwRun(INST_VSD_UNINSTALL, 0, 0);
         say("(/list: nothing will be changed.)\n");
         return INST_EXIT_DONE;
     }
@@ -4634,7 +4684,7 @@ int inst_w95_uninstall(void)
         return inst_exit_code(0, 1, restart, steps);
     }
     {
-        int code = ops->PfwRun(INST_VSD_UNINSTALL, 0);
+        int code = ops->PfwRun(INST_VSD_UNINSTALL, 0, 0);
 
         failed += code == INST_EXIT_FAILED;
         restart |= code == INST_EXIT_RESTART;

@@ -385,6 +385,9 @@ const char *inst_eng_summary_head(int writes, int other);
 /* 98 SE and ME: the run replaces rdcuas.sys (0) or xhcicm.sys (1), a
  * resident image, in SYSTEM32\DRIVERS: loaded at the next start. */
 int inst_eng_resident_plan(int cm);
+/* 98, 98 SE and ME: what a run that installs a driver does with a
+ * mouse=*vmd in SYSTEM.INI (design record 0292), or NULL. */
+const char *inst_eng_vmd_plan(void);
 
 /* XHCIPFW.VXD and XHCIPFW.SYS (design record 32 sections 8 and 11): the
  * window's box (its default, the one decision; *shown whether the page

@@ -171,7 +171,7 @@ static void ReapRetired(void);
 static UD_EP0 Ep0[RDCU_EHCI_DEV_MAX];
 static void PipeClose(UD_FUNC *F, UD_PIPE *P);        /* rdcuehci.sys */
 static void XportOf(RDCU_EHCI_DEV *Dev, BOOLEAN Whole, const XHCI_FUNC *Fn, XHCI_XPORT *Out);  /* rdcuehci.sys */
-static BOOLEAN PipeOpenAgain(RDCU_EHCI_DEV *Dev, UD_PIPE *P);
+static int PipeOpenAgain(RDCU_EHCI_DEV *Dev, UD_PIPE *P);
 static ULONG WinBuild;
 static volatile LONG Kick;              /* the worker has queued work to look at */
 /* A SELECT_CONFIGURATION in progress (design record 0016, section 15): set
@@ -1222,7 +1222,7 @@ static NTSTATUS OpenIface(UD_FUNC *F, PUSBD_INTERFACE_INFORMATION Info)
         p->Addr = d[2];
         p->Type = (UCHAR)(d[3] & 3);
         p->Ep = d;
-        if (!PipeOpenAgain(dev, p)) {
+        if (PipeOpenAgain(dev, p) != USB_OK) {
             UsbLog(LOG_ERR, "usbdi: device %u: endpoint %02x does not open\n", dev->Index, d[2]);
             return STATUS_UNSUCCESSFUL;
         }
@@ -1268,16 +1268,21 @@ static void PipeClose(UD_FUNC *F, UD_PIPE *P)
     }
 }
 
-/* IRQL: PASSIVE_LEVEL (the worker); the core's mutex held; UdLock not held
-   on entry (it is taken here, to give the handle to the submits). */
-static BOOLEAN PipeOpenAgain(RDCU_EHCI_DEV *Dev, UD_PIPE *P)
+/* USB_ERR_NOMEM where the core had no memory for the open, which a reset's
+   restore hands back so that the core drops the device (core design record
+   0122), else USB_ERR_IO. IRQL: PASSIVE_LEVEL (the worker); the core's
+   mutex held; UdLock not held on entry (it is taken here, to give the
+   handle to the submits). */
+static int PipeOpenAgain(RDCU_EHCI_DEV *Dev, UD_PIPE *P)
 {
     RDCU_PIPE *h = NULL;
     RDCU_ISO_INFO iso;
     KIRQL irql;
+    RDCU_STATUS r;
 
-    if (RdcuPipeOpen(Dev->Handle, P->Ep, &h) != RDCU_OK || h == NULL) {
-        return FALSE;
+    r = RdcuPipeOpen(Dev->Handle, P->Ep, &h);
+    if (r != RDCU_OK || h == NULL) {
+        return (r == RDCU_E_NOMEM) ? USB_ERR_NOMEM : USB_ERR_IO;
     }
     RtlZeroMemory(&iso, sizeof(iso));
     if (P->Type == USB_EP_ISOCH) {
@@ -1288,7 +1293,7 @@ static BOOLEAN PipeOpenAgain(RDCU_EHCI_DEV *Dev, UD_PIPE *P)
     P->IsoMaxPacketBytes = iso.MaxPacketBytes;
     P->P = h;
     KeReleaseSpinLock(&UdLock, irql);
-    return TRUE;
+    return USB_OK;
 }
 
 /* An interface's alternate selected through the core (P3: its pipes closed
@@ -1329,7 +1334,7 @@ static int PipeReopen(UD_PIPE *P)
         return USB_ERR_NODEV;
     }
     PipeClose(P->F, P);
-    return PipeOpenAgain(dev, P) ? USB_OK : USB_ERR_IO;
+    return (PipeOpenAgain(dev, P) == USB_OK) ? USB_OK : USB_ERR_IO;
 }
 
 typedef struct _UD_JOB {
@@ -1768,9 +1773,7 @@ RDCU_STATUS RdcuSvcDevResetRestore(RDCU_HOST *Host, RDCU_DEV *Dev)
     for (f = Funcs; r == USB_OK && f != NULL; f = f->Next) {
         if (f->Dev != dev || f->Dead) continue;
         for (i = 0; r == USB_OK && i < UD_PIPES; i++) if (f->Pipe[i].Used) {
-            if (!PipeOpenAgain(dev, &f->Pipe[i])) {
-                r = USB_ERR_IO;
-            }
+            r = PipeOpenAgain(dev, &f->Pipe[i]);
         }
     }
     return (RDCU_STATUS)r;

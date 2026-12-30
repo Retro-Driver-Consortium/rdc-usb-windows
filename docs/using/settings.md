@@ -72,7 +72,7 @@ See the [USB 2.0 controller settings](settings-ehci.md) for EHCI precedence.
 |---|---|---|---|---|---|
 | `RdcUsbUasPerf` | HCD performance counters. Per device in the driver key, written as 0 by the INF. The machine-wide `Services\RdcUsb` value overrides the driver key. Absent or 0 = off (default), nonzero = on. The Tree row controls xHCI counters and accepts 0 and 1. Hosted class counters require the machine-wide value in `Services\RdcUsb`. Set before controller start; read once at start. | `0` | `0xffffffff` | `0` (off) | `0` |
 | `RdcUsbXhciUasMapPump` | Test setting for the xHCI own-client UAS bulk DMA map pump. The INF writes 0 in the controller's driver key. The machine-wide `Services\RdcUsb` value overrides the driver key. Absent or 0 = off (default), nonzero = on. Set before controller start. The driver reads it once at start. | `0` | `0xffffffff` | `0` (off) | `0` |
-| `RdcUsbXhciImodInterval250ns` | The interrupt moderation interval: the shortest gap the controller leaves between two interrupts, in units of 250 ns. `10` is 2.5 us; `160` is 40 us, at most 25,000 interrupts a second; `4000` is 1 ms, the controller's own power-on value. A value out of range is replaced by `4000`, not by the nearer limit, so a mistyped `0` cannot turn moderation off. Audio stutter or instability under load: raise it towards `4000` | `10` | `4000` | `4000` | `160` |
+| `RdcUsbXhciImodInterval250ns` | The interrupt moderation interval: the shortest gap the controller leaves between two interrupts, in units of 250 ns. `10` is 2.5 us; `160` is 40 us, at most 25,000 interrupts a second; `4000` is 1 ms, the controller's own power-on value. A value out of range is replaced by `4000`, not by the nearer limit, so a mistyped `0` cannot turn moderation off. Audio stutter or instability under load: raise it towards `4000` | `10` | `4000` | `160` | `160` |
 | `RdcUsbForceBulkOnly` | Which transport a storage device that offers both uses: `0` UAS wherever the device offers it; `1` Bulk-Only (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0; Windows' own `usbstor.sys` where available) on every such device. Absent is `1`, which is what Windows' text-mode Setup sees. A UAS-only device stays on UAS either way. Read each time a device is found: unplug and replug the drive after a change | `0` | `1` | `1` | `0` |
 | `RdcUsbBulkOnlyOwnId` | A drive that offers both UAS and Bulk-Only and is used as Bulk-Only (at SuperSpeed on a controller that cannot stream, or with `RdcUsbForceBulkOnly` set) gets a Device Manager entry of its own for Bulk-Only, apart from its UAS entry, so Windows installs the Bulk-Only driver there (`rdcumsc.sys` on Windows 95 and NT 3.1 to 4.0); `0` gives the drive one entry everywhere | `0` | `1` | `1` | `1` |
 | `RdcUsbFastPollFsLs` | A mouse polled above 1000 Hz: `2` and `3` a Low- or Full-Speed one on a root port, `4` any interrupt endpoint set to a code `128` to `143`; `0` or `1` off | `0` | `4` | `0` | `0` |
@@ -434,6 +434,8 @@ In its own key, `HKLM\System\CurrentControlSet\Services\VxD\RDCUPFW`.
 |---|---|---|---|---|---|
 | `RdcUsbPfwNhiLine` | `1` frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port at each start, so that Windows starts them where the BIOS gave them an IRQ already in use; `0` leaves the BIOS's IRQ. On Windows 95 the value has no effect: the IRQ is left as the BIOS gave it, because the connection manager uses it there | `0` | `1` | `1` | the installer, with the filter |
 
+Setup also writes `RdcUsbPfwDecodeOnly` there, which is not a setting: Setup puts it right each time it runs. `1` means that Setup installed the filter only for the USB controllers. It then only keeps the address the BIOS gave a USB controller, and leaves PCI bridges and IRQs alone. With Thunderbolt / USB4 support installed the value is absent and the filter does everything.
+
 **What it writes itself**
 
 None of these is a setting; each is a record of the last start, written in the same key for the USB Tree to show.
@@ -443,6 +445,7 @@ None of these is a setting; each is a record of the last start, written in the s
 - `RdcUsbPfwBarsInside`, `RdcUsbPfwFunctions` and `RdcUsbPfwXhciHigh`, the number of device memory ranges inside a window closed, of PCI functions found and of xHCI controllers' register ranges above 4 GB.
 - `RdcUsbPfwBridges`, `RdcUsbPfwBars`, `RdcUsbPfwXhci` and `RdcUsbPfwLines`, a record of each of these and of each interrupt line looked at.
 - `RdcUsbPfwLineSwitch`, how `RdcUsbPfwNhiLine` was read.
+- `RdcUsbPfwDecode`, a record of each USB controller whose address the BIOS had set but left off, and what was done with it.
 - `RdcUsbPfwVersion`, the version that ran.
 
 ## The PCI port filter on 2000 to the 32-bit 10 (`RDCUPFW.SYS`)

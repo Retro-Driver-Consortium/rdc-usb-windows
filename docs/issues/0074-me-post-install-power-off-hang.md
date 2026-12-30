@@ -228,6 +228,21 @@ USB controller driver installed; if only (2) or (3) stall, the class drivers
 are involved and the ranking above applies. In every boot, read the registry
 values the batch wrote after the boot and record when they are missing.
 
+## Starts that stood still
+
+Windows ME can also stand still at a start, just after the desktop came up: the serial log stops at `E0 BOOT 9x`, the hourglass and the taskbar clock stand. Read in the install row `me` (all in QEMU, on a PC with many other guests):
+
+| Start | Starts | Stood still |
+|---|---:|---:|
+| the first, before Setup ran, none of this project's files installed | 16 | 2 |
+| later, 0.2.2.0 installed | 11 | 0 |
+| later, 0.2.3.0 installed | 22 | 3 |
+
+- **The processor.** Read in the live guests, one before Setup and three with 0.2.3.0: ring 0, not halted, interrupts now on and now off, at the same VMM addresses, among them C00138C1, C000B644 and C0013518. The other start before Setup went round at other low system addresses (C000B94A, C000BDE4, C000BA9C). No address of this project's drivers was among the samples.
+- **Not tied to the drivers being there.** A memory image of one start before Setup has no version text of this project's drivers in it.
+- **Not new.** The logs kept from earlier work, before the signed 0.2.3.0 download, have 28 starts of Windows ME guests that stopped at the same line, in about 3900: 16 of about 1260 first starts and 12 of about 2610 later ones. They were found by a search for that line with no further line for four minutes or more; the screens were not looked at one by one.
+- **More often in these runs.** Both kinds of start stood still more often here than in the earlier logs. That fits a cause outside the drivers, the load of the PC for one, and does not prove it. The numbers are too small to tell whether 0.2.3.0 makes it more frequent than 0.2.2.0. The cause is not established.
+
 ## Not yet known
 
 The system component that is waiting, and why a forced power-off sometimes

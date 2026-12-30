@@ -4441,13 +4441,13 @@ $trustSource = [IO.File]::ReadAllText((Join-Path $repo "src/installer/rdcu_inst_
 $trustFiles = Get-ClassReleaseFiles $script:ClassReleasePin
 Test-Fact "installer certificate and catalog digests match the release inventory" `
     (@(Test-InstallerClassTrustPins $trustSource $trustFiles).Count -eq 0)
-$trustCatalogs = @("nt-x64/rdcuas.cat", "USBDRV/gamepad/nt-x64/rdcupad.cat",
+$trustCatalogs = @("nt-x64/rdcuas.cat",
     "USBDRV/midi/nt-x64/rdcumidi.cat", "USBDRV/audio/nt-x64/rdcuaud.cat")
 foreach ($rel in @($cerDest) + ($trustCatalogs | Where-Object { $trustFiles.ContainsKey($_) })) {
     $drift = $trustFiles.Clone()
     $drift[$rel] = @{ Hash = ('0' * 64); Source = $trustFiles[$rel].Source }
     $faults = @(Test-InstallerClassTrustPins $trustSource $drift)
-    # Case count: 5
+    # Case count: 4
     Test-Fact "the installer trust check rejects digest drift for $rel" `
         ($faults.Count -eq 1 -and $faults[0].Contains($rel))
 }
@@ -4506,12 +4506,12 @@ foreach ($use in $trustOperands) {
     Test-Fact "the installer trust check rejects a digest literal in $($use.Function)" `
         ($faults.Count -eq 1 -and $faults[0].Contains($use.Function) -and $faults[0].Contains($use.Name))
 }
-$padDigest = "FN_TRUST_PAD_CAT_SHA256"
+$midiDigest = "FN_TRUST_MIDI_CAT_SHA256"
 $literal = '"' + $trustFiles[$trustCatalogs[1]].Hash + '"'
-$replaced = $trustSource.Replace("$padDigest, INST_FN_GAMEPAD", "$literal, INST_FN_GAMEPAD")
+$replaced = $trustSource.Replace("$midiDigest, INST_FN_MIDI", "$literal, INST_FN_MIDI")
 $faults = @(Test-InstallerClassTrustPins $replaced $trustFiles)
 Test-Fact "the installer trust check rejects a digest literal in fnTrustRows" `
-    (@($faults | Where-Object { $_ -like "*fnTrustRows*$padDigest*" }).Count -eq 1)
+    (@($faults | Where-Object { $_ -like "*fnTrustRows*$midiDigest*" }).Count -eq 1)
 $withLiteral = $trustSource.Replace('static int fn_trust_needed(void)' + "`r`n{",
     'static int fn_trust_needed(void)' + "`r`n{" + "`r`n" + "    if (inst_eq(hash, $literal)) return 1;")
 $faults = @(Test-InstallerClassTrustPins $withLiteral $trustFiles)
@@ -4537,7 +4537,8 @@ foreach ($rel in @("LICENSE", "LICENSE-docs.md", "MANIFEST.md", "README.md", "RE
 [void](Invoke-FixtureGit $pinRepo @("-c", "core.autocrlf=false", "add", "-A"))
 [void](Invoke-FixtureGit $pinRepo @("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "release fixture"))
 $fixturePin = (Invoke-FixtureGit $pinRepo @("rev-parse", "HEAD")).Trim()
-foreach ($rel in @($pad, $audio, "uas/nt-x64/rdcuas.inf", "uas/nt-x64/rdcuas.sys", "uas/nt-x64/rdcuas.cat")) {
+# The pin keeps a game pad file; the package carries none (design record 0288).
+foreach ($rel in @($audio, "uas/nt-x64/rdcuas.inf", "uas/nt-x64/rdcuas.sys", "uas/nt-x64/rdcuas.cat")) {
     # The UAS set is in the family folder (design record 0072, section 2.2).
     $dest = if ($rel -like "uas/*") { $rel.Substring(4) } else { "USBDRV/$rel" }
     Write-Text (Join-Path $payload $dest) @($fixtureFiles[$rel])
@@ -4774,7 +4775,12 @@ foreach ($rel in $unmappedPaths) {
     Remove-Item -LiteralPath (Join-Path $pinRepo "releases/$rel")
 }
 
-foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x86/rdcucam.exe", "nt-x64/rdcuas.cat")) {
+$stray = Join-Path $payload "USBDRV/$pad"
+Write-Text $stray @($fixtureFiles[$pad])
+Test-Fact "the function-driver inventory rejects a game pad file the package carries" `
+    ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'unneeded function-driver omission')
+Remove-Item -LiteralPath $stray
+foreach ($rel in @("USBDRV/$audio", $cerDest, "USBDRV/video/nt-x86/rdcucam.exe", "nt-x64/rdcuas.cat")) {
     $path = Join-Path $payload $rel
     $bytes = [IO.File]::ReadAllBytes($path)
     Remove-Item -LiteralPath $path
@@ -4782,12 +4788,12 @@ foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "USBDRV/video/nt-x8
         Test-Fact "the package rejects a missing function-driver certificate" `
             ((@(Test-ClassReleaseFiles $payload $fdFiles) -join ' ') -match 'missing pinned function-driver release file')
     }
-    # Case count: 5
+    # Case count: 4
     Test-Fact "the function-driver inventory rejects missing $rel" `
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'missing pinned function-driver release file')
     [IO.File]::WriteAllBytes($path, $bytes)
 }
-foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "nt-x64/rdcuas.inf",
+foreach ($rel in @("USBDRV/$audio", $cerDest, "nt-x64/rdcuas.inf",
                        "nt-x64/rdcuas.sys", "nt-x64/rdcuas.cat")) {
     $path = Join-Path $payload $rel
     $bytes = [IO.File]::ReadAllBytes($path)
@@ -4796,7 +4802,7 @@ foreach ($rel in @("USBDRV/$pad", "USBDRV/$audio", $cerDest, "nt-x64/rdcuas.inf"
         Test-Fact "the package rejects a changed function-driver certificate" `
             ((@(Test-ClassReleaseFiles $payload $fdFiles) -join ' ') -match 'bytes differ from the pinned function-driver release file')
     }
-    # Case count: 6
+    # Case count: 5
     Test-Fact "the function-driver inventory rejects changed $rel" `
         ((@(Test-ClassDownloadInventory $payload $pinRepo $fixturePin $fdFiles -CarriesUas $true) -join ' ') -match 'bytes differ from the pinned function-driver release blob')
     [IO.File]::WriteAllBytes($path, $bytes)

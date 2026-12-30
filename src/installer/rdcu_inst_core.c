@@ -10179,7 +10179,8 @@ static const char *const instPrnmonShipped[] = {
     "ed84d7312a813775ee97c72303d9333c8a871c6368c751a69bf5c5a54296347d",
     "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04",
     "fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1",
-    "56a86186d86d68f678bbc8e4c4483d23deba6b422cc533d9bada8d3edcfb2a76"
+    "56a86186d86d68f678bbc8e4c4483d23deba6b422cc533d9bada8d3edcfb2a76",
+    "8b23718fbbd26f4cde3f0257cfc9b240e497a154a8646ec2970e7e2d8a07c166"
 };
 
 int inst_prnmon_shipped(const char *hash)
@@ -10546,6 +10547,22 @@ int inst_pfw_mode(int sysKind, int uninstall, int havePfw, int tbTicked,
         return INST_VSD_INACTIVE;
     }
     return ticked ? INST_VSD_SELECTED : INST_VSD_DESELECTED;
+}
+
+int inst_pfw_usb_mode(int mode, int sysKind, int havePfw, int noSwitch,
+                      int usbIn)
+{
+    if (mode != INST_VSD_INACTIVE || sysKind != INST_PFW_SYS_9X ||
+        !havePfw || !usbIn) {
+        return mode;
+    }
+    return noSwitch ? INST_VSD_DESELECTED : INST_VSD_SELECTED;
+}
+
+int inst_pfw_decode_only(int mode, int runMode, int tbThere)
+{
+    return mode == INST_VSD_INACTIVE && runMode == INST_VSD_SELECTED &&
+           !tbThere;
 }
 
 int inst_cm_xhci_target(const char *hw, size_t hwBytes)
@@ -12281,4 +12298,125 @@ int inst_upg_setting_line(const INST_UPG_SET *s, unsigned part, char *out,
 int inst_upg_text_head(const char *text)
 {
     return text != NULL && inst_starts(text, "xHCI98 ");
+}
+
+/* ---- SYSTEM.INI's mouse line (design record 0292) ------------------------ */
+
+typedef struct _VMD_TEXT {
+    const char *P;
+    const char *End;
+} VMD_TEXT;
+
+static VMD_TEXT vmd_trim(const char *p, const char *end)
+{
+    VMD_TEXT t;
+
+    while (p < end && (*p == ' ' || *p == '\t')) {
+        p++;
+    }
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t')) {
+        end--;
+    }
+    t.P = p;
+    t.End = end;
+    return t;
+}
+
+static VMD_TEXT vmd_unquote(VMD_TEXT t)
+{
+    if (t.End - t.P >= 2 && (*t.P == '"' || *t.P == '\'') &&
+        t.End[-1] == *t.P) {
+        return vmd_trim(t.P + 1, t.End - 1);
+    }
+    return t;
+}
+
+static int vmd_is(VMD_TEXT t, const char *name)
+{
+    size_t n = strlen(name);
+
+    return (size_t)(t.End - t.P) == n && inst_eqn(t.P, name, n);
+}
+
+/* A value's file, without quotes and folder. */
+static VMD_TEXT vmd_file(VMD_TEXT t)
+{
+    const char *p;
+
+    t = vmd_unquote(t);
+    for (p = t.P; p < t.End; p++) {
+        if (*p == '\\' || *p == '/' || *p == ':') {
+            t.P = p + 1;
+        }
+    }
+    return vmd_trim(t.P, t.End);
+}
+
+int inst_vmd_line(const char *text, unsigned long len, unsigned long *at,
+                  unsigned long *n)
+{
+    const char *p = text;
+    const char *all = text + len;
+    int boot = 0;       /* 1 in the first [boot], 2 past it        */
+    int enh = 0;        /* in a [386Enh]                           */
+    int driver = 0;     /* its mouse.drv: 1 one of the two, 2 not  */
+    int lines = 0;      /* mouse= lines                            */
+    int vmd = 0;
+    int held = 0;       /* WINUSB, or VMOUSE by a line of its own  */
+
+    while (p < all) {
+        const char *end = p;
+        const char *eq;
+        VMD_TEXT line;
+        VMD_TEXT key;
+        VMD_TEXT value;
+
+        while (end < all && *end != '\r' && *end != '\n') {
+            end++;
+        }
+        line = vmd_trim(p, end);
+        p = end < all ? end + 1 : end;
+        if (line.P == line.End) {
+            continue;
+        }
+        if (*line.P == '[') {
+            for (eq = line.P + 1; eq < line.End && *eq != ']'; eq++) {
+            }
+            key = vmd_trim(line.P + 1, eq);
+            enh = eq < line.End && vmd_is(key, "386Enh");
+            if (boot == 1) {
+                boot = 2;
+            } else if (boot == 0 && eq < line.End && vmd_is(key, "boot")) {
+                boot = 1;
+            }
+            continue;
+        }
+        for (eq = line.P; eq < line.End && *eq != '='; eq++) {
+        }
+        if (eq == line.End) {
+            continue;
+        }
+        key = vmd_trim(line.P, eq);
+        value = vmd_trim(eq + 1, line.End);
+        if (boot == 1 && vmd_is(key, "mouse.drv")) {
+            value = vmd_file(value);
+            driver = driver != 2 && (vmd_is(value, "mouse.drv") ||
+                                     vmd_is(value, "rdcmou.drv")) ? 1 : 2;
+        } else if (enh && vmd_is(key, "mouse")) {
+            lines++;
+            if (vmd_is(vmd_unquote(value), "*vmd")) {
+                vmd = 1;
+                *at = (unsigned long)(value.P - text);
+                *n = (unsigned long)(value.End - value.P);
+            }
+        } else if (enh && vmd_is(key, "device")) {
+            value = vmd_file(value);
+            held |= vmd_is(value, "winusb.vxd") || vmd_is(value, "*vmouse") ||
+                    vmd_is(value, "vmouse.vxd");
+        }
+    }
+    if (!vmd) {
+        return INST_VMD_NONE;
+    }
+    return driver == 1 && lines == 1 && !held ? INST_VMD_FIX : INST_VMD_LEFT;
 }

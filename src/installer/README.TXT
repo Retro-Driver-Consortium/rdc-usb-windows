@@ -640,8 +640,8 @@ start where F8 chose "Disable Driver Signature Enforcement"; on 8, 8.1 and
 checks the current boot options and leaves them alone. For Thunderbolt /
 USB4 on 64-bit Vista to 10, the boot-driver requirements are above.
 
-The rdc-usb-function-drivers project signs the pinned x64 UAS, gamepad,
-MIDI and audio drivers. Enable Test Mode on Vista through 10 x64. Setup
+The rdc-usb-function-drivers project signs the pinned x64 UAS, MIDI and
+audio drivers. Enable Test Mode on Vista through 10 x64. Setup
 verifies and adds the shared
 USBDRV\rdc-usb-function-drivers.cer to the machine Root and
 TrustedPublisher stores when it installs UAS or you select one of

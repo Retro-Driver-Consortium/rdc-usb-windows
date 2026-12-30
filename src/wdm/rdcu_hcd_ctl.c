@@ -253,6 +253,9 @@ HCD_SFR_MATCH(step_word_count, RDCU_SFR_STEP_WORDS,
 #define HCD_VALUE_LOG_VERBOSITY L"RdcUsbLogVerbosity"
 #define HCD_VALUE_LOG_DEBUGVIEW L"RdcUsbLogDebugView"
 #define HCD_VALUE_IMOD          L"RdcUsbXhciImodInterval250ns"
+/* Where the value is absent, as with the driver loaded from the F6 image:
+ * 40 us, what every INF writes, and not the core's 1 ms (issue 0125). */
+#define HCD_IMOD_ABSENT         160UL
 #define HCD_VALUE_FORCE_BOT     L"RdcUsbForceBulkOnly"
 /* UASBOT.1 (design record 13 section 10.7): the Bulk-Only form's own
  * instance id, read at every enumeration beside the force value; only a
@@ -745,10 +748,10 @@ static VOID hcdPerfRead(PHCD_CONTROLLER hc, HCD_PERF_REPORT *r)
     r->Reason = c->IntrReason;
     r->MsiMessages = c->MsiMessages;
     r->MsiCapability = c->MsiCapability;
-    r->ImodRequested = ext->ImodRequested;
+    r->ImodRequested = HCD_IMOD_REQUESTED(hc);
     r->ImodInterval = ext->ImodInterval;
     r->ImodReadback = ext->ImodReadback;
-    r->ImodStatus = ext->ImodStatus;
+    r->ImodStatus = HCD_IMOD_STATUS(hc);
     r->Xstat = hc->Core->Xstat;
     r->Promoted = p->Promoted;
     r->Pipelined = p->Pipelined;
@@ -1026,11 +1029,18 @@ static VOID hcdReadValues(PHCD_CONTROLLER hc, ULONG readStage)
 
     imod = 0;
     status = hcdReadDword(hc, HCD_VALUE_IMOD, &imod);
+    /* Absent only: a value of another type or out of range takes the
+     * core's default, as before. */
+    hc->ImodAbsent = status == STATUS_OBJECT_NAME_NOT_FOUND;
+    if (hc->ImodAbsent) {
+        imod = HCD_IMOD_ABSENT;
+        status = STATUS_SUCCESS;
+    }
     ext->ImodStatus = NT_SUCCESS(status) ? MP_STATUS_SUCCESS
                                          : MP_STATUS_FAILURE;
     ext->ImodRequested = NT_SUCCESS(status) ? imod : 0;
-    XhciLogNote(ext, "imod.status", ext->ImodStatus);
-    XhciLogNote(ext, "imod.requested", ext->ImodRequested);
+    XhciLogNote(ext, "imod.status", HCD_IMOD_STATUS(hc));
+    XhciLogNote(ext, "imod.requested", HCD_IMOD_REQUESTED(hc));
 
     /* Off unless a value of 1 to 4 is there (XhciPipeFastMode). */
     fast = 0;

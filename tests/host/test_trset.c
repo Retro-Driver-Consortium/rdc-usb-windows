@@ -901,7 +901,8 @@ static void test_effective(void)
                 }
                 if (v != NULL && v->Hi < 0xFFFFFFFFUL) {
                     got = trs_effective(r, 1, v->Hi + 1UL, TRS_NO_HOLD, &how);
-                    CHECK_EQ(got, def, "above the range is the default");
+                    CHECK_EQ(got, r->Accept != 0 ? r->Accept : def,
+                             "above the range is the default");
                     CHECK_EQ(how, TRS_HOW_DEFAULT, "the default's how");
                 }
                 break;
@@ -1405,6 +1406,26 @@ static void test_texts(void)
     CHECK_EQ(raw.State, TRS_RAW_OTHER, "a 3-byte REG_BINARY is other");
     trs_raw_from_query(TRS_Q_OK, 3, 5, d, &raw);
     CHECK_EQ(raw.State, TRS_RAW_OTHER, "a 5-byte REG_BINARY is other");
+    /* Issue 0125: absent is one number, a refused value another. */
+    {
+        static const struct { int State; INST_U32 Value; const char *Text; } c[] = {
+            { TRS_RAW_ABSENT, 0, "not set (the driver uses 160)" },
+            { TRS_RAW_OTHER, 0, "not a number (the driver uses 4000)" },
+            { TRS_RAW_DWORD, 4001UL, "4001 (the driver uses its default, 4000)" },
+            { TRS_RAW_DWORD, 40UL, "40" }
+        };
+        TRS_RAW v;
+        char t[160];
+        int k;
+
+        for (k = 0; k < 4; k++) {
+            memset(&v, 0, sizeof(v));
+            v.State = c[k].State;
+            v.Value = c[k].Value;
+            trs_raw_text(trs_row_find("RdcUsbXhciImodInterval250ns"), &v, t, sizeof(t));
+            CHECK(strcmp(t, c[k].Text) == 0, t);
+        }
+    }
     trs_raw_from_query(TRS_Q_NOT_FOUND, 0, 0, NULL, &raw);
     CHECK_EQ(raw.State, TRS_RAW_ABSENT, "not found");
     trs_raw_from_query(TRS_Q_OK, TRS_REG_NONE, 0, NULL, &raw);

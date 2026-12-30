@@ -1,13 +1,14 @@
 # rdc-usb-windows
 
-rdc-usb-windows is a set of USB host controller drivers, with an installer and tools, for UHCI and OHCI (USB 1.x), EHCI (USB 2.0) and xHCI (USB 3.x) controllers on:
+rdc-usb-windows is a set of USB host controller drivers for UHCI and OHCI (USB 1.x), EHCI (USB 2.0), xHCI (USB 3.x) and USB4 controllers on:
 
-* Windows 95 (first release, OSR2 and OSR 2.5) and Windows NT 3.1, 3.5, 3.51 and 4.0, on [rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm), which you install first
+* Windows 95 (RTM, OSR2 and OSR 2.5)
+* Windows NT 3.1, 3.5, 3.51 and 4.0
 * Windows 98 (first edition and SE) and Me
 * Windows 2000, XP, XP x64, Server 2003, Vista and 7
-* Windows 8, 8.1 and 10 below build 22000, for Thunderbolt and USB4. Server 2016 to 2022 count as Windows 10
+* Windows 8, 8.1 and 10 for Thunderbolt and USB4.
 
-Windows 11 is not supported. The UHCI and OHCI drivers are used on Windows 95 and NT 3.1 to 4.0 only; later Windows keeps its own.
+Windows 11 is not supported. The UHCI and OHCI drivers are used on Windows 95 and NT 3.1 to 4.0 only, because later Windows versions have their own. EHCI drivers will not be used on later service packs of 2K/XP and newer OS as those come with their own too.
 
 Supported:
 
@@ -21,13 +22,13 @@ Supported:
 
 The download also carries class and manufacturers' drivers (storage, UAS, HID, audio and more) from [rdc-usb-function-drivers](https://github.com/Retro-Driver-Consortium/rdc-usb-function-drivers).
 
-DOS and Windows 1 to 3 will be covered by a future rdc-usb-dos.
+For DOS and Windows 1 to 3, use [rdc-usb-dos](https://github.com/Retro-Driver-Consortium/rdc-usb-dos).
 
 **Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Important registry settings](#important-registry-settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
-*A ThinkPad P14s on Windows 98 SE with RDC USB stack. An NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port with USB 3.0 hub, storage, webcam, USB Audio and a mouse.*
+*A 2020 ThinkPad P14s Gen 1 on Windows 98 SE with RDC USB stack. An NVMe drive in an ASMedia USB4 enclosure, tunnelled over the Thunderbolt 3 port with USB 3.0 hub, UAS USB-SATA, UAS flash, webcam, audio and a mouse.*
 
 ## Motivation
 
@@ -53,7 +54,7 @@ The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/
 
 ## Thunderbolt 3 and USB4
 
-`rdcucm.sys` brings devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 95, NT 3.1 to 4.0, 98 first edition, 98 SE, ME and 2000 to 10. On Windows 98 to 10 the devices behind it appear in Device Manager without a Refresh.
+`rdcucm.sys` brings devices behind a Thunderbolt or USB4 dock, enclosure or drive to Windows 95, NT 3.1 to 4.0, 98 FE/SE, ME and 2000 to 10. On Windows 98 to 10 the devices behind it appear in Device Manager without a Refresh.
 
 - Thunderbolt 2 and 3 and USB4 controllers whose firmware runs its own connection manager: the driver approves each device the firmware announces.
 - USB4 hosts whose firmware has none: the driver is the connection manager.
@@ -67,9 +68,9 @@ The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/
 
 ### Downloads
 
-The release ZIP is `rdc-usb-windows-<version>.zip`, with a `.sha256` file.
+Download `rdc-usb-windows-<version>.zip` from the [releases](https://github.com/Retro-Driver-Consortium/rdc-usb-windows/releases).
 
-The release page also offers two F6 floppy images for text-mode Setup of Windows 2000, XP and Server 2003, each with its own `.sha256` file:
+The release page also offers two F6 floppy images for text-mode Setup of Windows 2000, XP and Server 2003:
 
 - `rdc-usb-f6-2kxp-x86-<version>.img` (32-bit)
 - `rdc-usb-f6-xp-x64-<version>.img` (64-bit; `rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0)
@@ -106,13 +107,16 @@ Do not run Setup in compatibility mode: it can change the Windows version Setup 
 ### Updating and uninstalling
 
 - **From an earlier rdc-usb-windows:** unzip the new package and run its `SETUP.EXE`. Do not uninstall first. Setup updates what is installed and keeps the settings you changed. On 8, 8.1 and 10, check that the boxes you want are ticked. Restart when it asks.
+- If you set a USB controller's address by hand on Windows 95, 98 SE or ME because of Code 33 or Code 10, tick "Use automatic settings" again after the update and restart.
 - **From xHCI98 3.6.0.0 or earlier:** Setup finds it and asks before replacing it, with one restart. Unattended mode and the script installer need `/upgrade`. [Upgrading from xHCI98](docs/using/upgrade.md)
 - **With rdc-winwdm 1.4 or earlier (Windows 95, NT 3.1 to 4.0):** remove it with its own uninstaller and restart, install the newer one, then run this package's `SETUP.EXE` again.
 - **Uninstall:** use Remove in Add/Remove Programs. On Windows 95 and NT 3.1 to 4.0, run `SETUP.EXE /uninstall` from the unzipped package instead. [Uninstalling](docs/using/uninstall.md)
 
 ### 64-bit Vista to 10: test-signing mode
 
-The 64-bit drivers for Vista to 10 are test-signed. XP x64 and Server 2003 x64 need none of this. If BitLocker protects the system drive, suspend it first. On 8, 8.1 and 10, then turn Secure Boot off. On 64-bit Windows 10, turn memory integrity off and restart before you install Thunderbolt and USB4 support. Then, once, before you run Setup:
+The 64-bit drivers for Vista to 10 are test-signed. If BitLocker protects the system drive, suspend it first. On 8, 8.1 and 10, then turn Secure Boot off. 
+
+On 64-bit Windows 10, turn memory integrity off and restart before you install Thunderbolt and USB4 support. Then do this once, before you run Setup:
 
 1. Unzip the package.
 2. Open a Command Prompt as administrator in its top folder.
@@ -191,27 +195,13 @@ These systems have no WDM of their own, so this package's drivers run on [rdc-wi
 
 **Install in this order:**
 
-1. Uninstall WINUSB if present.
-2. Unzip rdc-winwdm, run the `SETUP.EXE` at its top, and restart.
-3. On NT 3.1 to 3.51 with rdc-winwdm 1.7 or earlier: run `HOSTCTL host register` from the `nt3-4\host\` folder of the rdc-winwdm download.
-4. Run this package's `SETUP.EXE`.
+1. Download and unzip the latest rdc-winwdm, run the `SETUP.EXE` at its top, and restart.
+2. Run this package's `SETUP.EXE`.
    - **NT 3.1 to 4.0:** choose on the Components page. USB audio and MIDI starts unticked.
    - **Windows 95:** the window shows the plan and installs it, with no choices. For USB sound and MIDI, or for Thunderbolt and USB4, run `INSTALL.BAT /console` from a command prompt instead: it asks.
    - On Windows 95 OSR2, if the Update Device Driver Wizard opens for the USB controller before Setup, choose Next and Finish.
-5. Restart.
-6. On the first release of Windows 95, answer the [New Hardware Found boxes](docs/using/install-winwdm.md#first-release-the-new-hardware-found-boxes), or no USB device works. On OSR2, choose Next and Finish if the wizard opens for a USB stick or keyboard.
-
-**rdc-winwdm version.** 1.5 is the oldest that works; 1.8 or later needs no `HOSTCTL` command.
-
-| For | rdc-winwdm needed |
-|---|---|
-| Controllers, keyboards, mice, disks, printers | 1.5 or later |
-| USB serial adapters on Windows 95 | 1.6 or later |
-| Sound on Windows 95 turned on by rdc-winwdm's own Setup | 1.7 or later |
-| Sound on NT 4.0 connected by Setup | 1.7 or later |
-| Sound on NT 3.1 to 3.51 connected by Setup, and no `HOSTCTL host register` | 1.8 or later |
-
-With an earlier rdc-winwdm on NT, or where Setup says that sound is not connected, run `HOSTCTL wave install` and `HOSTCTL midi install` from the `nt3-4\host\` folder of the rdc-winwdm download (on NT 3.1 the first replaces the primary wave driver): [USB audio and MIDI on NT](docs/using/install-winwdm.md#usb-audio-and-midi-on-nt).
+3. Restart.
+4. On the first release of Windows 95, answer the [New Hardware Found boxes](docs/using/install-winwdm.md#first-release-the-new-hardware-found-boxes), or no USB device works. On OSR2, choose Next and Finish if the wizard opens for a USB stick or keyboard.
 
 **What works:**
 
@@ -220,13 +210,14 @@ With an earlier rdc-winwdm on NT, or where Setup says that sound is not connecte
 | UHCI, OHCI, EHCI and xHCI controllers, hubs | Yes | Yes |
 | Keyboards and mice | Yes | Yes |
 | USB sticks, disks, floppy drives and UAS drives ([storage](docs/using/storage.md)) | Yes | Yes |
-| CD and DVD drives | No | Yes |
+| CD and DVD drives | Yes | Yes |
 | Serial adapters as COM ports ([serial ports](docs/using/serial-ports.md)) | Yes | Yes |
 | Printers ([details](docs/using/older-systems.md)) | Yes | Yes |
 | USB audio and MIDI, optional ([limits](docs/using/install-winwdm.md#limits-inherited-from-rdc-winwdm)) | Offered | Offered |
 | [Thunderbolt and USB4](docs/using/thunderbolt-usb4.md) devices | Yes | Yes |
 | [USB4 networking](docs/using/install-winwdm.md#usb4-networking-on-windows-nt) | Not yet | Yes |
-| Game pads, webcams, USB network adapters | No | No |
+| Game pads, with [RDC WinHID](https://github.com/Retro-Driver-Consortium/rdc-winhid) | Yes | Yes |
+| Webcams, USB network adapters | No | No |
 
 What differs from later Windows: [what each older system carries](docs/using/older-systems.md). NT has no Device Manager entries for these drivers: use the RDC USB Tree.
 
@@ -258,15 +249,15 @@ More: [getting the log](docs/using/troubleshooting.md#getting-the-log). Known pr
 
 ## Known limitations
 
-- Windows 98 SE with RDC USB storage: unplugging a disk while Windows is still writing to it can end in a blue screen and lost data. Let copies finish and use Safely Remove in the USB Tree first.
-- Windows Me: pulling a USB stick out during a large copy can hang the system or end in a blue screen. Use Safely Remove Hardware.
+- Windows 98 and ME: unplugging a USB disk while it is being written to or while a file on it is open can crash Windows and lose data. Wait until copying has finished and close the files, then use Safely Remove in the USB Tree.
+- Windows 95 OSR2 with a USB serial adapter plugged in: Windows can get stuck at the empty desktop while starting. Switch the computer off and on again. If it gets stuck again, start without the adapter and plug it in afterwards.
 - Windows 95 OSR2: a disk on an xHCI controller may not appear as a drive.
 - USB4 networking: it does not work on Windows 95 yet. On Windows 98 first edition, no traffic passes after the adapter is disabled and enabled again. On Windows NT 3.5 to 4.0, restart Windows after stopping the adapter or adding it again.
 - Windows Me with USB4 networking installed: some starts can stop at a blue screen ("Error: 0E"). Switch off and on, then restart from Safe mode.
 - NT 3.51, USB disk at startup: a USB disk attached while Windows starts gets a drive letter, but it can be missing from the list of drives, for example in File Manager. Open it by its letter, for example `dir F:` at a command prompt.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 
-The full list is in the [0.2.2.0 release notes](docs/using/release-notes-0.2.2.0.md#known-limits).
+The full list is in the [0.2.3.0 release notes](docs/using/release-notes-0.2.3.0.md#known-limits).
 
 ## Architecture
 
@@ -295,19 +286,25 @@ Releases from 0.1.5.0 on are built with `-ReleaseScope noboot`. The wrapper stop
 
 ## Repository layout
 
-| Path | Contents |
-|---|---|
-| `src/include` | Interfaces shared between the drivers and user-mode programs |
-| `src/wdm` | WDM for Windows 98 to 10, and for 95 and NT 3.1 to 4.0 under rdc-winwdm: xHCI, `ehci`, `hlpr`, `cm`, `net`, `pfw`, `mark`, `usbd` and `class` (INFs for rdc-usb-function-drivers' drivers on 95 and NT 3.1 to 4.0) |
-| `src/vxd` | `RDCUPFW.VXD` for 95, 98 SE and ME |
-| `src/bootconv`, `src/ntboot` | USB boot pieces for later releases |
-| `src/installer`, `src/tree` | The installers and the RDC USB Tree |
-| `tests/` | Host programs, emulator rigs, the QEMU fixture, the WDM 1.0 test driver and the `usbd.sys` mutation run |
-| `scripts/` | Build, check and packaging scripts |
-| [releases/](releases/README.md) | Published releases by version |
-| `docs/` | User documents, architecture, roadmaps, design records, issues, build and test, test records and provenance |
-| `external/`, `tools/` | Reference mirrors and toolchains, git-ignored except a README |
-| `AGENTS.md` | Contributor and AI agent guide |
+```
+rdc-usb-windows/
+|-- src/
+|   |-- include/      Interfaces shared between the drivers and user-mode programs
+|   |-- wdm/          WDM for Windows 98 to 10, and for 95 and NT 3.1 to 4.0 under rdc-winwdm: xHCI, ehci, hlpr, cm, net, pfw, mark,
+|   |                 usbd and class (INFs for rdc-usb-function-drivers' drivers on 95 and NT 3.1 to 4.0)
+|   |-- vxd/          RDCUPFW.VXD for 95, 98 SE and ME
+|   |-- bootconv/     USB boot pieces for later releases
+|   |-- ntboot/       USB boot pieces for later releases
+|   |-- installer/    The installers
+|   |-- tree/         The RDC USB Tree
+|-- tests/            Host programs, emulator rigs, the QEMU fixture, the WDM 1.0 test driver and the usbd.sys mutation run
+|-- scripts/          Build, check and packaging scripts
+|-- releases/         Published releases by version
+|-- docs/             User documents, architecture, roadmaps, design records, issues, build and test, test records and provenance
+|-- external/         Reference mirrors, git-ignored except a README
+|-- tools/            Toolchains, git-ignored except a README
+|-- AGENTS.md         Contributor and AI agent guide
+```
 
 ## Documentation
 

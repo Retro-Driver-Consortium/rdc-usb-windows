@@ -259,7 +259,7 @@ for route, names in {
              'hid_beside_free', 'hid_install',
              'uninstall_plan', 'inst_w95_uninstall',
              'w95_env', 'set_check', 'inst_w95_read',
-             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_plan', 'no_work', 'cm_stage_only', 'class_file_owed', 'serial_owed', 'hid_owed',
+             'net_pfw_refuse', 'net_pfw_required', 'pfw_mode95', 'pfw_run_mode95', 'pfw_decode_only95', 'no_work', 'cm_stage_only', 'class_file_owed', 'serial_owed', 'hid_owed', 'nothing_to_do', 'pfw_plan',
              'net_cm_available', 'net_cm_required', 'net_plan95',
              'inst_w95_plan_out', 'inst_w95_ask', 'put_inf_new', 'record_failed',
              'native_net_stage', 'native_net_commit', 'inst_w95_run'],
@@ -285,8 +285,8 @@ for route, names in {
                      'FN_RECORD_CHARS', 'INST_ERROR_NO_DRIVER_SELECTED', 'INF_NT_NO_COMPAT', 'FN_TRUST_CERT_SHA256',
                      'FN_TRUST_UAS_CAT_SHA256', 'FN_TRUST_PAD_CAT_SHA256',
                      'FN_TRUST_MIDI_CAT_SHA256', 'FN_TRUST_AUDIO_CAT_SHA256', 'FN_TRUST_SERIAL_CAT_SHA256',
-                     'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256', 'FN_SERIAL_PORT_0200_SHA256',
-                     'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256', 'FN_SERIAL_INF_0200_SHA256',
+                     'PRNMON_KEY', 'PRNMON_DLL', 'FN_SERIAL_PORT_SHA256', 'FN_SERIAL_PORT_PREVIOUS_SHA256', 'FN_SERIAL_PORT_0200_SHA256', 'FN_SERIAL_PORT_0210_SHA256',
+                     'FN_SERIAL_INF_SHA256', 'FN_SERIAL_INF_PREVIOUS_SHA256', 'FN_SERIAL_INF_0200_SHA256', 'FN_SERIAL_INF_0210_SHA256',
                      'INST_FNAME_CHARS', 'INST_NAME_REC_CHARS']:
             if name.startswith('PRNMON') and not prnmon_feature(text):
                 continue

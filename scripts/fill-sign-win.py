@@ -37,7 +37,7 @@ require, replace_once, blob = (RUN[name] for name in ("require", "replace_once",
 # section 2.2); the other signed sets keep their USBDRV folders.
 PROTECTED = re.compile(r"^(?:USBDRV/(?:audio|gamepad|midi|serial)/nt-x64/|nt-x64/rdcuas\.(?:inf|sys|cat)$|"
                        r"(?:.*/)?rdc-usb-function-drivers\.cer$)", re.I)
-PROTECTED_SETS = {"audio": "usbdrv/audio/nt-x64/", "gamepad": "usbdrv/gamepad/nt-x64/",
+PROTECTED_SETS = {"audio": "usbdrv/audio/nt-x64/",
                   "midi": "usbdrv/midi/nt-x64/", "uas": "nt-x64/rdcuas."}
 # The 64-bit serial set: whole when the pinned release has it, else absent
 # (design record 0280, "Setup on 64-bit Windows").
@@ -201,7 +201,7 @@ def protected_files(inventory):
     protected = {name: digest for name, digest in inventory.items() if PROTECTED.match(name)}
     serial = {name for name in protected if name.startswith("usbdrv/serial/")}
     require(not serial or serial == PROTECTED_SERIAL, "Incomplete protected serial payload")
-    require(len(protected) - len(serial) == 13, "Expected 13 protected function-driver files beside the serial set")
+    require(len(protected) - len(serial) == 10, "Expected 10 protected function-driver files beside the serial set")
     return protected
 
 

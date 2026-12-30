@@ -126,7 +126,12 @@
 # And of the staged INFs, confirmed plan steps and results on the four
 # installer routes when the EHCI box acts, test_ehcistage (design record
 # 0002, sections 8.13 and 8.15), with fixtures for Windows I/O.
+# test_coregate runs the EHCI driver's core gate (rdcu_ehci_pnp.c) on threads
+# with priorities (design record 0291).
 # test_ehcipci runs the EHCI PCI PDO write and window services against fake hardware.
+# test_xhci_reset runs rdcuxhci.sys's restore after a port reset, with the
+# core's fence of a pipe that has streams, and an altered copy of it.
+#
 # test_ehciiso runs the WDM isochronous request and bounce cache against
 # the core contract with a fake pipe (design record 0016, section 16).
 # And of the install on NT 3.1 to 4.0 under rdc-winwdm, test_ntinst
@@ -392,7 +397,11 @@ $suites = @(
     @{ Name = "test_names"; Src = "test_names.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_nusb"; Src = "test_nusb.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ehcistage"; Src = "test_ehcistage.c" },
+    @{ Name = "test_pfwkey"; Src = "test_pfwkey.c"; WindowsHeaders = $true },
+    @{ Name = "test_coregate"; Src = "/I..\ehciinc /I..\include /I..\coreinc /I..\corecom test_coregate.c ..\corecom\rdcuhcwin.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c" },
+    @{ Name = "test_vmdline"; Src = "test_vmdline.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_core.c"; WindowsHeaders = $true },
     @{ Name = "test_ehciiso"; Src = "/I..\coreinc test_ehciiso.c" },
+    @{ Name = "test_xhci_reset"; Src = "/I..\coreinc test_xhci_reset.c" },
     @{ Name = "test_ehcipci"; Src = "/I..\ehciinc test_ehcipci.c" },
     @{ Name = "test_stk"; Src = "test_stk.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_wizcomponents"; Src = "test_wizcomponents.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_wiz_lay.c"; WindowsHeaders = $true
@@ -424,6 +433,7 @@ $suites = @(
     @{ Name = "test_hcddrain"; Src = "/I..\coreinc /I..\include test_hcddrain.c" },
     @{ Name = "test_platxhci"; Src = "test_platxhci.c" },
     @{ Name = "test_hlpr"; Src = "test_hlpr.c" },
+    @{ Name = "test_xhci_imod"; Src = "test_xhci_imod.c" },
     @{ Name = "test_xhci_keepbot"; Src = "/I..\coreinc /I..\corebot test_xhci_keepbot.c ..\corebot\xhci_bot.c" },
     @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
     @{ Name = "test_xhci_start"; Src = "/I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
@@ -433,7 +443,7 @@ $suites = @(
     @{ Name = "test_xhci_fdo_work"; Src = "/I. /I..\coreinc test_xhci_fdo_work.c"; Amd64 = $true },
     @{ Name = "test_csvc"; Src = "/DRDCU_CSVC_HOST /I. /I..\coreinc test_csvc.c ..\wdm\rdcu_hcd_csvc.c"; Amd64 = $true },
     @{ Name = "test_hcd_clientstate"; Src = "/DRDCU_CLIENTSTATE_HOST /I. /I..\coreinc test_hcd_clientstate.c ..\wdm\rdcu_hcd_enum.c"; Amd64 = $true },
-    @{ Name = "test_pfw"; Src = "test_pfw.c ..\pfw\rdcu_pfw_scan.c ..\pfw\rdcu_pfw_line.c ..\pfw\rdcu_pfw_ids.c ..\pfw\rdcu_pfw_ntdec.c" },
+    @{ Name = "test_pfw"; Src = "test_pfw.c ..\pfw\rdcu_pfw_scan.c ..\pfw\rdcu_pfw_line.c ..\pfw\rdcu_pfw_dec.c ..\pfw\rdcu_pfw_ids.c ..\pfw\rdcu_pfw_ntdec.c" },
     @{ Name = "test_cm_dma_close"; Src = "/I..\include\cm test_cm_dma_close.c ..\include\cm\rdcu_cm_dmap.c"; Amd64 = $true },
     @{ Name = "test_nc_mbox"; Src = "/I..\include test_nc_mbox.c" },
     @{ Name = "test_cm_ext_size"; Src = "/DXHCI_FLAVOUR_RELEASE /I..\include\cm test_cm_ext_size.c"; KernelHeaders = $true; WindowsHeaders = $true; Amd64 = $true },
@@ -444,7 +454,7 @@ $suites = @(
     @{ Name = "test_net_upq_qemu"; Src = "/DNDIS50_MINIPORT /DXHCI_FLAVOUR_QEMU /I..\include test_net_upq.c ..\wdm\net\rdcu_net_upq.c" },
     @{ Name = "test_n3w95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3w95.c ..\src\wdm\net\ndisn\rdcu_95_main.c ..\src\wdm\net\ndisn\rdcu_95_data.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
     @{ Name = "test_n3lk95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3lk95.c ..\src\wdm\net\ndisn\rdcu_nc_lookup_95.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
-    @{ Name = "test_n3mbox"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbox.c ..\src\vxd\pfw\rdcu_pfw_mbox.c ..\src\vxd\pfw\rdcu_pfw_data.c ..\src\vxd\pfw\rdcu_pfw.c ..\src\vxd\pfw\rdcu_pfw_scan.c ..\src\vxd\pfw\rdcu_pfw_line.c ..\src\vxd\pfw\rdcu_pfw_ids.c" },
+    @{ Name = "test_n3mbox"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbox.c ..\src\vxd\pfw\rdcu_pfw_mbox.c ..\src\vxd\pfw\rdcu_pfw_data.c ..\src\vxd\pfw\rdcu_pfw.c ..\src\vxd\pfw\rdcu_pfw_scan.c ..\src\vxd\pfw\rdcu_pfw_line.c ..\src\vxd\pfw\rdcu_pfw_dec.c ..\src\vxd\pfw\rdcu_pfw_ids.c" },
     @{ Name = "test_n3mbx95"; Src = "/UXHCI_HOST_TEST /DRDCU95_HOST_TEST /I..\include /Inative test_n3mbx95.c ..\src\wdm\net\ndisn\rdcu_nc_lookup_95.c ..\src\vxd\pfw\rdcu_pfw_mbox.c" },
     @{ Name = "test_n5fe"; Src = "/Inative test_n5fe.c" },
     @{ Name = "test_n5_vmm"; WindowsHeaders = $true; Optimize = $true; Src = "/Oy- /Inative test_n5_vmm.c" },
@@ -731,7 +741,7 @@ $pfwStage = Join-Path $stage "pfw"
 $cmStage = Join-Path $stage "include\cm"
 [void](New-Item -ItemType Directory -Path $pfwStage -Force)
 [void](New-Item -ItemType Directory -Path $cmStage -Force)
-foreach ($p in @("vxd\pfw\rdcu_pfw.c", "vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_scan.h", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_ids.c",
+foreach ($p in @("vxd\pfw\rdcu_pfw.c", "vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_scan.h", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_dec.c", "vxd\pfw\rdcu_pfw_ids.c",
         "wdm\pfw\rdcu_pfw_ntdec.c", "wdm\pfw\rdcu_pfw_ntdec.h")) {
     $p = Join-Path $Root "src\$p"
     if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination $pfwStage }
@@ -797,7 +807,7 @@ foreach ($name in @("test_n3w95", "test_n3lk95", "test_n3mbox", "test_n3mbx95", 
 }
 foreach ($path in @(
     "include\rdcu_version.h",
-    "vxd\pfw\rdcu_pfw.c", "vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_ids.c",
+    "vxd\pfw\rdcu_pfw.c", "vxd\pfw\rdcu_pfw_scan.c", "vxd\pfw\rdcu_pfw_line.c", "vxd\pfw\rdcu_pfw_dec.c", "vxd\pfw\rdcu_pfw_ids.c",
     "vxd\pfw\rdcu_pfw.h", "vxd\pfw\rdcu_pfw_data.c", "vxd\pfw\rdcu_pfw_scan.h",
     "vxd\pfw\rdcu_pfw_mbox.c", "vxd\pfw\rdcu_pfw_mbox.h", "vxd\pfw\rdcu_pfw_stubs.h",
     "vxd\pfw\rdcu_pfw_vmm.h", "wdm\rdcu_cmnet.h",
@@ -829,6 +839,22 @@ $ctlSource = Get-Content -LiteralPath (Join-Path $stage "wdm\rdcu_hcd_ctl.c") -R
 $botPolicy = [regex]::Matches($ctlSource, '(?ms)^    value = 0;\r?\n    status = hcdReadDword\(hc, HCD_VALUE_RESUME_KEEP_BOT, &value\);.*?(?=^    XhciLogNote\(ext, "resume.keepbot.on",)')
 if ($botPolicy.Count -ne 1) { throw "xHCI Bulk-Only keep registry policy" }
 Set-Content -LiteralPath (Join-Path $testDir "xhci_keepbot_policy.h") -Value $botPolicy[0].Value -Encoding Ascii
+
+# The moderation interval (issue 0125): the driver's read, what its reports
+# say of it, and the pinned core's choice.
+$imod = [regex]::Matches($ctlSource, '(?ms)^    imod = 0;\r?\n    status = hcdReadDword\(hc, HCD_VALUE_IMOD, &imod\);.*?(?=^    /\* Off unless a value of 1 to 4)')
+$imodConst = [regex]::Matches($ctlSource, '(?m)^#define HCD_IMOD_ABSENT .*$')
+$imodReport = [regex]::Matches((Get-Content -LiteralPath (Join-Path $stage "wdm\rdcu_hcd.h") -Raw), '(?ms)^#define HCD_IMOD_STATUS\(hc\).*?(?=^\r?$)')
+$imodDoor = [regex]::Matches((Get-Content -LiteralPath (Join-Path $stage "wdm\rdcu_hcd_door.c") -Raw), '(?m)^ +(?:header->Imod(?:Status|Requested)|fields\[XHQ_FLD_IMOD_(?:STATUS|REQUESTED)\]) = .*;')
+$imodPerf = [regex]::Matches($ctlSource, '(?m)^    r->Imod(?:Status|Requested) = .*;')
+$imodCore = (& git -C $CoreDir show "$($xhciPin[0]):src/xhci/xhci_init.c") -join "`n"
+$imodChoose = [regex]::Matches($imodCore, '(?ms)^ULONG XhciImodIntervalChoose\(.*?^\}')
+$imodRange = [regex]::Matches(((& git -C $CoreDir show "$($xhciPin[0]):src/xhci/xhci.h") -join "`n"), '(?m)^#define XHCI_IMOD_INTERVAL_\w+ .*$')
+if ($imod.Count -ne 1 -or $imodConst.Count -ne 1 -or $imodReport.Count -ne 1 -or $imodDoor.Count -ne 4 -or
+    $imodPerf.Count -ne 2 -or $imodChoose.Count -ne 1 -or $imodRange.Count -ne 3) { throw "xHCI interrupt moderation policy" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_imod_core.h") -Encoding Ascii -Value (@($imodRange.Value) + $imodConst[0].Value + $imodReport[0].Value + $imodChoose[0].Value)
+Set-Content -LiteralPath (Join-Path $testDir "xhci_imod_read.h") -Encoding Ascii -Value $imod[0].Value
+Set-Content -LiteralPath (Join-Path $testDir "xhci_imod_report.h") -Encoding Ascii -Value (@($imodDoor.Value) + @($imodPerf.Value))
 
 # Compile the real suspend transaction and worker bodies with scheduled
 # kernel fakes. The driver source stays intact and each selected definition
@@ -1085,13 +1111,27 @@ if (!$startContract.Success) { throw "xHCI start: expected the production wrappe
     @($startContract.Value -split "`n"), [Text.Encoding]::ASCII)
 $gateClasses = [regex]::Match($pnpSource, '(?m)^enum \{ CorePass,[^\n]+')
 $enter = [regex]::Match($pnpSource, '(?ms)^static BOOLEAN CoreEnter\(unsigned int Caller\)\n\{.*?^\}')
+$gateParts = @(
+    [regex]::Match($pnpSource, '(?ms)^typedef struct _CORE_WAITER \{.*?^\} CORE_WAITER;'),
+    [regex]::Match($pnpSource, '(?m)^#define CORE_WAKE_BOOST [^\n]+'),
+    [regex]::Match($pnpSource, '(?ms)^static void CoreWakeFirst\(int R\)\n\{.*?^\}'),
+    $gateClasses, $enter)
+$gateRest = @(
+    [regex]::Match($pnpSource, '(?ms)^static BOOLEAN CoreTick\(void\)\n\{.*?^\}'),
+    [regex]::Match($pnpSource, '(?ms)^static void CoreRelease\(void\)\n\{.*?^\}'),
+    [regex]::Match($pnpSource, '(?ms)^static void CoreLeave\(void\)\n\{.*?^\}'),
+    [regex]::Match($pnpSource, '(?ms)^static BOOLEAN CoreTry\(void\)\n\{.*?^\}'))
+if (@(($gateParts + $gateRest) | Where-Object { !$_.Success }).Count -ne 0) { throw "EHCI gate: expected the production definitions" }
 if (($drainTags.Count -ne 4) -or !$deferred.Success -or !$deferredEntry.Success -or !$isr.Success -or !$dpc.Success -or !$claim.Success -or !$gateClasses.Success -or !$enter.Success) {
     throw "interrupt drain or EHCI gate: expected the production definitions"
 }
 [IO.File]::WriteAllLines((Join-Path $testDir "test_hcddrain.inc"),
     @((($drainTags.Value -join "`n"), $claim.Value, $isr.Value, $deferred.Value, $deferredEntry.Value, $dpc.Value -join "`n") -split "`n"), [Text.Encoding]::ASCII)
 [IO.File]::WriteAllLines((Join-Path $testDir "test_ehci_coreenter.inc"),
-    @(($gateClasses.Value + "`n" + $enter.Value) -split "`n"), [Text.Encoding]::ASCII)
+    @(($gateParts.Value -join "`n") -split "`n"), [Text.Encoding]::ASCII)
+# The whole gate for test_coregate, which runs it under a scheduler.
+[IO.File]::WriteAllLines((Join-Path $testDir "test_coregate.inc"),
+    @((($gateParts + $gateRest).Value -join "`n") -split "`n"), [Text.Encoding]::ASCII)
 
 # Run the xHCI event slice, sleep and timer wait with modelled kernel calls.
 $svcSource = [IO.File]::ReadAllText((Join-Path $Root "src\wdm\rdcu_hcd_svc.c")).Replace("`r`n", "`n")

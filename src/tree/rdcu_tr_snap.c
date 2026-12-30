@@ -1527,8 +1527,8 @@ static const char *mpstatus_text(unsigned long s)
 /*
  * Roadmap task 23.4's moderation interval: what the registry gave, what the
  * start wrote, and what the register read straight after. The driver never
- * clamps - a value outside 10-4000, or none at all, is replaced by 4000 - so
- * the reason for a default is said in words, because "I set 0 and it runs at
+ * clamps - a value outside 10-4000 is replaced by 4000, and none at all by 160
+ * (4000 up to 0.2.2.0; the interval in force is printed) - so the reason for a default is said in words, because "I set 0 and it runs at
  * 4000" is the report this line exists to answer before it is filed.
  */
 static void write_companion_imod(const SNAP_HEADER *h)
@@ -1545,7 +1545,7 @@ static void write_companion_imod(const SNAP_HEADER *h)
          h->ImodReadback);
     if (h->ImodStatus != 0) {
         comp("        ^ not read, so the driver used its default, %lu.\n",
-             SNAP_IMOD_DEFAULT);
+             h->ImodInterval);
     } else if (h->ImodRequested < SNAP_IMOD_MIN ||
                h->ImodRequested > SNAP_IMOD_MAX) {
         comp_fit(10, "        ^ %lu is outside %lu-%lu, so the driver used "

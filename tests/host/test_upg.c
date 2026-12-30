@@ -3206,6 +3206,7 @@ static FILE *logFile;
 static void *runGuard;
 static int guardClosed;
 static int upgNeedsDriver;
+static int vmdDone;             /* SYSTEM.INI's mouse line was put right */
 
 static HWND sheet, pageWnd[P_FINISH + 1];
 static int sheetWindow, welcomeWindow, upgradeWindow, cancelButton;
@@ -4260,6 +4261,13 @@ static void test_upgrade_final_message(void)
           strstr(shown, "In Device Manager, use Update Driver to install xHCI98 or this package") &&
           strstr(finalText, shown),
           "Finish and the console name the same manual recovery step");
+    finalText[0] = signingOutput[0] = '\0';
+    upgNeedsDriver = vmdDone = 1;
+    (void)inst_eng_end(INST_EXIT_FAILED, &line);
+    vmdDone = 0;
+    CHECK(strstr(finalText, "controller may be without a driver") &&
+          strstr(signingOutput, "restart Windows"),
+          "with SYSTEM.INI's mouse line put right the restart is asked for too");
 }
 
 static void test_unattended_upgrade_window(void)

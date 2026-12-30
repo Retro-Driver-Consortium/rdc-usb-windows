@@ -130,7 +130,9 @@ class CutRunTests(unittest.TestCase):
             digest = sha256(data).hexdigest()
             self.put(fd, f"releases/{name}", data)
             manifest += f"| `{name}` | {len(data)} | `{digest}` |\n"
-            rows.append(f"{digest}  {package_path(name)}  {name}\n")
+            # The game pad files of the pin are not carried (design record 0288).
+            if not name.startswith("gamepad/"):
+                rows.append(f"{digest}  {package_path(name)}  {name}\n")
         self.put(fd, "releases/MANIFEST.md", manifest)
         pin = self.save(fd, "class release")
         self.put(windows, RUN["INVENTORY"], f"# Pin {pin}, releases/MANIFEST.md.\n"
@@ -174,7 +176,8 @@ class CutRunTests(unittest.TestCase):
         archive = downloads / name
         with ZipFile(archive, "w") as zipped:
             for path, data in entries.items():
-                zipped.writestr(package_path(path), data)
+                if not path.startswith("gamepad/"):
+                    zipped.writestr(package_path(path), data)
         archive.with_suffix(".zip.sha256").write_bytes(CUT["PACK"]["manifest"](
             {name: CUT["PACK"]["zip_digest"](archive)}))
         for name in images:
@@ -196,7 +199,7 @@ class CutRunTests(unittest.TestCase):
                 text = copy.read_text(encoding="ascii")
                 self.assertIn(f"if ($fdInventoryHash -cne '{digest}') {{", text)
                 self.assertIn("windows'' copy", text)
-                self.assertIn("$expectedFileEntries -ne 18 -or $expectedOwnedInfs -ne 4", text)
+                self.assertIn("$expectedFileEntries -ne 15 -or $expectedOwnedInfs -ne 3", text)
                 self.assertTrue(copy.with_suffix(".ps1.diff").is_file())
         sidecar = downloads / (images[0] + ".sha256")
         original = sidecar.read_bytes()
@@ -280,7 +283,7 @@ class CutRunTests(unittest.TestCase):
             return subprocess.run([sys.executable, "-I", "-B", SCRIPTS / "fill-sign-win.py",
                                    "--check-signed", signed, cut, "--signer-thumbprint", "a" * 40],
                                   capture_output=True, text=True)
-        pinned = {package_path(path): data for path, data in entries.items()}
+        pinned = {package_path(path): data for path, data in entries.items() if not path.startswith("gamepad/")}
         CUT["save_meta"](cut, dict(meta, version="0.1.8.0"))
         for label, members, message in (
                 ("resigned", dict(pinned, **{"nt-x64/rdcuas.cat": b"re-signed"}), "changed a pinned"),
@@ -320,13 +323,13 @@ class CutRunTests(unittest.TestCase):
     def test_protected_files_take_the_64_bit_serial_set_whole_or_not_at_all(self):
         script = runpy.run_path(str(SCRIPTS / "fill-sign-win.py"))
         check, serial = script["protected_files"], script["PROTECTED_SERIAL"]
-        pins = {f"usbdrv/{group}/nt-x64/driver.{ext}": "0" for group in ("audio", "gamepad", "midi")
+        pins = {f"usbdrv/{group}/nt-x64/driver.{ext}": "0" for group in ("audio", "midi")
                 for ext in ("inf", "sys", "cat")}
         pins.update({f"nt-x64/rdcuas.{ext}": "0" for ext in ("inf", "sys", "cat")})
         pins["usbdrv/rdc-usb-function-drivers.cer"] = "0"
         pins["usbdrv/serial/nt-x86/rdcuser.sys"] = "0"
         self.assertEqual(len(serial), 4)
-        self.assertEqual(len(check(pins)), 13)
+        self.assertEqual(len(check(pins)), 10)
         self.assertEqual(serial & check({**pins, **dict.fromkeys(serial, "1")}).keys(), serial)
         for missing in serial:
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "Incomplete protected serial"):
@@ -352,7 +355,7 @@ class CutRunTests(unittest.TestCase):
         images = pack["f6_image_names"](version)
         archive = work / pack["downloads"](version)[0]
         pinned = {f"usbdrv/{group}/nt-x64/driver.{ext}": b"pinned"
-                  for group in ("audio", "gamepad", "midi") for ext in ("inf", "sys", "cat")}
+                  for group in ("audio", "midi") for ext in ("inf", "sys", "cat")}
         pinned.update({f"nt-x64/rdcuas.{ext}": b"pinned" for ext in ("inf", "sys", "cat")})
         pinned["usbdrv/rdc-usb-function-drivers.cer"] = b"pinned"
         if serial:

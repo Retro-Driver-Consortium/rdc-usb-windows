@@ -115,6 +115,8 @@ Shown only while the Thunderbolt / USB4 support is ticked.
 
    At each start it closes the PCI bridge windows above 4 GB that this Windows cannot use, so the controllers and devices behind them are found; it changes nothing where there are none.
 
+   On Windows 98 SE and ME Setup also installs `RDCUPFW.VXD` with the USB 2 and USB 3 drivers alone. It then keeps the address the BIOS gave a USB controller, which Windows can otherwise replace with one that does not work. `/nordcupfw` leaves it out. In a run that installs a USB or Thunderbolt driver it also removes a copy that Setup installed earlier.
+
    On Windows 2000 and XP it closes nothing while more than one processor runs, because it cannot pause the others: start Windows with `/NUMPROC=1` in `BOOT.INI` on a computer that needs it.
 
    On 32-bit Vista, 7, 8, 8.1 and 10, where the firmware setup offers "Above 4G Decoding", turn it off: with it on, those systems can stop at start on a board with a lot of memory space above 4 GB, and nothing in this package can help; with it off, `RDCUPFW.SYS` closes the windows the firmware still leaves above 4 GB.
@@ -203,7 +205,11 @@ Every run that installs, updates or uninstalls writes a log; the Welcome page sh
 
 On Windows 8, 8.1 and 10 Setup reads whether Secure Boot is on. Where it is on, Setup stops before any change when the USB 3 drivers are in the run: Windows would load none of them, and every USB 3 controller, the keyboard's and mouse's included, would stop working. On 32-bit Windows it also stops when the Thunderbolt / USB4 support is in the run: Windows makes the connection manager a boot driver while it installs its filter, and a start that cannot load it does not finish. Setup says so and stays on the page, so the box can be unticked. Turn Secure Boot off in the computer's firmware setup to install them.
 
-On Windows Vista through 10 x64, the signed UAS, gamepad, MIDI, audio and
+Setup installs no game pad driver: for USB game pads use
+[rdc-winhid](https://github.com/Retro-Driver-Consortium/rdc-winhid). A pad that an
+earlier release set up keeps its driver when you update.
+
+On Windows Vista through 10 x64, the signed UAS, MIDI, audio and
 serial drivers require Test Mode. When Setup installs UAS or you select one of the
 other signed offers, Setup verifies and adds
 `USBDRV\rdc-usb-function-drivers.cer` to the machine Root and
@@ -233,6 +239,7 @@ Windows 11 reports itself as Windows 10 from build 22000, and it has a USB4 conn
 6. The silent install is off by default: `RdcUsbSilentInstall` on the USB tab. Turned on, it installs hubs, keyboards, mice and Bulk-Only disks without the Add New Hardware wizard, and puts its `SilentClasses` list in place; turned off, it sets the value back to 0 and leaves the list. It takes effect after restart.
 7. The takeover box is not offered: a USB 3 controller that another manufacturer's driver runs is left to that driver.
 8. After the uninstall's restart, Windows 98 SE and ME find the USB 3 controller again and open their New Hardware wizard; click Next until Finish (Windows then leaves the controller without a driver), then run the uninstall again each time Setup asks for a restart, until it no longer does; a run refuses until that wizard is finished.
+9. If `SYSTEM.INI` has the line `mouse=*vmd`, which WINUSB can leave behind, Setup puts Windows' own line back: `mouse=*vmouse, msmouse.vxd`. With `*vmd`, Windows 98 stops with a blue screen when a USB mouse is used, and on Me the mouse does not move. Setup changes nothing while WINUSB or another maker's mouse driver is in use. Uninstall keeps Windows' own line.
 
 ## Windows 98 first edition
 

@@ -39,6 +39,14 @@ INST_U32 trs_absent_def(const TRS_ROW *r)
                                           : r->AbsentDef;
 }
 
+/* What the driver uses for a value it refuses: AbsentDef, or a range row's
+ * Accept where it has one (issue 0125). */
+static INST_U32 trs_refused_def(const TRS_ROW *r)
+{
+    return r->Effect == TRS_EFF_RANGE && r->Accept != 0 ? r->Accept
+                                                        : trs_absent_def(r);
+}
+
 INST_U32 trs_install_def(const TRS_ROW *r)
 {
     if (r == NULL) {
@@ -104,7 +112,7 @@ static const TRS_ROW trsRows[] = {
     { "RdcUsbUsb2Bos", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
     { "RdcUsbXhciImodInterval250ns", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
-      TRS_EFF_RANGE, 0, 4000UL, 160UL, NULL },
+      TRS_EFF_RANGE, 4000UL, 160UL, 160UL, NULL },
     { "RdcUsbLogDebugView", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_NONZERO, 0, 0UL, 0UL, NULL },
     { "RdcUsbPollIdleMs", TRS_TAB_USB, A, TRS_AP_CTRL, 1,
@@ -1417,7 +1425,7 @@ INST_U32 trs_effective(const TRS_ROW *r, int found, INST_U32 v,
                            (x->Accept & (1UL << v)) == 0) ||
                           (x->PickCount > 0 && !inst_value_takes(x, v)))) {
             *how = TRS_HOW_DEFAULT;
-            e = trs_absent_def(r);
+            e = trs_refused_def(r);
         }
         break;
     case TRS_EFF_CLAMP:
@@ -1586,7 +1594,7 @@ void trs_raw_text_held(const TRS_ROW *r, const TRS_RAW *v, INST_U32 held,
         }
         /* XhciEventRingTrbs: another type is the larger ring. */
         trs_value_text(r, r->Effect == TRS_EFF_RING ? 1024UL
-                                                    : trs_absent_def(r),
+                                                    : trs_refused_def(r),
                        t, sizeof(t));
         tr_sprintf(out, cap, "not a number (the driver uses %s)", t);
         break;

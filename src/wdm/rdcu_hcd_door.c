@@ -2462,8 +2462,8 @@ static ULONG hcdDoorSnapshot(PHCD_CONTROLLER hc, const UCHAR *guid,
     header->SwitchRead = ext->Log.SwitchRead;
     header->RingHead = ext->Log.Head;
     header->RingUsed = ext->Log.Used;
-    header->ImodStatus = ext->ImodStatus;
-    header->ImodRequested = ext->ImodRequested;
+    header->ImodStatus = HCD_IMOD_STATUS(hc);
+    header->ImodRequested = HCD_IMOD_REQUESTED(hc);
     header->ImodInterval = ext->ImodInterval;
     header->ImodReadback = ext->ImodReadback;
     header->TearDetector = ext->CheckCallbacks + ext->DpcCount +
@@ -2676,8 +2676,8 @@ static NTSTATUS hcdDoorQuery(PHCD_CONTROLLER hc, PUCHAR buf, ULONG outLen,
         fields[XHQ_FLD_TOL_DEAD_ARMED] = ext->Tol.Dead.Armed;
         fields[XHQ_FLD_TOL_DEAD_START_GEN] = ext->Tol.Dead.StartGen;
         fields[XHQ_FLD_TOL_DEAD_STAMP] = ext->Tol.Dead.Stamp;
-        fields[XHQ_FLD_IMOD_STATUS] = ext->ImodStatus;
-        fields[XHQ_FLD_IMOD_REQUESTED] = ext->ImodRequested;
+        fields[XHQ_FLD_IMOD_STATUS] = HCD_IMOD_STATUS(hc);
+        fields[XHQ_FLD_IMOD_REQUESTED] = HCD_IMOD_REQUESTED(hc);
         fields[XHQ_FLD_IMOD_INTERVAL] = ext->ImodInterval;
         fields[XHQ_FLD_IMOD_READBACK] = ext->ImodReadback;
         fields[XHQ_FLD_REMOVED_DOORBELLS] = ext->RemovedDoorbells;

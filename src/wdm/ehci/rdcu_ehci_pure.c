@@ -23,14 +23,80 @@ int RdcuEhciOhciPortsOk(RDCU_EHCI_U32 RhDescriptorA)
     return ports >= 1 && ports <= 15;
 }
 
-/* EHCI 1.0, section 2.2: CAPLENGTH at 00h and HCIVERSION at 02h.
-   IRQL: any; no lock required. */
+/* EHCI 1.0, sections 2.2.1 and 2.2.2: CAPLENGTH at 00h, a reserved byte
+   at 01h, HCIVERSION at 02h. The operational registers are dwords, so
+   CAPLENGTH is a multiple of four. IRQL: any; no lock required. */
 int RdcuEhciCapsOk(RDCU_EHCI_U32 CapHeader)
 {
+    RDCU_EHCI_U32 length = CapHeader & 0xFFUL;
     RDCU_EHCI_U32 version = CapHeader >> 16;
 
-    return (CapHeader & 0xFFUL) >= 0x0CUL && version != 0 &&
+    return length >= 0x0CUL && (length & 3UL) == 0 &&
+           (CapHeader & 0xFF00UL) == 0 && version != 0 &&
            version <= 0x01FFUL;
+}
+
+/* EHCI 1.0, section 2.2.3: N_PORTS (3:0) is 1 to 15, and bits 6:5 and
+   19:17 are reserved. Bits 31:24 are reserved too, but controllers with
+   an embedded transaction translator report it there, so they are not
+   judged. IRQL: any; no lock required. */
+int RdcuEhciHcsParamsOk(RDCU_EHCI_U32 HcsParams)
+{
+    return (HcsParams & 0x0FUL) != 0 && (HcsParams & 0x000E0060UL) == 0;
+}
+
+/* The capability registers, then the operational registers whose
+   values tell (EHCI 1.0, sections 2.3.2, 2.3.4 and 2.3.8). It only
+   reads, and refuses whatever USBSTS says of a halt: a range that is not
+   the controller's can show HCHalted set. The PCI function's memory
+   decode is not turned off to compare: firmware or a debug port may be
+   using the registers (issue 0122). IRQL and locking follow Read. */
+static int EhciWindowOk(void *Window, RDCU_EHCI_U32 Length, RDCU_EHCI_READ32 Read,
+                        RDCU_EHCI_U32 *Report)
+{
+    RDCU_EHCI_U32 caps[3];
+    RDCU_EHCI_U32 op, i;
+
+    for (i = 0; i < 3; i++) {
+        /* HCCPARAMS ends at 0Ch. */
+        if (Length < 4 * i + sizeof(RDCU_EHCI_U32)) {
+            *Report = 0;
+            return 0;
+        }
+        caps[i] = *Report = Read(Window, 4 * i);
+        if ((i == 0 && !RdcuEhciCapsOk(caps[0])) ||
+            (i == 1 && !RdcuEhciHcsParamsOk(caps[1])) ||
+            caps[i] == 0xFFFFFFFFUL) {
+            return 0;
+        }
+    }
+    op = caps[0] & 0xFFUL;
+    /* PORTSC(n) is at 40h + 4n from the operational registers. */
+    if (Length < op + 0x44UL + 4UL * (caps[1] & 0x0FUL)) {
+        *Report = 0;
+        return 0;
+    }
+    *Report = Read(Window, op + 0x04UL);        /* USBSTS */
+    if (*Report == 0xFFFFFFFFUL) {
+        return 0;
+    }
+    *Report = Read(Window, op + 0x0CUL);        /* FRINDEX, bits 13:0 */
+    if ((*Report & ~0x3FFFUL) != 0) {
+        return 0;
+    }
+    /* CONFIGFLAG: its reserved bits are not judged, as no system does. */
+    *Report = Read(Window, op + 0x40UL);
+    if (*Report == 0xFFFFFFFFUL) {
+        return 0;
+    }
+    /* The capability registers are constant. */
+    for (i = 0; i < 3; i++) {
+        *Report = Read(Window, 4 * i);
+        if (*Report != caps[i]) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* Record 0052, section 5.8. IRQL and locking follow Read. */
@@ -40,14 +106,21 @@ int RdcuEhciProbeWindow(RDCU_EHCI_U32 Type, RDCU_EHCI_U32 PciId, void *Window,
     RDCU_EHCI_U32 descriptor, mask;
     unsigned attempt;
 
+    if (Type != RDCU_EHCI_HC_OHCI) {
+        /* One read that went wrong refuses no controller: the whole check
+           again, as the OHCI's below. */
+        for (attempt = 0; attempt < 4; attempt++) {
+            if (EhciWindowOk(Window, Length, Read, Report)) {
+                return 1;
+            }
+        }
+        return 0;
+    }
     *Report = 0;
     if (Length < sizeof(RDCU_EHCI_U32)) {
         return 0;
     }
     *Report = Read(Window, 0x00);
-    if (Type != RDCU_EHCI_HC_OHCI) {
-        return RdcuEhciCapsOk(*Report);
-    }
     if (!RdcuEhciOhciRevisionOk(*Report)) {
         return 0;
     }
@@ -491,43 +564,171 @@ int RdcuEhciPlatSide(int Vmm, int Nt)
     return RDCU_EHCI_PLAT_REFUSE;
 }
 
-/* rdcu_ehci_pure.h: a thread's entry. IRQL: any; the gate's spin lock held. */
-int RdcuEhciCoreGateEnter(RDCU_EHCI_CGATE *G)
+/* A waiter off the queue. The next first waiter has its own passes. IRQL:
+   any; the gate's spin lock held. */
+static void CoreGateUnlink(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W)
 {
-    if (G->Held) {
-        return RDCU_EHCI_CGATE_WAIT;
+    RDCU_EHCI_CWAITER *prev = 0;
+    RDCU_EHCI_CWAITER *at = G->First;
+
+    while (at != 0 && at != W) {
+        prev = at;
+        at = at->Next;
     }
-    G->Held = 1;
-    return RDCU_EHCI_CGATE_TAKEN;
+    if (at == 0) {
+        return;
+    }
+    if (prev == 0) {
+        G->First = W->Next;
+        G->Passes = 0;
+        G->Lost = 0;
+        G->Refused = 0;
+        G->Late = 0;
+    } else {
+        prev->Next = W->Next;
+    }
+    if (G->Last == W) {
+        G->Last = prev;
+    }
+    W->Next = 0;
+    W->Queued = 0;
+    W->Woken = 0;
+}
+
+/* A waiter to the end of the queue. IRQL: any; the gate's spin lock held. */
+static void CoreGateAppend(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W)
+{
+    W->Next = 0;
+    W->Queued = 1;
+    W->Woken = 0;
+    if (G->Last != 0) {
+        G->Last->Next = W;
+    } else {
+        G->First = W;
+    }
+    G->Last = W;
+}
+
+/* rdcu_ehci_pure.h: a thread's entry, its record queued when it must wait.
+   A queued thread takes a free gate as the first, or when it was woken: the
+   timer may have moved it back since, and a wake must not be wasted while
+   nobody is in. IRQL: any; the gate's spin lock held. */
+int RdcuEhciCoreGateEnter(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W)
+{
+    if (!G->Held) {
+        if (W->Queued) {
+            if (G->First == W || W->Woken) {
+                CoreGateUnlink(G, W);
+                G->Held = 1;
+                G->Turns++;
+                return RDCU_EHCI_CGATE_TAKEN;
+            }
+        } else if (G->First == 0 || G->Passes < RDCU_EHCI_CGATE_PASSES) {
+            if (G->First != 0) {
+                G->Passes++;
+            }
+            G->Held = 1;
+            G->Turns++;
+            return RDCU_EHCI_CGATE_TAKEN;
+        }
+    }
+    if (!W->Queued) {
+        CoreGateAppend(G, W);
+    } else {
+        if (G->First == W) {
+            G->Late = 0;
+            if (G->ByDpc && W->Woken) {
+                G->Lost++;
+            }
+        }
+        W->Woken = 0;
+    }
+    return RDCU_EHCI_CGATE_WAIT;
 }
 
 /* rdcu_ehci_pure.h: a DPC's try; a failed try leaves the mark the release
-   reads under the same lock, so no poll is lost between them. IRQL: any;
-   the gate's spin lock held. */
+   reads under the same lock, so no poll is lost between them. A free gate
+   is refused only for a first waiter that DPCs of another processor have
+   kept out though it runs (Lost); the tick ends that where it does not
+   come. IRQL: any; the gate's spin lock held. */
 int RdcuEhciCoreGateTry(RDCU_EHCI_CGATE *G)
 {
-    if (G->Held) {
+    if (G->Held || (G->First != 0 && G->Lost >= RDCU_EHCI_CGATE_LOST)) {
         G->Missed = 1;
+        if (!G->Held) {
+            G->Refused = 1;
+        }
         return RDCU_EHCI_CGATE_MARKED;
     }
     G->Held = 1;
+    G->ByDpc = 1;
     return RDCU_EHCI_CGATE_TAKEN;
 }
 
-/* rdcu_ehci_pure.h: the release, a thread's or a DPC's. The wake is set at
-   every release, so a waiter that tested the gate held before this release
-   and has not yet waited finds the event set. IRQL: any; the gate's spin
-   lock held. */
-int RdcuEhciCoreGateLeave(RDCU_EHCI_CGATE *G)
+/* What is owed once the gate is free: the first waiter's wake, and the
+   poll of a DPC that was turned away. IRQL: any; the gate's spin lock
+   held. */
+static int CoreGateOwed(RDCU_EHCI_CGATE *G)
 {
-    int r = RDCU_EHCI_CGATE_WAKE;
+    int r = 0;
 
-    G->Held = 0;
+    if (G->First != 0) {
+        G->First->Woken = 1;
+        r = RDCU_EHCI_CGATE_WAKE;
+    }
     if (G->Missed) {
         G->Missed = 0;
         r |= RDCU_EHCI_CGATE_QUEUE;
     }
     return r;
+}
+
+/* rdcu_ehci_pure.h: the release, a thread's or a DPC's. First is woken at
+   every release, so a waiter that queued before this release and has not
+   yet waited finds its event set. IRQL: any; the gate's spin lock held. */
+int RdcuEhciCoreGateLeave(RDCU_EHCI_CGATE *G)
+{
+    G->Held = 0;
+    G->ByDpc = 0;
+    return CoreGateOwed(G);
+}
+
+/* rdcu_ehci_pure.h: a waiter leaves without the gate. A free gate may have
+   been kept for it, so the first that remains is woken. IRQL: any; the
+   gate's spin lock held. */
+int RdcuEhciCoreGateGiveUp(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W)
+{
+    CoreGateUnlink(G, W);
+    return G->Held ? 0 : CoreGateOwed(G);
+}
+
+/* rdcu_ehci_pure.h: the timer's look, at even times, whether or not the
+   gate is held then. A first waiter that was woken and does not come is one
+   the system does not let run (Windows ME can hold a thread so). It must
+   not keep the others out with it. It keeps its wake: should it run after
+   all, it need not wait again. A waiter that came and found the gate held
+   is not late, however long the hold. While the gate is held the release
+   wakes and queues. IRQL: any; the gate's spin lock held. */
+int RdcuEhciCoreGateTick(RDCU_EHCI_CGATE *G)
+{
+    RDCU_EHCI_CWAITER *w = G->First;
+    int due = 0;
+
+    if (w == 0) {
+        return 0;
+    }
+    if (G->Refused) {
+        G->Refused = 0;         /* DPCs stood back long enough */
+        G->Lost = 0;
+        due = 1;
+    }
+    if (w->Woken && ++G->Late >= RDCU_EHCI_CGATE_LATE) {
+        CoreGateUnlink(G, w);
+        CoreGateAppend(G, w);
+        w->Woken = 1;
+        due = 1;
+    }
+    return due && !G->Held ? CoreGateOwed(G) : 0;
 }
 
 /* rdcu_ehci_pure.h. IRQL: any; no lock held. */
