@@ -186,6 +186,9 @@ int inst_jrnw_flush_name(const char *path, int nt)
                     FILE_SHARE_READ, NULL, OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
+        if (only) {
+            SetFileAttributesA(path, attrs);
+        }
         return 0;
     }
     if (!nt) {

@@ -126,6 +126,72 @@ typedef struct PFW_XHCI_REC {
 #define PFW_RES_LINE_BAD    0x400UL /* a line refused                    */
 #define PFW_RES_LINE_95     0x800UL /* Windows 95: no pass               */
 
+/* ---- the decode pass (rdcu_pfw_dec.c; design record 0290) ---- */
+
+#define PFW_CFG_BAR0        0x10UL
+#define PFW_CMD_MEM         0x0002UL    /* Memory Space Enable          */
+#define PFW_CMD_BM          0x0004UL    /* Bus Master                   */
+#define PFW_CLASS_OHCI      0x0C0310UL
+#define PFW_CLASS_EHCI      0x0C0320UL
+#define PFW_MAX_DEC         16
+#define PFW_RES_DECODE      0x1000UL    /* a controller's decode turned on */
+#define PFW_RES_DECODE_ONLY 0x2000UL    /* RdcUsbPfwDecodeOnly: no other
+                                           pass ran                     */
+#define PFW_DEC_DEPTH       32          /* bridges on the way to bus 0  */
+/* PfwDecodeReach's answers. */
+#define PFW_DEC_REACHED     1
+#define PFW_DEC_CLOSED      0
+#define PFW_DEC_ROOT        2
+#define PFW_DEC_LOWEST      0x01000000UL    /* 16 MB, above ISA memory  */
+#define PFW_CFG_MEM         0x20UL      /* a bridge's memory window     */
+
+/* A decode record's outcome. */
+#define PFW_DEC_ON          1
+#define PFW_DEC_REFUSED     2           /* did not read back: written back */
+#define PFW_DEC_NOADDR      3           /* no usable address: left      */
+#define PFW_DEC_LOW         4           /* below every window in use, so
+                                           possibly RAM: left           */
+#define PFW_DEC_TAKEN       5           /* another window is there: left */
+#define PFW_DEC_BRIDGE      6           /* not forwarded to its bus: left */
+#define PFW_DEC_DOUBT       7           /* not shown to be free: left   */
+
+/* 8 bytes: bus, device and function, the outcome, log2 of the
+ * size of the BAR at 10h (0: not read), that BAR as the firmware left
+ * it. */
+typedef struct PFW_DEC_REC {
+    PFW_U8 Bus;
+    PFW_U8 DevFn;
+    PFW_U8 Outcome;
+    PFW_U8 Size;
+    PFW_U32 Bar;
+} PFW_DEC_REC;
+
+/* One range held against everything that decodes memory now. */
+typedef struct PFW_DEC_SCAN {
+    PFW_U32 Bus;            /* the controller's                         */
+    PFW_U32 Bar;            /* the range's first and last address       */
+    PFW_U32 Last;
+    PFW_U32 Low;            /* the lowest window in use                 */
+    PFW_U32 Near;           /* the nearest register window below Bar,   */
+    PFW_U32 NearTop;        /* and the most it can reach                */
+    PFW_U32 Floor;          /* the last address below Bar in a window
+                               whose end is known                       */
+    PFW_U32 UpOf;           /* the bus PfwDecodeReach was last asked for */
+    PFW_U32 UpDepth;        /* and the bridges above it                 */
+    PFW_U32 PathBase;       /* the window base and the subordinate bus  */
+    PFW_U32 PathSub;        /* of the controller's own bridge           */
+    PFW_U32 Depth;          /* the bridges on the way to bus 0          */
+    PFW_U8 PathBus[PFW_DEC_DEPTH];
+    PFW_U8 PathDevFn[PFW_DEC_DEPTH];
+    PFW_U8 UpBus[PFW_DEC_DEPTH];
+    PFW_U8 UpDevFn[PFW_DEC_DEPTH];
+    int UpRoot;             /* they end on another host bridge's bus    */
+    int Pref;               /* the range is a prefetchable BAR's        */
+    int Far;                /* one whose first address no access gets
+                               to may reach the range                   */
+    int Hit;                /* something in use lies in the range       */
+} PFW_DEC_SCAN;
+
 /* The switch's setting in force. */
 #define PFW_SW_OFF          0
 #define PFW_SW_ON           1
@@ -192,6 +258,8 @@ typedef struct PFW_RESULT {
     PFW_U32 NNhi;           /* the pass's NHIs                          */
     PFW_U32 NhiBus[PFW_MAX_NHI];
     PFW_U32 NhiDevFn[PFW_MAX_NHI];
+    PFW_U32 NDec;           /* records in Dec                           */
+    PFW_DEC_REC Dec[PFW_MAX_DEC];
 } PFW_RESULT;
 
 /* The host interfaces rdcucm.inf's 98 SE and ME models name by id,
@@ -232,5 +300,13 @@ int PfwIsNhi(PFW_U32 id, PFW_U32 classReg);
 /* Steps 2 to 6 over every bus, with r->Switch.Setting in force. */
 int PfwLineSystem(PFW_U32 vmmVersion);
 void PfwLines(PFW_RESULT *r, PFW_U32 vmmVersion);
+/* The decode pass over every bus. */
+void PfwDecode(PFW_RESULT *r);
+int PfwDecodeBar(PFW_U32 lo, PFW_U32 hi);
+/* RdcUsbPfwDecodeOnly as read. */
+int PfwDecodeOnly(const PFW_SWITCH *s);
+PFW_U32 PfwBaseLo(PFW_U32 r24);
+PFW_U32 PfwLimitLo(PFW_U32 r24);
+int PfwPortOf(PFW_U32 sec, PFW_U32 *portBus, PFW_U32 *portDevFn);
 
 #endif

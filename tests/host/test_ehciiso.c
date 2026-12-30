@@ -14,7 +14,13 @@ typedef long LONG, NTSTATUS;
 typedef int KIRQL, KSPIN_LOCK;
 typedef void VOID, *PVOID, *PDEVICE_OBJECT, *USBD_PIPE_HANDLE, *PMDL;
 typedef int XHCI_FUNC, XHCI_XPORT, RDCU_EHCI_PLACE;
-typedef struct { int Live; ULONG MaxXfer; } RDCU_EHCI_DEV;
+typedef struct {
+    int Live;
+    ULONG MaxXfer;
+    RDCU_DEV *Handle;
+    ULONG AltKnown;
+    UCHAR AltNow[32];
+} RDCU_EHCI_DEV;
 typedef struct { RDCU_DEVADDR QuadPart; ULONG LowPart; } PHYSICAL_ADDRESS;
 typedef struct Link { struct Link *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY, RDCU_EHCI_LINK;
 typedef struct Irp IRP, *PIRP;
@@ -286,6 +292,44 @@ RDCU_STATUS RdcuXferCancel(RDCU_PIPE *p)
 }
 
 #include "ehci_usbdi_iso.h"
+
+static UD_FUNC *Funcs;
+static RDCU_EHCI_DEV *ResetDev;
+static RDCU_STATUS openStatus, selectStatus, hookStatus;
+static int opens, selects;
+
+RDCU_STATUS RdcuPipeOpen(RDCU_DEV *d, const RDCU_U8 *ep, RDCU_PIPE **pipe)
+{
+    (void)d;
+    (void)ep;
+    (void)pipe;
+    opens++;
+    return openStatus;
+}
+
+RDCU_STATUS RdcuPipeIsoInfo(RDCU_PIPE *pipe, RDCU_ISO_INFO *info)
+{
+    (void)pipe;
+    (void)info;
+    return RDCU_OK;
+}
+
+RDCU_STATUS RdcuDevSelectAlt(RDCU_DEV *d, RDCU_U32 iface, RDCU_U32 alt)
+{
+    (void)d;
+    (void)iface;
+    (void)alt;
+    selects++;
+    return selectStatus;
+}
+
+static int HidRestoreDevice(RDCU_EHCI_DEV *d) { (void)d; return (int)hookStatus; }
+static int MscRestoreDevice(RDCU_EHCI_DEV *d) { (void)d; return USB_OK; }
+static int RtsxUsbRestoreDevice(RDCU_EHCI_DEV *d) { (void)d; return USB_OK; }
+static int UvcRestoreDevice(RDCU_EHCI_DEV *d) { (void)d; return USB_OK; }
+static int AudioRestoreDevice(RDCU_EHCI_DEV *d) { (void)d; return USB_OK; }
+
+#include "ehci_usbdi_reset.h"
 
 static UD_FUNC func;
 static RDCU_EHCI_DEV dev;
@@ -662,8 +706,47 @@ static void DeviceGone(BOOLEAN closePipe)
     Clean();
 }
 
+/* A reset's restore answers RDCU_E_NOMEM where a select or a pipe's open had
+   no memory, so that the core drops the device (core design record 0122);
+   another failed open is an I/O error. */
+static void ResetRestore(void)
+{
+    static UD_FUNC f;
+    static RDCU_EHCI_DEV d;
+    RDCU_DEV *handle = (RDCU_DEV *)&d;
+
+    memset(&f, 0, sizeof(f));
+    memset(&d, 0, sizeof(d));
+    d.Handle = handle;
+    f.Dev = &d;
+    f.Pipe[0].Used = f.Pipe[1].Used = 1;
+    Funcs = &f;
+    ResetDev = &d;
+    opens = selects = 0;
+    openStatus = RDCU_E_NOMEM;
+    CHECK_EQ(RdcuSvcDevResetRestore(NULL, handle), RDCU_E_NOMEM, "open with no memory");
+    CHECK_EQ(opens, 1, "no open after the failed one");
+    openStatus = RDCU_E_FAILED;
+    CHECK_EQ(RdcuSvcDevResetRestore(NULL, handle), RDCU_E_IO, "other failed open");
+    openStatus = RDCU_OK;           /* no handle given back */
+    CHECK_EQ(RdcuSvcDevResetRestore(NULL, handle), RDCU_E_IO, "open with no handle");
+    f.Iface[0].F = &f;
+    f.Iface[0].Alt = 1;
+    selectStatus = RDCU_E_NOMEM;
+    opens = 0;
+    CHECK_EQ(RdcuSvcDevResetRestore(NULL, handle), RDCU_E_NOMEM, "select with no memory");
+    CHECK_EQ(opens, 0, "no open after the failed select");
+    hookStatus = RDCU_E_NOMEM;
+    selects = 0;
+    CHECK_EQ(RdcuSvcDevResetRestore(NULL, handle), RDCU_E_NOMEM, "class restore with no memory");
+    CHECK_EQ(selects, 0, "no select after the failed restore");
+    Funcs = NULL;
+    ResetDev = NULL;
+}
+
 int main(void)
 {
+    ResetRestore();
     Read(128, 3060, UD_ISO_INFLIGHT, 0, FALSE);
     Read(256, 3072, UD_ISO_INFLIGHT, 13, TRUE);
     Read(1024, 3072, 3, 13, FALSE);

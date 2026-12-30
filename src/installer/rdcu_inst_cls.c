@@ -727,6 +727,14 @@ int inst_fn_validate(INST_OPTS *opts, const INST_ENV *env,
             c->Alias && !c->Tick) {
             continue;
         }
+        /* Design record 0288: an older command line's game pad choice is
+         * taken out, so that nothing after this reads it. */
+        if (i == INST_FN_GAMEPAD) {
+            memmove(c, c + 1, (size_t)(opts->ChoiceCount - n - 1) * sizeof(*c));
+            opts->ChoiceCount--;
+            n--;
+            continue;
+        }
         if (i == INST_FN_COUNT || instFn[i].Tier == INST_TIER_TEST ||
             !inst_fn_for(i, env)) {
             char text[160];

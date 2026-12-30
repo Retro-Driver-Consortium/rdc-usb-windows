@@ -17,6 +17,10 @@ When two issue files share a number, the file that reached `dev` first keeps it.
 - [0118](0118-98se-ehci-audio-behind-hs-hub-no-playback.md): Windows 98 SE, USB audio behind a high speed hub on `rdcuehci.sys` does not play (emulator; open, cause not established).
 - [0119](0119-package-texts-0220.md): the 0.2.2.0 package, texts that are wrong or cut off (emulator and file reading; open, for the next version).
 - [0120](0120-98se-stuck-tree-start-and-plug-freeze.md): Windows 98 SE, in the xHCI stress leg the launch of a test program gave no output in some runs, and one run froze at the first plug (emulator; open, causes not established).
+- [0122](0122-98se-ehci-window-on-hidden-device.md): Windows 98 SE without ACPI, both EHCI controllers placed on chipset registers that no PCI function shows, Code 33 (field report; the check is tightened and `RDCUPFW.VXD` keeps the firmware's address, read in guests; the report from the reporter's PC with 0.2.3.0 decides).
+- [0123](0123-nt-xhci-hub-open-without-access.md): Windows NT 3.1 to 4.0, `rdcuxhci.sys`' root hub refuses an open that asks for no access, so the USB Tree listed no device behind a USB 3 controller (the Tree asks again with access; the driver is open).
+- [0124](0124-nt-ch341-maker-driver-unplug-stops-usb.md): Windows NT 3.51 and 4.0, after a CH341 adapter with WCH's own driver is unplugged no USB device is seen until a restart (emulator readings; changed by design record 0291 and read with the change).
+- [0125](0125-f6-driver-interrupt-interval.md): the USB 3 driver loaded from the F6 image ran at one interrupt each millisecond, since only the INF writes `RdcUsbXhciImodInterval250ns` (changed; the reporter's next measurement tells the speed).
 
 ## Carried from xHCI98
 

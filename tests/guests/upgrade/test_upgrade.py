@@ -107,7 +107,9 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
     files_a = make_archive(prev, old_rows, previous_version, name == "7x64-uas")
     xp_serial = name == "xp-upg" and mutation != "same-files"
     final_rows = rows + [XP_SERIAL_CHILD] if xp_serial and mutation != "xp-serial-missing-inf" else rows
-    files_b = make_archive(cand, final_rows, previous_version if mutation == "same-files" else "2.0.0.0",
+    # The candidate carries no game pad driver (design record 0288).
+    carried = [row for row in final_rows if row.role != "gamepad"]
+    files_b = make_archive(cand, carried, previous_version if mutation == "same-files" else "2.0.0.0",
                            name == "7x64-uas", same_image=mutation == "same-image",
                            qemu_image=mutation.startswith("qemu-"), mixed_image=mutation == "mixed-flavours",
                            inf_overrides=candidate_infs)
@@ -162,6 +164,8 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
                 service = "rdcuas"
             instance = row.instance + "\\fixture"
             inf, sysfile = f"{tag}{index:06X}.I", f"{tag}{index:06X}.S"
+            if tag == "B" and row.role == "gamepad":
+                files = {**files, row.inf: files_a[row.inf], row.image: files_a[row.image]}
             data = files.get(row.inf, b"synthetic in-box INF")
             if tag == "B" and mutation == "old-bridge-inf" and row.role == "uas-bridge":
                 data = files_a[row.inf]
@@ -183,6 +187,8 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
             if tag == "B" and ((mutation == "old-image" and row.role == "controller") or
                                (mutation == "old-bridge" and row.role == "uas-bridge")):
                 data = files_a[row.image]
+            if tag == "B" and mutation == "pad-changed" and row.role == "gamepad":
+                data = b"a game pad image the run changed"
             (logs / sysfile).write_bytes(data)
             inf_path = r"C:\WINDOWS\INF\OEM2.INF" if row == XP_SERIAL_CHILD else r"C:\WINDOWS\INF\OEM1.INF"
             records.append("\t".join(["node", instance, "1", "00000008", "0", service,
@@ -211,6 +217,9 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
                 (root / f"{tag}-{role}-disk.bin").write_bytes(challenge)
         write(logs / (tag + "DISK.TXT"), "".join(disk_lines))
     write(root / "final-uas.log", "usb_uas_command fixture read\n")
+    write(logs / "CWIN.TXT", "")
+    for tag in "CB":
+        write(logs / (tag + "PFRO.REG"), nt_export([]))
     write(logs / "BWIN.TXT", "")
     write(logs / "BNOUS.TXT", "1 0\n" if mutation == "rdcuas-idle" else "0 0\n")
     if mutation == "pending":
@@ -237,6 +246,18 @@ def model(root, leg, mutation, *, legacy_previous=False, candidate_infs=None):
             write(root / f"final-regs-{index}.txt", f"CS =0010 EIP=c000a88{index} CR0=1 CPL=0 HLT={hlt}\n")
     write(root / "result.json", json.dumps(result) + "\n")
     return candidate, previous
+
+
+def nt_export(pairs):
+    """A regedit export of the Session Manager key with these queued pairs."""
+    text = ('Windows Registry Editor Version 5.00\n\n'
+            '[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Session Manager]\n')
+    if pairs:
+        data = "".join(f"{source}\0{target}\0" for source, target in pairs) + "\0"
+        codes = [f"{byte:02x}" for byte in data.encode("utf-16-le")]
+        rows = [",".join(codes[at:at + 20]) for at in range(0, len(codes), 20)]
+        text += '"PendingFileRenameOperations"=hex(7):' + ",\\\n  ".join(rows) + "\n"
+    return text + "\n"
 
 
 def altered(path, old, new):
@@ -297,6 +318,94 @@ class UpgradeTest(unittest.TestCase):
         root = self.root / f"fixture-{index}"
         candidate, previous = model(root, spec, fault)
         return module.judge_leg(spec, root, candidate, previous)
+
+    def test_retained_game_pad(self):
+        for leg in ("98se-upg", "xp-upg"):
+            for mutation, expected in (("pass", True), ("pad-changed", False)):
+                with self.subTest(leg=leg, mutation=mutation):
+                    root = self.root / f"pad-{leg}-{mutation}"
+                    candidate, previous = model(root, self.legs[leg], mutation)
+                    with Package(root / "previous.zip") as old, Package(root / "candidate.zip") as new:
+                        checks = judge.assess(self.legs[leg], root, old, new, notes=[])
+                    self.assertIs(checks["old-drivers-replaced"], expected)
+
+    def test_retained_game_pad_is_no_change_and_may_not_be_queued(self):
+        from package_input import unchanged_files
+        rows = drivers("98se-upg")
+        carried = [row for row in rows if row.role != "gamepad"]
+        one, two = self.root / "one.zip", self.root / "two.zip"
+        make_archive(one, rows, "1.0.0.0", False)
+        make_archive(two, carried, "1.0.0.0", False)
+        with Package(one) as old, Package(two) as new:
+            self.assertTrue(unchanged_files(replacement_files("98se-upg", old), old.inventory, new.inventory))
+        root = self.root / "queued"
+        model(root, self.legs["98se-upg"], "pass")
+        write(root / "logs" / "BWIN.TXT", "[rename]\nC:\\WINDOWS\\SYSTEM32\\DRIVERS\\rdcupad.sys=X\n")
+        with Package(root / "previous.zip") as old, Package(root / "candidate.zip") as new:
+            checks = judge.assess(self.legs["98se-upg"], root, old, new, notes=[])
+        self.assertIs(checks["old-drivers-replaced"], False)
+        write(root / "logs" / "BWIN.TXT", "")
+        write(root / "logs" / "CWIN.TXT", "[rename]\nNUL=C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCUPAD.SYS\n")
+        with Package(root / "previous.zip") as old, Package(root / "candidate.zip") as new:
+            checks = judge.assess(self.legs["98se-upg"], root, old, new, notes=[])
+        self.assertIs(checks["old-drivers-replaced"], False)
+        # Another file whose name only begins as the driver's does.
+        write(root / "logs" / "CWIN.TXT", "[rename]\nNUL=C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCUPAD.SYS.BAK\n")
+        with Package(root / "previous.zip") as old, Package(root / "candidate.zip") as new:
+            checks = judge.assess(self.legs["98se-upg"], root, old, new, notes=[])
+        self.assertIs(checks["old-drivers-replaced"], True)
+        # A part of the pad set is not a package without the driver.
+        part = self.root / "part"
+        model(part, self.legs["xp-upg"], "pass")
+        make_archive(part / "candidate.zip",
+                     [row for row in drivers("xp-upg") if row.role != "gamepad"] + [XP_SERIAL_CHILD], "2.0.0.0",
+                     False, inf_overrides={"usbdrv/gamepad/nt-x86/rdcupad2.inf": b"[Version]\r\n"})
+        with Package(part / "previous.zip") as old, Package(part / "candidate.zip") as new:
+            checks = judge.assess(self.legs["xp-upg"], part, old, new, notes=[])
+        self.assertIs(checks["old-drivers-replaced"], False)
+
+    def test_nt_queued_driver_removal_or_replacement_is_red(self):
+        drivers_dir = "\\??\\C:\\WINDOWS\\system32\\drivers\\"
+        temporary = "\\??\\C:\\WINDOWS\\system32\\drivers\\SET1.tmp"
+        for label, log, pairs, expected in (
+                ("nothing queued", "BPFRO.REG", [], True),
+                ("another file", "BPFRO.REG", [("\\??\\C:\\TEMP\\a.dll", "")], True),
+                ("pad removal after Setup", "CPFRO.REG", [(drivers_dir + "rdcupad.sys", "")], False),
+                ("pad removal after the restart", "BPFRO.REG", [(drivers_dir + "rdcupad.sys", "")], False),
+                ("pad replacement after Setup", "CPFRO.REG", [(temporary, "!" + drivers_dir + "rdcupad.sys")], False),
+                ("serial replacement pending a restart", "CPFRO.REG",
+                 [(temporary, "!" + drivers_dir + "rdcuser.sys")], True),
+                ("serial replacement still queued", "BPFRO.REG",
+                 [(temporary, "!" + drivers_dir + "rdcuser.sys")], False),
+                ("serial removal after Setup", "CPFRO.REG", [(drivers_dir + "rdcuser.sys", "")], False),
+                ("serial renamed away after Setup", "CPFRO.REG",
+                 [(drivers_dir + "rdcuser.sys", drivers_dir + "rdcuser.old")], False),
+                ("replaced from a staged file of the same name", "CPFRO.REG",
+                 [("\\??\\C:\\Drivers\\rdcuser.sys", "!" + drivers_dir + "rdcuser.sys")], True),
+                ("not read", "BPFRO.REG", None, None)):
+            with self.subTest(label):
+                root = self.root / label.replace(" ", "-")
+                candidate, previous = model(root, self.legs["xp-upg"], "pass")
+                if pairs is None:
+                    (root / "logs" / log).unlink()
+                else:
+                    write(root / "logs" / log, nt_export(pairs))
+                with Package(root / "previous.zip") as old, Package(root / "candidate.zip") as new:
+                    checks = judge.assess(self.legs["xp-upg"], root, old, new, notes=[])
+                self.assertIs(checks["old-drivers-replaced"], expected)
+        empty = self.root / "empty.reg"
+        write(empty, nt_export([]).rstrip("\n") + '\n"PendingFileRenameOperations"=hex(7):00,00\n\n')
+        self.assertEqual(judge.nt_pending(empty), [])
+        whole = nt_export([(drivers_dir + "rdcupad.sys", "")])
+        for label, text in (("cut off in the value", whole[:-20]),
+                            ("cut off after a whole line", whole[:whole.rindex(",\\\n") + 1]),
+                            ("cut off before the value", nt_export([]).rstrip("\n") + "\n"),
+                            ("odd bytes", nt_export([]).rstrip("\n") +
+                             '\n"PendingFileRenameOperations"=hex(7):41,00,00\n\n')):
+            with self.subTest(label):
+                path = self.root / "export.reg"
+                write(path, text)
+                self.assertIsNone(judge.nt_pending(path))
 
     def test_write_preserves_existing_crlf(self):
         path = self.root / "serial.log"
@@ -860,8 +969,8 @@ class UpgradeTest(unittest.TestCase):
                     (logs / before.inf_blob.upper()).write_bytes(bound)
                     candidate_inf = header + section + directive
                 final_rows = rows + [XP_SERIAL_CHILD] if leg_id == "xp-upg" else rows
-                make_archive(candidate_path, final_rows, "2.0.0.0", False,
-                             inf_overrides={midi.inf: candidate_inf})
+                make_archive(candidate_path, [row for row in final_rows if row.role != "gamepad"], "2.0.0.0",
+                             False, inf_overrides={midi.inf: candidate_inf})
                 if label == "unmatched bound INF":
                     bound = bound.replace(b"1.0.0.0", b"3.0.0.0")
                 (logs / after.inf_blob.upper()).write_bytes(bound)
@@ -2266,8 +2375,8 @@ class UpgradeTest(unittest.TestCase):
         leg = self.legs["98se-upg"]
         root = self.root / "candidate-only"
         candidate, _ = model(root, leg, "none")
-        # The previous release ships no gamepad INF: the leg is judged against that package.
-        make_archive(root / "previous.zip", [row for row in drivers("98se-upg") if row.role != "gamepad"],
+        # The previous release ships no MIDI INF: the leg is judged against that package.
+        make_archive(root / "previous.zip", [row for row in drivers("98se-upg") if row.role != "midi"],
                      "1.0.0.0", False)
         short = file_sha(root / "previous.zip")
         result = json.loads((root / "result.json").read_text(encoding="ascii"))
@@ -2277,10 +2386,10 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(ok["verdict"], "PASS", ok)
         real = judge.identity
 
-        def refuse_gamepad(root_, package, row, node, folders, *, previous=None):
-            return False if row.role == "gamepad" else real(root_, package, row, node, folders,
-                                                           previous=previous)
-        with patch.object(judge, "identity", side_effect=refuse_gamepad):
+        def refuse_midi(root_, package, row, node, folders, *, previous=None):
+            return False if row.role == "midi" else real(root_, package, row, node, folders,
+                                                        previous=previous)
+        with patch.object(judge, "identity", side_effect=refuse_midi):
             bad = judge.judge_leg(leg, root, candidate, short)
         self.assertEqual(bad["verdict"], "FAIL", bad)
         self.assertIs(bad["checks"]["old-drivers-replaced"], False)

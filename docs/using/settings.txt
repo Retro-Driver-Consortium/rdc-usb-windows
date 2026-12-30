@@ -174,7 +174,7 @@ RdcUsbXhciImodInterval250ns
                 stutter or instability under load: raise it towards 4000
   Minimum: 10
   Maximum: 4000
-  Default when absent: 4000
+  Default when absent: 160
   Written by the INF: 160
 
 RdcUsbForceBulkOnly
@@ -1916,6 +1916,12 @@ RdcUsbPfwNhiLine
   Default: 1
   Written by: the installer, with the filter
 
+Setup also writes RdcUsbPfwDecodeOnly there, which is not a setting: Setup
+puts it right each time it runs. 1 means that Setup installed the filter
+only for the USB controllers. It then only keeps the address the BIOS gave a
+USB controller, and leaves PCI bridges and IRQs alone. With Thunderbolt /
+USB4 support installed the value is absent and the filter does everything.
+
 What it writes itself
 
 None of these is a setting; each is a record of the last start, written in
@@ -1931,6 +1937,8 @@ the same key for the USB Tree to show.
 - RdcUsbPfwBridges, RdcUsbPfwBars, RdcUsbPfwXhci and RdcUsbPfwLines, a
   record of each of these and of each interrupt line looked at.
 - RdcUsbPfwLineSwitch, how RdcUsbPfwNhiLine was read.
+- RdcUsbPfwDecode, a record of each USB controller whose address the BIOS
+  had set but left off, and what was done with it.
 - RdcUsbPfwVersion, the version that ran.
 
 The PCI port filter on 2000 to the 32-bit 10 (RDCUPFW.SYS)

@@ -104,7 +104,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/24/2026"
+$script:ClassReleaseDate = "12/30/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)
@@ -129,7 +129,6 @@ function Test-InstallerClassTrustPins {
     $pins = [ordered]@{
         FN_TRUST_CERT_SHA256 = "USBDRV/rdc-usb-function-drivers.cer"
         FN_TRUST_UAS_CAT_SHA256 = "nt-x64/rdcuas.cat"
-        FN_TRUST_PAD_CAT_SHA256 = "USBDRV/gamepad/nt-x64/rdcupad.cat"
         FN_TRUST_MIDI_CAT_SHA256 = "USBDRV/midi/nt-x64/rdcumidi.cat"
     }
     $audio = "USBDRV/audio/nt-x64/rdcuaud.cat"
@@ -197,7 +196,6 @@ function Test-InstallerClassTrustPins {
     }
     $rows = [regex]::Matches($code, '(?ms)^\} fnTrustRows\[\]\s*=\s*\{(.*?)^\};')
     $catalogs = [ordered]@{
-        "rdcupad" = "FN_TRUST_PAD_CAT_SHA256"
         "rdcumidi" = "FN_TRUST_MIDI_CAT_SHA256"
         "rdcuas" = "FN_TRUST_UAS_CAT_SHA256"
         "rdcuaud" = "FN_TRUST_AUDIO_CAT_SHA256"
@@ -293,6 +291,7 @@ $script:classDownloadOmissions = [ordered]@{
     "README.md" = "the Windows package has its own documentation"
     "README.TXT" = "the Windows package has its own documentation"
     "release-notes.md" = "the Windows package has its own release notes"
+    "gamepad/*" = "the game pad driver is rdc-winhid's (design record 0288)"
 }
 
 function Test-ClassDownloadInventory {
@@ -354,7 +353,8 @@ function Test-ClassDownloadInventory {
         }
     }
     foreach ($pattern in $script:classDownloadOmissions.Keys) {
-        if (-not $matchedOmissions.ContainsKey($pattern)) {
+        # A later pin has no gamepad/ files at all (design record 0288).
+        if ($pattern -cne "gamepad/*" -and -not $matchedOmissions.ContainsKey($pattern)) {
             "Function-driver omission matches no file at pin ${Pin}: $pattern"
         }
     }

@@ -128,6 +128,13 @@ BS = chr(92)
 XP_INSTALL_IDLE = "install-idle 45 300"
 
 
+def nt_pending(tag):
+    """Recipe lines that keep what NT has queued for the next start (PendingFileRenameOperations)."""
+    key = r"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager"
+    path = rf"C:\{tag}PFRO.REG"
+    return [f'exec {tag}PFRO.TXT regedit /e {path} "{key}"', f"save {tag}PFRO.REG {path}"]
+
+
 class Redirect(pad_xusb.Pad):
     def __init__(self, port, trace, model):
         self.model = model
@@ -803,6 +810,8 @@ class Reading:
             recipe.append(f"media-path {label}.DIR {INSTALL_FOLDER}")
         if self.nine and not previous:
             recipe.append("pending C")
+        if not self.nine and not previous:
+            recipe += nt_pending("C")
         self.boot(phase, recipe)
 
     WIZARD_KEYS = (("k", "ret", 5), ("k", "ret", 5), ("k", "alt-l", 2), ("k", "tab", 2), ("t", "D:" + BS + "W", 2),
@@ -872,6 +881,8 @@ class Reading:
         recipe.append(f"snapshot {tag}")
         if self.nine:
             recipe.append(f"pending {tag}")
+        else:
+            recipe += nt_pending(tag)
         if pico:
             other = PICO_INF_DIR + r"\OTHER"
             # Save takes the whole unquoted source path. Use DIR's short and

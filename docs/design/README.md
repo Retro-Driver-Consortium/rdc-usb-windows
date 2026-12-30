@@ -217,6 +217,10 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0284](0284-w95-hidclass-folder.md) | Place the Windows 95 HID class stand-in beside WINWDM | Proposed | 1209 |
 | [0286](0286-tree-legacy-nt-routes.md) | The Tree's legacy NT routes follow the host's replay | Proposed | 12.12 |
 | [0287](0287-w95-driver-index-refresh.md) | Windows 95: refresh the driver index after Setup's INF changes | Refuted and withdrawn: the prompt stays, the cause is unknown; nothing ships | issue 0082 |
+| [0288](0288-no-game-pad-driver.md) | Setup carries no game pad driver; an earlier one is kept until the uninstall | Proposed | - |
+| [0290](0290-keep-firmware-usb-address-9x.md) | Windows 95, 98 SE and ME: keep the address the firmware gave a USB controller | Agreed | issue 0122 |
+| [0291](0291-core-gate-in-order.md) | `rdcuehci.sys`: the core gate is given to its waiters in turn | Proposed | issue 0124 |
+| [0292](0292-9x-mouse-line-put-right.md) | Windows 98, 98 SE and ME: SYSTEM.INI's mouse line put right | Agreed | none |
 
 ## What a record contains
 

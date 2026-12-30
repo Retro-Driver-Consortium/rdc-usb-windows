@@ -66,6 +66,139 @@ static RDCU_EHCI_U32 probe_read(void *window, RDCU_EHCI_U32 offset)
     return w->Descriptors[w->DescriptorReads++];
 }
 
+/* A window of dwords. Second, when not 0, replaces the capability dword
+   at Changes in its every other read; Bad the dword at Changes in as many
+   of its first reads. */
+typedef struct {
+    RDCU_EHCI_U32 Dword[256];
+    RDCU_EHCI_U32 Length, Changes, Second;
+    unsigned Bad;
+    unsigned Reads[256];
+} EHCI_WINDOW;
+
+static RDCU_EHCI_U32 ehci_read(void *window, RDCU_EHCI_U32 offset)
+{
+    EHCI_WINDOW *w = (EHCI_WINDOW *)window;
+    RDCU_EHCI_U32 i = offset / 4;
+
+    CHECK((offset & 3) == 0 && offset + 4 <= w->Length, "EHCI read inside the window, a whole dword");
+    if ((offset & 3) != 0 || offset + 4 > w->Length || i >= 256) {
+        return 0xFFFFFFFFUL;
+    }
+    w->Reads[i]++;
+    if (w->Second != 0 && i == w->Changes && (w->Reads[i] & 1) == 0) {
+        return w->Second;
+    }
+    if (i == w->Changes && w->Reads[i] <= w->Bad) {
+        return 0xFFFFFFFFUL;
+    }
+    return w->Dword[i];
+}
+
+/* A halted controller of 6 ports, its operational registers at Op. */
+static void ehci_window(EHCI_WINDOW *w, RDCU_EHCI_U32 op, RDCU_EHCI_U32 length)
+{
+    memset(w, 0, sizeof(*w));
+    w->Length = length;
+    w->Dword[0] = 0x01000000UL | op;
+    w->Dword[1] = 0x00103206UL;
+    w->Dword[2] = 0x00006871UL;
+    w->Dword[op / 4] = 0x00080000UL;
+    w->Dword[op / 4 + 1] = 0x00001000UL;
+}
+
+static int ehci_probe(EHCI_WINDOW *w, RDCU_EHCI_U32 *report)
+{
+    *report = 0x5A5A5A5AUL;
+    return RdcuEhciProbeWindow(RDCU_EHCI_HC_EHCI, 0, w, w->Length, ehci_read, report);
+}
+
+/* Issue 0122: another device's registers behind the controller's address. */
+static void test_ehci_window(void)
+{
+    static const RDCU_EHCI_U32 lengths[] = { 0x10, 0x20, 0x0C, 0xFC };
+    static const struct { RDCU_EHCI_U32 Index, Value; const char *What; } bad[] = {
+        { 0, 0x0100BA20UL, "a nonzero reserved byte at 01h" },
+        { 0, 0x01000021UL, "CAPLENGTH not a multiple of four" },
+        { 1, 0x00003A2BUL, "a thermal trip point read as HCSPARAMS" },
+        { 1, 0x00103200UL, "HCSPARAMS with no port" },
+        { 1, 0x00103246UL, "HCSPARAMS reserved bit 6" },
+        { 1, 0x00183206UL, "HCSPARAMS reserved bit 19" },
+        { 1, 0xFFFFFFFFUL, "HCSPARAMS all ones" },
+        { 2, 0xFFFFFFFFUL, "HCCPARAMS all ones" },
+        { 9, 0xFFFFFFFFUL, "USBSTS all ones" },
+        { 11, 0x00004000UL, "FRINDEX above 13 bits" },
+        { 24, 0xFFFFFFFFUL, "CONFIGFLAG all ones" }
+    };
+    EHCI_WINDOW w;
+    RDCU_EHCI_U32 report, i;
+
+    for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        ehci_window(&w, lengths[i], 0x400);
+        CHECK(ehci_probe(&w, &report), "EHCI window accepted, halted");
+        w.Dword[lengths[i] / 4 + 1] = 0x0000A008UL;
+        w.Dword[lengths[i] / 4 + 3] = 0x00003FFFUL;
+        w.Dword[lengths[i] / 4 + 16] = 1;
+        CHECK(ehci_probe(&w, &report), "EHCI window accepted, running under the firmware");
+    }
+    /* N_PTT and N_TT of an embedded translator, bits 27:20 */
+    ehci_window(&w, 0x40, 0x400);
+    w.Dword[1] = 0x01110011UL;
+    CHECK(ehci_probe(&w, &report), "EHCI window with an embedded translator accepted");
+    /* PORTSC(6) ends at 7Ch for CAPLENGTH 20h */
+    ehci_window(&w, 0x20, 0x7C);
+    CHECK(ehci_probe(&w, &report), "EHCI window that just holds its ports");
+    ehci_window(&w, 0x20, 0x78);
+    CHECK(!ehci_probe(&w, &report), "EHCI window one port short");
+    CHECK_EQ(report, 0, "short EHCI window detail");
+    ehci_window(&w, 0x20, 8);
+    CHECK(!ehci_probe(&w, &report), "EHCI window without HCCPARAMS");
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        ehci_window(&w, 0x20, 0x400);
+        w.Dword[bad[i].Index] = bad[i].Value;
+        CHECK(!ehci_probe(&w, &report), bad[i].What);
+        CHECK_EQ(report, bad[i].Value, bad[i].What);
+    }
+    for (i = 0; i < 3; i++) {
+        ehci_window(&w, 0x20, 0x400);
+        w.Changes = i;
+        w.Second = w.Dword[i] ^ 0x100UL;
+        CHECK(!ehci_probe(&w, &report), "a capability register that changes");
+        CHECK_EQ(report, w.Second, "the changed value reported");
+    }
+    /* The report's port register, each status it had: nothing past the
+       port register is read. */
+    for (i = 0; i < 3; i++) {
+        static const RDCU_EHCI_U32 status[] = { 0x81002000UL, 0, 0x1000 };
+
+        ehci_window(&w, 0x20, 0x400);
+        w.Dword[1] = 0x00003A2BUL;
+        w.Dword[9] = status[i];
+        CHECK(!ehci_probe(&w, &report), "11 ports, 3 companions and reserved bit 5");
+        CHECK_EQ(report, 0x00003A2BUL, "the port register reported");
+        CHECK_EQ(w.Reads[2] + w.Reads[8] + w.Reads[9], 0, "nothing past it read");
+    }
+    /* reserved bits no system judges */
+    ehci_window(&w, 0x20, 0x400);
+    w.Dword[24] = 0x80000002UL;
+    CHECK(ehci_probe(&w, &report), "CONFIGFLAG with reserved bits set");
+    /* a read that went wrong, up to three times */
+    for (i = 0; i < 25; i++) {
+        if (i > 2 && i != 9 && i != 11 && i != 24) {
+            continue;
+        }
+        ehci_window(&w, 0x20, 0x400);
+        w.Changes = i;
+        w.Bad = 3;
+        CHECK(ehci_probe(&w, &report), "the fourth check answers");
+        ehci_window(&w, 0x20, 0x400);
+        w.Changes = i;
+        w.Bad = 4;
+        CHECK(!ehci_probe(&w, &report), "there is no fifth");
+    }
+}
+
 static void test_window_probe(void)
 {
     static const struct {
@@ -87,8 +220,8 @@ static void test_window_probe(void)
         { RDCU_EHCI_HC_OHCI, 0, 0x4C, 0xC0010010UL, { 1 }, 0xC0010010UL, 1, 0, 0 },
         { RDCU_EHCI_HC_OHCI, 0, 0x4B, 0x10, { 1 }, 0, 1, 0, 0 },
         { RDCU_EHCI_HC_OHCI, 0, 3, 0x10, { 1 }, 0, 0, 0, 0 },
-        { RDCU_EHCI_HC_EHCI, 0, 4, 0x0100000CUL, { 0 }, 0, 1, 0, 1 },
-        { RDCU_EHCI_HC_EHCI, 0, 4, 0x10, { 1 }, 0x10, 1, 0, 0 },
+        { RDCU_EHCI_HC_EHCI, 0, 4, 0x0100000CUL, { 0 }, 0, 4, 0, 0 },
+        { RDCU_EHCI_HC_EHCI, 0, 4, 0x10, { 1 }, 0x10, 4, 0, 0 },
         { RDCU_EHCI_HC_EHCI, 0, 3, 0x0100000CUL, { 0 }, 0, 0, 0, 0 }
     };
     PROBE_WINDOW window;
@@ -126,6 +259,7 @@ static void test_window_probe(void)
     CHECK(RdcuEhciCapsOk(0x0100000CUL), "EHCI 0100h, minimum CAPLENGTH");
     CHECK(RdcuEhciCapsOk(0x00950020UL), "EHCI 0095h");
     CHECK(!RdcuEhciCapsOk(0x01000004UL), "EHCI CAPLENGTH 4");
+    CHECK(!RdcuEhciCapsOk(0x0001BA0CUL), "EHCI reserved byte");
     CHECK(!RdcuEhciCapsOk(0x02000020UL), "EHCI major version 2");
     CHECK(!RdcuEhciCapsOk(0x00000020UL), "EHCI version 0000h");
     CHECK(!RdcuEhciCapsOk(0xC0010020UL), "EHCI RAM-like header");
@@ -3886,10 +4020,10 @@ static void test_quiet_pace_wiring(void)
                      "if(period!=WORKER_PERIOD_MS){QuietWorkerWait(period);if(Stopping){break;}continue;}"
                      "(void)InterlockedExchange((PLONG)&QuietDeferral,0);}") != NULL,
               "WorkerThread uses the quiet pacing helper before entering the gate");
-        CHECK(strstr(pnp, "staticvoidPollTimerArm(void){LARGE_INTEGERdue;"
-                     "due.QuadPart=-(LONGLONG)(RdcuEhciQuietPace(QuietDeferral!=0,POLL_PERIOD_MS)*10000UL);"
+        CHECK(strstr(pnp, "staticvoidPollTimerArm(BOOLEANWaits){LARGE_INTEGERdue;"
+                     "due.QuadPart=-(LONGLONG)(RdcuEhciQuietPace(QuietDeferral!=0&&!Waits,POLL_PERIOD_MS)*10000UL);"
                      "(void)KeSetTimer(&PollTimer,due,&PollTimerDpc);}") != NULL,
-              "PollTimerArm uses the quiet pacing helper and published flag");
+              "PollTimerArm uses the quiet pacing helper and published flag, but not while a thread waits");
         CHECK(strstr(pnp, "QuietDeferral=(side==RDCU_EHCI_PLAT_VMM)?1:0;") != NULL,
               "DriverEntry enables quiet deferral only on VMM");
         CHECK(strstr(pnp, "wait=(BOOLEAN)RdcuEhciTakeOverWait(RdcuPlatIsVmm(),initState,"
@@ -4190,44 +4324,116 @@ static void test_contract_host(void)
     CHECK_EQ(RdcuEhciSeamStatus(1, 0), RDCU_EHCI_R_IO, "a positive value: an error");
 }
 
-/* The core's gate (design record 0023, section 3.2; question 660) and the
-   timer's poll (section 6). The gate's operations one by one, then every
-   order of two threads that each enter and leave once, beside the timer's
-   DPC (one run) and the poll DPC that releases queue. Each gate operation
-   is atomic, as under the gate's spin lock; a release is three steps, as in
-   CoreRelease: the gate let go, then the wake set, then the poll DPC
-   queued, with any other step between them. The poll DPC is one KDPC: a
-   queue while it is queued is one queueing (KeInsertQueueDpc's FALSE), and
-   a run dequeues it, so it may be queued and run again on another processor
-   while a run is still in progress (two runs at most here). The wake is a
-   synchronization event: a set stays until one wait takes it. Every end
-   state must have both threads done, no DPC queued or running, the gate
-   free with no mark, and a successful try after every mark (no poll lost);
-   no order may leave a thread waiting with nothing to wake it, nor put two
-   inside the gate. */
-#define GM_THREADS 2
+/* The core's gate (design records 0023, section 3.2, and 0291) and the
+   timer's poll (record 0023, section 6). The gate's operations one by one,
+   then every state that three threads can reach, each entering and leaving
+   again and again, beside the timer's DPC and the poll DPC that releases
+   queue. Each gate operation is atomic, as under the gate's spin lock; a
+   release is two steps, as in CoreRelease: the gate let go with the first
+   waiter's wake set, then the poll DPC queued, with any other step between
+   them. The poll DPC is one KDPC: a queue while it is queued is one
+   queueing (KeInsertQueueDpc's FALSE), and a run dequeues it, so it may be
+   queued and run again on another processor while a run is still in
+   progress (two runs at most here). Each thread's wake is a synchronization
+   event: a set stays until its wait takes it. At any time, any number of
+   times: a wait ends early, a waiter gives up, the timer finds the first
+   waiter late or not yet late (the gate held or free), another processor
+   comes between that look and the poll it queues, the timer polls, a thread
+   enters again. Lost is kept at one
+   below its limit where it is lower, and each loss is taken both as the one
+   that reaches the limit and as one that does not.
+
+   In every state: at most one is inside; while the gate is free the first
+   waiter is marked woken, and its wake is set or it is on its way; a woken waiter that comes to a free gate
+   gets in. Where only those free moves are left, no thread waits, no DPC is
+   queued or running, the gate is free with no mark, and a poll was made
+   after every mark. */
+#define GM_THREADS 3
 #define GM_RUNS 2
-/* a holder's steps: inside, then the release's three */
+/* a holder's steps: inside, then what is left of the release */
 #define GM_INSIDE   1
-#define GM_WAKE     2
 #define GM_QUEUE    3
+#define GM_WAIT     4
+#define GM_DONE     5
 typedef struct GateModel {
     RDCU_EHCI_CGATE G;
-    int Event;              /* the wake, set */
-    int Pc[GM_THREADS];     /* 0 to enter, 4 waiting, 1 to 3 a holder's steps, 5 done */
+    RDCU_EHCI_CWAITER W[GM_THREADS];
+    int Event[GM_THREADS];  /* the thread's wake, set */
+    int Pc[GM_THREADS];     /* 0 to enter, GM_WAIT, GM_INSIDE and GM_QUEUE a holder's steps, GM_DONE */
     int Fl[GM_THREADS];     /* each release's answer */
-    int Timer;              /* the timer's DPC: 0 not run, 1 to 3 a holder's steps, 5 done */
+    int Timer;              /* the timer's DPC: a holder's steps, or GM_DONE */
     int TFl;
     int Queued;             /* the poll DPC queued: one bit */
-    int Run[GM_RUNS];       /* poll DPC runs in progress: 0 none, 1 to 3 a holder's steps */
+    int Run[GM_RUNS];       /* poll DPC runs in progress: 0 none, or a holder's steps */
     int RFl[GM_RUNS];
     int Owed;               /* a mark not yet followed by a successful try */
 } GATE_MODEL;
 
-static unsigned long gmEnds;
-static unsigned long gmBad;
-static unsigned long gmStuck;
-static unsigned long gmTwoInside;
+#define GM_STATES 4000000UL
+#define GM_HASH   (1UL << 23)
+/* A state as it is stored: one byte for each part. */
+#define GM_KEY    40
+static unsigned char *gmStore;      /* the states seen, in order */
+static unsigned long *gmTable;
+static unsigned long gmCount, gmEnds, gmBad, gmStuck, gmTwoInside, gmShut, gmAsleep, gmFull;
+
+static void GmPack(const GATE_MODEL *m, unsigned char *k)
+{
+    int i;
+
+    memset(k, 0, GM_KEY);
+    *k++ = (unsigned char)(m->G.Held | m->G.Missed << 1 | m->G.ByDpc << 2 | m->Queued << 3 | m->Owed << 4 | m->G.Refused << 5);
+    *k++ = (unsigned char)(m->G.First == NULL ? 0 : m->G.First - m->W + 1);
+    *k++ = (unsigned char)(m->G.Last == NULL ? 0 : m->G.Last - m->W + 1);
+    *k++ = (unsigned char)m->G.Passes;
+    *k++ = (unsigned char)m->G.Lost;
+    *k++ = (unsigned char)m->Timer;
+    *k++ = (unsigned char)m->TFl;
+    for (i = 0; i < GM_THREADS; i++) {
+        *k++ = (unsigned char)(m->W[i].Next == NULL ? 0 : m->W[i].Next - m->W + 1);
+        *k++ = (unsigned char)(m->W[i].Queued | m->W[i].Woken << 1 | m->Event[i] << 2);
+        *k++ = (unsigned char)m->Pc[i];
+        *k++ = (unsigned char)m->Fl[i];
+    }
+    for (i = 0; i < GM_RUNS; i++) {
+        *k++ = (unsigned char)m->Run[i];
+        *k++ = (unsigned char)m->RFl[i];
+    }
+}
+
+static void GmUnpack(const unsigned char *k, GATE_MODEL *m)
+{
+    int i;
+
+    memset(m, 0, sizeof(*m));
+    m->G.Held = *k & 1;
+    m->G.Missed = *k >> 1 & 1;
+    m->G.ByDpc = *k >> 2 & 1;
+    m->Queued = *k >> 3 & 1;
+    m->Owed = *k >> 4 & 1;
+    m->G.Refused = *k++ >> 5 & 1;
+    m->G.First = *k ? &m->W[*k - 1] : NULL;
+    k++;
+    m->G.Last = *k ? &m->W[*k - 1] : NULL;
+    k++;
+    m->G.Passes = *k++;
+    m->G.Lost = *k++;
+    m->Timer = *k++;
+    m->TFl = *k++;
+    for (i = 0; i < GM_THREADS; i++) {
+        m->W[i].Next = *k ? &m->W[*k - 1] : NULL;
+        k++;
+        m->W[i].Queued = *k & 1;
+        m->W[i].Woken = *k >> 1 & 1;
+        m->Event[i] = *k++ >> 2 & 1;
+        m->Pc[i] = *k++;
+        m->Fl[i] = *k++;
+    }
+    for (i = 0; i < GM_RUNS; i++) {
+        m->Run[i] = *k++;
+        m->RFl[i] = *k++;
+    }
+}
 
 static int GmInside(const GATE_MODEL *m)
 {
@@ -4243,105 +4449,336 @@ static int GmInside(const GATE_MODEL *m)
     return n + (m->Timer == GM_INSIDE);
 }
 
-/* One step of a holder at Step: inside, it lets the gate go; then the wake;
-   then the queue. Answers the next step, 5 (or 0 for a run) once done. */
+/* A state reached: checked and kept when it is new. */
+static void GmKeep(const GATE_MODEL *m)
+{
+    unsigned char k[GM_KEY];
+    unsigned long h = 2166136261UL;
+    int i;
+
+    GmPack(m, k);
+    for (i = 0; i < GM_KEY; i++) {
+        h = (h ^ k[i]) * 16777619UL;
+    }
+    h ^= h >> 15;
+    for (h &= GM_HASH - 1; gmTable[h] != 0; h = (h + 1) & (GM_HASH - 1)) {
+        if (memcmp(gmStore + (gmTable[h] - 1) * GM_KEY, k, GM_KEY) == 0) {
+            return;
+        }
+    }
+    if (gmCount == GM_STATES) {
+        gmFull = 1;
+        return;
+    }
+    memcpy(gmStore + gmCount * GM_KEY, k, GM_KEY);
+    gmTable[h] = ++gmCount;
+    gmTwoInside += GmInside(m) > 1;
+    if (!m->G.Held && m->G.First != NULL) {
+        i = (int)(m->G.First - m->W);
+        gmAsleep += !m->G.First->Woken || !(m->Pc[i] == 0 || (m->Pc[i] == GM_WAIT && m->Event[i]));
+    }
+}
+
+static void GmReach(GATE_MODEL *m)
+{
+    int i;
+
+    if (m->G.Lost < RDCU_EHCI_CGATE_LOST - 1) {
+        m->G.Lost = RDCU_EHCI_CGATE_LOST - 1;
+    }
+    for (i = 0; i < GM_THREADS; i++) {
+        m->Fl[i] &= RDCU_EHCI_CGATE_QUEUE;      /* the wake is made already */
+    }
+    m->TFl &= RDCU_EHCI_CGATE_QUEUE;
+    m->RFl[0] &= RDCU_EHCI_CGATE_QUEUE;
+    m->RFl[1] &= RDCU_EHCI_CGATE_QUEUE;
+    if (m->Run[0] < m->Run[1] || (m->Run[0] == m->Run[1] && m->RFl[0] < m->RFl[1])) {
+        i = m->Run[0];
+        m->Run[0] = m->Run[1];                  /* the two runs are alike */
+        m->Run[1] = i;
+        i = m->RFl[0];
+        m->RFl[0] = m->RFl[1];
+        m->RFl[1] = i;
+    }
+    GmKeep(m);
+    if (m->G.Lost >= RDCU_EHCI_CGATE_LOST) {
+        m->G.Lost = RDCU_EHCI_CGATE_LOST - 1;
+        GmKeep(m);
+    }
+}
+
+static void GmOwed(GATE_MODEL *m, int Fl)
+{
+    if (Fl & RDCU_EHCI_CGATE_WAKE) {
+        m->Event[m->G.First - m->W] = 1;
+    }
+}
+
+/* One step of a holder at Step: inside, it lets the gate go and wakes; then
+   the queue. Answers the next step, DoneAt once done. */
 static int GmStep(GATE_MODEL *m, int Step, int *Fl, int DoneAt)
 {
     if (Step == GM_INSIDE) {
         *Fl = RdcuEhciCoreGateLeave(&m->G);
-        return GM_WAKE;
-    }
-    if (Step == GM_WAKE) {
-        if (*Fl & RDCU_EHCI_CGATE_WAKE) {
-            m->Event = 1;
-        }
+        GmOwed(m, *Fl);
         return GM_QUEUE;
     }
     if (*Fl & RDCU_EHCI_CGATE_QUEUE) {
         m->Queued = 1;
     }
+    *Fl = 0;
     return DoneAt;
 }
 
-static void GmWalk(const GATE_MODEL *s, int depth)
+static int GmTry(GATE_MODEL *m, int Refused)
+{
+    if (RdcuEhciCoreGateTry(&m->G) == RDCU_EHCI_CGATE_TAKEN) {
+        m->Owed = 0;
+        return GM_INSIDE;
+    }
+    m->Owed = 1;
+    return Refused;
+}
+
+/* Every step from one state. */
+static void GmExpand(const unsigned char *From)
 {
     GATE_MODEL m;
     int moved = 0;
+    int waiting = 0;
     int i;
 
-    if (gmBad != 0 || gmStuck != 0 || gmTwoInside != 0) {
-        return;         /* a failure found: the walk ends there */
-    }
-    if (GmInside(s) > 1) {
-        gmTwoInside++;
-        return;
-    }
-    if (depth > 80) {
-        gmBad++;
-        return;
-    }
     for (i = 0; i < GM_THREADS; i++) {
-        m = *s;
-        if (m.Pc[i] == 0) {
-            m.Pc[i] = RdcuEhciCoreGateEnter(&m.G) == RDCU_EHCI_CGATE_TAKEN ? GM_INSIDE : 4;
-        } else if (m.Pc[i] == 4 && m.Event) {
-            m.Event = 0;
-            m.Pc[i] = 0;
-        } else if (m.Pc[i] >= GM_INSIDE && m.Pc[i] <= GM_QUEUE) {
-            m.Pc[i] = GmStep(&m, m.Pc[i], &m.Fl[i], 5);
-        } else {
-            continue;
-        }
-        moved = 1;
-        GmWalk(&m, depth + 1);
-    }
-    m = *s;
-    if (m.Timer == 0) {
-        if (RdcuEhciCoreGateTry(&m.G) == RDCU_EHCI_CGATE_TAKEN) {
-            m.Timer = GM_INSIDE;
-            m.Owed = 0;
-        } else {
-            m.Timer = 5;
-            m.Owed = 1;
-        }
-        moved = 1;
-        GmWalk(&m, depth + 1);
-    } else if (m.Timer >= GM_INSIDE && m.Timer <= GM_QUEUE) {
-        m.Timer = GmStep(&m, m.Timer, &m.TFl, 5);
-        moved = 1;
-        GmWalk(&m, depth + 1);
-    }
-    for (i = 0; i < GM_RUNS; i++) {
-        m = *s;
-        if (m.Run[i] == 0 && m.Queued) {
-            m.Queued = 0;
-            if (RdcuEhciCoreGateTry(&m.G) == RDCU_EHCI_CGATE_TAKEN) {
-                m.Run[i] = GM_INSIDE;
-                m.Owed = 0;
-            } else {
-                m.Owed = 1;
+        GmUnpack(From, &m);
+        if (m.Pc[i] == GM_WAIT) {
+            waiting = 1;
+            m.Pc[i] = 0;                /* the wait ends early */
+            GmReach(&m);
+            GmUnpack(From, &m);         /* it gives up */
+            m.Fl[i] = RdcuEhciCoreGateGiveUp(&m.G, &m.W[i]);
+            GmOwed(&m, m.Fl[i]);
+            m.Event[i] = 0;             /* its record is gone */
+            m.Pc[i] = GM_QUEUE;
+            GmReach(&m);
+            GmUnpack(From, &m);
+            if (!m.Event[i]) {
+                continue;
             }
-        } else if (m.Run[i] >= GM_INSIDE && m.Run[i] <= GM_QUEUE) {
-            m.Run[i] = GmStep(&m, m.Run[i], &m.RFl[i], 0);
-        } else {
+            m.Event[i] = 0;
+            m.Pc[i] = 0;
+        } else if (m.Pc[i] == 0) {
+            int due = !m.G.Held && m.W[i].Woken;
+
+            if (RdcuEhciCoreGateEnter(&m.G, &m.W[i]) == RDCU_EHCI_CGATE_TAKEN) {
+                m.Pc[i] = GM_INSIDE;
+                m.Event[i] = 0;
+            } else {
+                m.Pc[i] = GM_WAIT;
+                gmShut += due;
+            }
+            m.G.Turns = 0;
+        } else if (m.Pc[i] == GM_DONE) {
+            m.Pc[i] = 0;                /* it enters again: a free move */
+            GmReach(&m);
             continue;
+        } else {
+            m.Pc[i] = GmStep(&m, m.Pc[i], &m.Fl[i], GM_DONE);
         }
         moved = 1;
-        GmWalk(&m, depth + 1);
+        GmReach(&m);
+    }
+    GmUnpack(From, &m);
+    if (m.Timer == GM_DONE && m.G.First != NULL) {
+        for (i = 0; i < 2; i++) {
+            GmUnpack(From, &m);
+            m.G.Late = i ? RDCU_EHCI_CGATE_LATE - 1 : 0;
+            m.TFl = RdcuEhciCoreGateTick(&m.G);
+            m.G.Late = 0;
+            GmOwed(&m, m.TFl);
+            m.Timer = GM_QUEUE;
+            GmReach(&m);
+        }
+    }
+    GmUnpack(From, &m);
+    if (m.Timer == GM_DONE) {
+        m.Timer = GmTry(&m, GM_DONE);
+    } else {
+        m.Timer = GmStep(&m, m.Timer, &m.TFl, GM_DONE);
+        moved = 1;
+    }
+    GmReach(&m);
+    for (i = 0; i < GM_RUNS; i++) {
+        GmUnpack(From, &m);
+        if (m.Run[i] == 0 && !m.Queued) {
+            continue;
+        }
+        if (m.Run[i] == 0) {
+            m.Queued = 0;
+            m.Run[i] = GmTry(&m, 0);
+        } else {
+            m.Run[i] = GmStep(&m, m.Run[i], &m.RFl[i], 0);
+        }
+        moved = 1;
+        GmReach(&m);
     }
     if (!moved) {
+        GmUnpack(From, &m);
         gmEnds++;
-        for (i = 0; i < GM_THREADS; i++) {
-            if (s->Pc[i] == 4) {
-                gmStuck++;
-                return;
-            }
-        }
-        if (s->G.Held || s->G.Missed || s->Owed || s->Queued || s->Timer != 5
-            || s->Run[0] != 0 || s->Run[1] != 0) {
-            gmBad++;
+        gmStuck += waiting;
+        gmBad += m.G.Held || m.G.Missed || m.G.First != NULL || m.G.Last != NULL || m.Owed;
+    }
+}
+
+/* Progress. A is first, woken and never runs. B waits behind it; C comes
+   and goes; DPCs of another processor take the gate at the worst moments.
+   B comes before the next look once it is woken, and no hold of a DPC lasts
+   beyond one look. Every order: the looks until B is in. */
+typedef struct {
+    RDCU_EHCI_CGATE G;
+    RDCU_EHCI_CWAITER W[3];     /* A, B, C */
+    int B, C;                   /* 0 to enter, GM_WAIT asleep, GM_INSIDE */
+    int Dpc;                    /* inside */
+    int Seen;                   /* looks during this hold */
+    int Looks;
+} PROGRESS;
+
+#define PG_STATES 400000
+#define PG_LOOKS  40
+/* the looks that move A; the losses that make DPCs stand back, begun again
+   by each thread that passes at that moment; and those threads' holds */
+#define PG_BOUND  (RDCU_EHCI_CGATE_LATE + RDCU_EHCI_CGATE_LOST * (1 + RDCU_EHCI_CGATE_PASSES) + RDCU_EHCI_CGATE_PASSES)
+static PROGRESS *pgSeen;
+static int pgCount, pgWorst;
+
+static void PgReach(PROGRESS *p)
+{
+    static int hash[1 << 20];
+    PROGRESS n = *p;
+    const unsigned char *b = (const unsigned char *)&n;
+    unsigned long h = 2166136261UL;
+    unsigned int i;
+
+    if (pgCount == 0) {
+        memset(hash, 0, sizeof(hash));
+    }
+    if (n.Looks > pgWorst) {
+        pgWorst = n.Looks;
+    }
+    if (n.Looks >= PG_LOOKS || pgCount == PG_STATES) {
+        return;
+    }
+    n.G.Turns = 0;
+    n.G.First = (RDCU_EHCI_CWAITER *)(n.G.First == NULL ? 0 : n.G.First - p->W + 1);
+    n.G.Last = (RDCU_EHCI_CWAITER *)(n.G.Last == NULL ? 0 : n.G.Last - p->W + 1);
+    for (i = 0; i < 3; i++) {
+        n.W[i].Next = (RDCU_EHCI_CWAITER *)(n.W[i].Next == NULL ? 0 : n.W[i].Next - p->W + 1);
+    }
+    for (i = 0; i < sizeof(n); i++) {
+        h = (h ^ b[i]) * 16777619UL;
+    }
+    h ^= h >> 15;
+    for (h &= (1 << 20) - 1; hash[h] != 0; h = (h + 1) & ((1 << 20) - 1)) {
+        if (memcmp(&pgSeen[hash[h] - 1], &n, sizeof(n)) == 0) {
+            return;
         }
     }
+    pgSeen[pgCount] = n;
+    hash[h] = ++pgCount;
+}
+
+static void PgLoad(PROGRESS *p, int at)
+{
+    int i;
+
+    *p = pgSeen[at];
+    p->G.First = p->G.First == NULL ? NULL : &p->W[(size_t)p->G.First - 1];
+    p->G.Last = p->G.Last == NULL ? NULL : &p->W[(size_t)p->G.Last - 1];
+    for (i = 0; i < 3; i++) {
+        p->W[i].Next = p->W[i].Next == NULL ? NULL : &p->W[(size_t)p->W[i].Next - 1];
+    }
+}
+
+static void PgRelease(PROGRESS *p)
+{
+    (void)RdcuEhciCoreGateLeave(&p->G);
+    p->Seen = 0;
+}
+
+static void test_gate_progress(void)
+{
+    PROGRESS p;
+    int at;
+
+    pgSeen = (PROGRESS *)malloc(PG_STATES * sizeof(*pgSeen));
+    CHECK(pgSeen != NULL, "memory for the progress walk");
+    if (pgSeen == NULL) {
+        return;
+    }
+    pgCount = pgWorst = 0;
+    memset(&p, 0, sizeof(p));
+    (void)RdcuEhciCoreGateTry(&p.G);
+    (void)RdcuEhciCoreGateEnter(&p.G, &p.W[0]);
+    (void)RdcuEhciCoreGateEnter(&p.G, &p.W[1]);
+    PgRelease(&p);
+    p.B = GM_WAIT;
+    PgReach(&p);
+    for (at = 0; at < pgCount; at++) {
+        PgLoad(&p, at);
+        if (p.B == GM_WAIT && p.W[1].Woken) {           /* B comes */
+            if (RdcuEhciCoreGateEnter(&p.G, &p.W[1]) != RDCU_EHCI_CGATE_TAKEN) {
+                PgReach(&p);
+            }
+        } else if (!(p.G.Held && p.Seen)) {             /* a look */
+            (void)RdcuEhciCoreGateTick(&p.G);
+            p.Seen = p.G.Held;
+            p.Looks++;
+            PgReach(&p);
+        }
+        PgLoad(&p, at);
+        if (p.Dpc) {
+            p.Dpc = 0;
+            PgRelease(&p);
+        } else if (RdcuEhciCoreGateTry(&p.G) == RDCU_EHCI_CGATE_TAKEN) {
+            p.Dpc = 1;
+        }
+        PgReach(&p);
+        PgLoad(&p, at);
+        if (p.C == GM_INSIDE) {
+            p.C = 0;
+            PgRelease(&p);
+            PgReach(&p);
+        } else if (p.C == 0 || p.W[2].Woken) {
+            p.C = RdcuEhciCoreGateEnter(&p.G, &p.W[2]) == RDCU_EHCI_CGATE_TAKEN ? GM_INSIDE : GM_WAIT;
+            PgReach(&p);
+        }
+    }
+    printf("gate progress: %d states, %d looks at most\n", pgCount, pgWorst);
+    CHECK(pgCount > 100 && pgCount < PG_STATES, "the progress walk reached every state");
+    CHECK(pgWorst <= PG_BOUND, "a waiter behind one that never runs gets in within a bounded number of looks");
+    free(pgSeen);
+}
+
+static void GmWalk(void)
+{
+    GATE_MODEL m;
+    unsigned long at;
+
+    gmStore = (unsigned char *)malloc(GM_STATES * GM_KEY);
+    gmTable = (unsigned long *)calloc(GM_HASH, sizeof(*gmTable));
+    gmCount = gmEnds = gmBad = gmStuck = gmTwoInside = gmShut = gmAsleep = gmFull = 0;
+    CHECK(gmStore != NULL && gmTable != NULL, "memory for the walk");
+    if (gmStore == NULL || gmTable == NULL) {
+        return;
+    }
+    memset(&m, 0, sizeof(m));
+    m.Timer = GM_DONE;
+    GmReach(&m);
+    for (at = 0; at < gmCount; at++) {
+        GmExpand(gmStore + at * GM_KEY);
+    }
+    printf("gate walk: %lu states, %lu ends\n", gmCount, gmEnds);
+    free(gmStore);
+    free(gmTable);
 }
 
 /* The rundown at the unload on one processor (record 0023, section 5.1):
@@ -4447,7 +4884,12 @@ typedef unsigned char BOOLEAN;
 #define TRUE 1
 #define STATUS_SUCCESS 0
 
-static int CoreGate, CoreWake;
+typedef struct {
+    int Ready;              /* made by KeInitializeEvent */
+    int Set;
+} KEVENT;
+#define SynchronizationEvent 1
+static int CoreGate;
 static RDCU_EHCI_CGATE CoreState;
 static BOOLEAN CoreHoldLogged;
 static int *CoreOwner;
@@ -4455,8 +4897,9 @@ static int GateThread, GateLocked;
 static unsigned int GateWaits, GateDelays, GateWaitCount;
 static unsigned int GateDelaysBeforeSuccess, GateLimit;
 static unsigned int GateSuccessAt, GateSuccesses;
-static unsigned int GateReleaseDelay, GateLogs;
+static unsigned int GateReleaseDelay, GateTurnDelay, GateLogs;
 static int GateOtherThread;
+static RDCU_EHCI_CWAITER GateOtherWaiter;
 #define LOG_ERR 1
 
 static void UsbLog(int level, const char *format, unsigned int count)
@@ -4481,14 +4924,33 @@ static void KeReleaseSpinLock(int *lock, KIRQL irql)
     GateLocked = 0;
 }
 
-static unsigned long KeWaitForSingleObject(int *event, int reason, int mode,
+static void GateInitEvent(KEVENT *event, int type, int state)
+{
+    CHECK(type == SynchronizationEvent && !state && !GateLocked, "a waiter's own event is made clear");
+    event->Ready = 1;
+    event->Set = 0;
+}
+
+static void GateSetEvent(KEVENT *event, int increment, int wait)
+{
+    CHECK(GateLocked && event->Ready && increment >= 0 && !wait, "a waiter is woken under CoreGate");
+    event->Set = 1;
+}
+
+static BOOLEAN GatePollQueue(void)
+{
+    CHECK(!GateLocked, "the poll is queued outside CoreGate");
+    return TRUE;
+}
+
+static unsigned long KeWaitForSingleObject(KEVENT *event, int reason, int mode,
                                           int alertable, const void *timeout)
 {
     unsigned long answer;
 
-    CHECK(event == &CoreWake && !GateLocked && reason == Executive &&
+    CHECK(event->Ready && !GateLocked && reason == Executive &&
           mode == KernelMode && !alertable && timeout == NULL,
-          "unlocked nonalertable kernel wait on CoreWake");
+          "unlocked nonalertable kernel wait on the waiter's own event");
     if (GateWaits != 0) {
         CHECK_EQ(GateDelays, GateWaits - GateSuccesses,
                  "one 1 ms delay before each retry of an unsatisfied wait");
@@ -4515,6 +4977,11 @@ void KeDelayExecutionThread(int mode, int alertable, const LARGE_INTEGER *due)
     if (GateDelays == GateReleaseDelay) {
         (void)RdcuEhciCoreGateLeave(&CoreState);
     }
+    if (GateTurnDelay != 0 && GateDelays == GateTurnDelay) {
+        /* let go, and taken by a thread that passes */
+        (void)RdcuEhciCoreGateLeave(&CoreState);
+        (void)RdcuEhciCoreGateEnter(&CoreState, &GateOtherWaiter);
+    }
 }
 
 static int *KeGetCurrentThread(void)
@@ -4522,14 +4989,21 @@ static int *KeGetCurrentThread(void)
     return &GateThread;
 }
 
+#define KeInitializeEvent GateInitEvent
+#define KeSetEvent GateSetEvent
+#define PollQueue GatePollQueue
 #include "test_ehci_coreenter.inc"
+#undef KeInitializeEvent
+#undef KeSetEvent
+#undef PollQueue
 
 static void test_gate_wait(void)
 {
     static const unsigned long answers[] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0 };
 
     memset(&CoreState, 0, sizeof(CoreState));
-    CHECK_EQ(RdcuEhciCoreGateEnter(&CoreState), RDCU_EHCI_CGATE_TAKEN,
+    memset(&GateOtherWaiter, 0, sizeof(GateOtherWaiter));
+    CHECK_EQ(RdcuEhciCoreGateEnter(&CoreState, &GateOtherWaiter), RDCU_EHCI_CGATE_TAKEN,
              "the gate is taken for the other thread");
     CoreOwner = NULL;
     GateWaitAnswers = answers;
@@ -4565,14 +5039,32 @@ static void test_gate_wait_bound(void)
         CHECK(CoreOwner == &GateOtherThread && CoreState.Held,
               "failure leaves ownership with the other thread");
         CHECK_EQ(GateLogs, 1, "the first exhaustion is logged for this hold");
+        CHECK(CoreState.First == NULL && CoreState.Last == NULL,
+              "a caller that gives up leaves no record of its stack behind");
         if (kind == CorePass) {
             GateWaits = GateDelays = 0;
             CHECK(!CoreEnter(kind), "the worker can skip another pass in the same hold");
             CHECK_EQ(GateLogs, 1, "another pass in the same hold does not log again");
         }
 
+        /* let go in the last delay: the caller tries once more */
+        GateWaitCount = bound + 1;
+        GateReleaseDelay = bound;
+        GateWaits = GateDelays = GateLogs = 0;
+        CHECK(CoreEnter(kind), "a release in the last delay is not missed");
+        CHECK(GateWaits == bound && GateDelays == bound && GateLogs == 0, "at the limit itself");
+        CoreOwner = &GateOtherThread;
+        /* another turn in the last delay: the limit starts again */
+        GateTurnDelay = bound;
+        GateReleaseDelay = 2 * bound - 1;
+        GateWaitCount = 2 * bound;
+        GateWaits = GateDelays = GateLogs = 0;
+        CHECK(CoreEnter(kind), "a turn in the last delay starts the limit again");
+        CHECK(GateDelays == 2 * bound - 1 && GateLogs == 0, "and the caller waits on");
+        GateTurnDelay = 0;
+
         (void)RdcuEhciCoreGateLeave(&CoreState);
-        (void)RdcuEhciCoreGateEnter(&CoreState);
+        (void)RdcuEhciCoreGateEnter(&CoreState, &GateOtherWaiter);
         CoreOwner = &GateOtherThread;
         GateWaitCount = GateReleaseDelay = bound - 1;
         GateWaits = GateDelays = GateLogs = 0;
@@ -4740,13 +5232,21 @@ static void test_event_wait(void)
 
 static void test_gate(void)
 {
-    RDCU_EHCI_CGATE g;
-    GATE_MODEL m;
+    RDCU_EHCI_CGATE g, h;
+    RDCU_EHCI_CWAITER a, b, c;
     RUNDOWN_MODEL r;
+    int i;
 
     memset(&g, 0, sizeof(g));
-    CHECK_EQ(RdcuEhciCoreGateEnter(&g), RDCU_EHCI_CGATE_TAKEN, "a free gate is taken by a thread");
-    CHECK_EQ(RdcuEhciCoreGateEnter(&g), RDCU_EHCI_CGATE_WAIT, "a held gate makes a thread wait");
+    memset(&a, 0, sizeof(a));
+    b = c = a;
+    CHECK(RDCU_EHCI_CGATE_PASSES == 2 && RDCU_EHCI_CGATE_LOST == 8 && RDCU_EHCI_CGATE_LATE == 3,
+          "the limits are record 0291's");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_TAKEN, "a free gate is taken by a thread");
+    CHECK(!a.Queued && g.First == NULL, "a thread that need not wait is not queued");
+    CHECK_EQ(RdcuEhciCoreGateLeave(&g), 0, "no waiter and no mark: the release owes nothing");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_TAKEN, "taken again");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_WAIT, "a held gate makes a thread wait");
     CHECK_EQ(g.Missed, 0, "a waiting thread leaves no mark");
     CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_MARKED, "a held gate is not taken by a DPC");
     CHECK_EQ(g.Missed, 1, "the DPC's try leaves its mark");
@@ -4755,17 +5255,129 @@ static void test_gate(void)
     CHECK_EQ(g.Missed, 0, "the mark is taken by the release that queued");
     CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_TAKEN, "a free gate is taken by a DPC");
     CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_MARKED, "a second processor's DPC marks");
-    CHECK_EQ(RdcuEhciCoreGateEnter(&g), RDCU_EHCI_CGATE_WAIT, "a thread waits for a DPC inside");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_WAIT, "a thread waits for a DPC inside");
     CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE | RDCU_EHCI_CGATE_QUEUE, "the DPC's release queues again for the other's mark");
     CHECK_EQ(RdcuEhciCoreGateLeave(&g) & RDCU_EHCI_CGATE_QUEUE, 0, "no mark, no poll owed");
 
-    memset(&m, 0, sizeof(m));
-    gmEnds = gmBad = gmStuck = gmTwoInside = 0;
-    GmWalk(&m, 0);
-    CHECK(gmEnds > 0, "the model walked its orders to their ends");
+    /* b waits. a takes the free gate again and again: a few times only. */
+    for (i = 0; i < RDCU_EHCI_CGATE_PASSES; i++) {
+        CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_TAKEN, "a few entries may pass the first waiter");
+        CHECK(RdcuEhciCoreGateLeave(&g) & RDCU_EHCI_CGATE_WAKE, "each release wakes the first waiter");
+    }
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_WAIT, "then the thread waits behind it");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_WAIT, "a wait that ends early keeps its place");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &c), RDCU_EHCI_CGATE_WAIT, "a third waits behind both");
+    CHECK(g.First == &b && b.Next == &a && a.Next == &c && g.Last == &c, "the queue is in order");
+    /* DPCs of another processor. One that finds the gate free is let in,
+       however often, while the first waiter does not come. */
+    for (i = 0; i < 1000; i++) {
+        CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_TAKEN, "a waiter that does not run holds no DPC off");
+        CHECK(RdcuEhciCoreGateLeave(&g) & RDCU_EHCI_CGATE_WAKE, "a DPC's release wakes the first waiter");
+    }
+    /* It comes, and finds one inside each time: then DPCs stand back. */
+    CHECK_EQ(g.Lost, 1, "b has come once already, to a DPC's hold");
+    for (i = 1; i < RDCU_EHCI_CGATE_LOST; i++) {
+        CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_TAKEN, "a DPC is in first");
+        CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_WAIT, "the woken first waiter finds it held");
+        CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_WAIT, "a second look at the same hold does not count");
+        CHECK(RdcuEhciCoreGateLeave(&g) & RDCU_EHCI_CGATE_WAKE, "and is woken again");
+    }
+    CHECK_EQ(g.Lost, RDCU_EHCI_CGATE_LOST, "each loss is counted once");
+    CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_MARKED, "then a DPC marks, the gate free");
+    h = g;
+    CHECK_EQ(RdcuEhciCoreGateTick(&h), RDCU_EHCI_CGATE_WAKE | RDCU_EHCI_CGATE_QUEUE, "at the next look at most its poll is queued");
+    CHECK_EQ(RdcuEhciCoreGateTry(&h), RDCU_EHCI_CGATE_TAKEN, "and let in");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_TAKEN, "the first waiter is in");
+    CHECK(!b.Queued && b.Next == NULL && g.First == &a && g.Lost == 0, "and off the queue, the count begun again");
+    CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE | RDCU_EHCI_CGATE_QUEUE, "its release makes the marked poll");
+    /* A free gate is never left to a waiter that is gone. */
+    CHECK_EQ(RdcuEhciCoreGateGiveUp(&g, &a), RDCU_EHCI_CGATE_WAKE, "the first gives up: the next is woken");
+    CHECK(!a.Queued && g.First == &c && g.Last == &c, "the queue holds the one that is left");
+    g.Missed = 1;
+    CHECK_EQ(RdcuEhciCoreGateGiveUp(&g, &c), RDCU_EHCI_CGATE_QUEUE, "the last gives up: a poll still owed is queued");
+    CHECK(g.First == NULL && g.Last == NULL && !g.Held && !g.Missed, "nothing is left");
+    CHECK_EQ(RdcuEhciCoreGateGiveUp(&g, &c), 0, "a record not queued changes nothing");
+    (void)RdcuEhciCoreGateEnter(&g, &a);
+    (void)RdcuEhciCoreGateEnter(&g, &b);
+    (void)RdcuEhciCoreGateEnter(&g, &c);
+    CHECK_EQ(RdcuEhciCoreGateGiveUp(&g, &c), 0, "the last of two gives up while the gate is held");
+    CHECK(g.First == &b && g.Last == &b && b.Next == NULL, "the end of the queue is right");
+
+    /* A long lawful hold: the waiters have looked, nobody is moved. */
+    (void)RdcuEhciCoreGateEnter(&g, &c);
+    (void)RdcuEhciCoreGateEnter(&g, &b);
+    for (i = 0; i < 100; i++) {
+        CHECK_EQ(RdcuEhciCoreGateTick(&g), 0, "a look at a held gate wakes nobody");
+    }
+    CHECK(g.First == &b && g.Last == &c && g.Late == 0, "a waiter that found the gate held is not late");
+    /* A first waiter that the system holds still loses its place. */
+    (void)RdcuEhciCoreGateLeave(&g);
+    CHECK_EQ(RdcuEhciCoreGateTick(&g), 0, "the first look after its wake");
+    CHECK_EQ(RdcuEhciCoreGateTick(&g), 0, "the second");
+    CHECK_EQ(RdcuEhciCoreGateTick(&g), RDCU_EHCI_CGATE_WAKE, "at the third the next is woken");
+    CHECK(g.First == &c && g.Last == &b && b.Queued && b.Next == NULL, "the late one is behind it");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &c), RDCU_EHCI_CGATE_TAKEN, "the next is in");
+    CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE, "and the late one's turn comes again");
+    CHECK_EQ(RdcuEhciCoreGateTick(&g) | RdcuEhciCoreGateTick(&g), 0, "two looks");
+    g.Missed = 1;
+    CHECK_EQ(RdcuEhciCoreGateTick(&g), RDCU_EHCI_CGATE_WAKE | RDCU_EHCI_CGATE_QUEUE, "a poll still owed is made");
+    CHECK(g.First == &b && g.Last == &b && b.Next == NULL, "alone it stays the first");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_TAKEN, "and gets in when it runs");
+    (void)RdcuEhciCoreGateLeave(&g);
+    CHECK_EQ(RdcuEhciCoreGateTick(&g) | RdcuEhciCoreGateTick(&g) | RdcuEhciCoreGateTick(&g) | RdcuEhciCoreGateTick(&g), 0,
+             "no waiter, nothing to do");
+    /* Every look falls into a DPC's hold: the late one is moved all the
+       same, and the release wakes the next. */
+    memset(&g, 0, sizeof(g));
+    memset(&a, 0, sizeof(a));
+    b = c = a;
+    (void)RdcuEhciCoreGateEnter(&g, &c);
+    (void)RdcuEhciCoreGateEnter(&g, &a);
+    (void)RdcuEhciCoreGateEnter(&g, &b);
+    (void)RdcuEhciCoreGateLeave(&g);
+    for (i = 0; i < RDCU_EHCI_CGATE_LATE; i++) {
+        CHECK(g.First == &a, "a is first");
+        (void)RdcuEhciCoreGateTry(&g);
+        CHECK_EQ(RdcuEhciCoreGateTick(&g), 0, "a look into a DPC's hold");
+        CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE, "the DPC leaves");
+    }
+    CHECK(g.First == &b && b.Woken && a.Woken, "b was woken by the last release");
+    /* A DPC turned away, then a passing thread in at the look: the poll is
+       not turned away again after it. */
+    g.Lost = RDCU_EHCI_CGATE_LOST;
+    CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_MARKED, "turned away");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &c), RDCU_EHCI_CGATE_TAKEN, "a thread passes");
+    (void)RdcuEhciCoreGateTick(&g);
+    CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE | RDCU_EHCI_CGATE_QUEUE, "the release queues the poll");
+    CHECK_EQ(RdcuEhciCoreGateTry(&g), RDCU_EHCI_CGATE_TAKEN, "and it is let in");
+    (void)RdcuEhciCoreGateLeave(&g);
+
+    /* Two live waiters, the timer always just ahead of the one that comes:
+       each was moved back, and still gets in. */
+    memset(&g, 0, sizeof(g));
+    memset(&a, 0, sizeof(a));
+    b = c = a;
+    (void)RdcuEhciCoreGateEnter(&g, &c);
+    (void)RdcuEhciCoreGateEnter(&g, &a);
+    (void)RdcuEhciCoreGateEnter(&g, &b);
+    (void)RdcuEhciCoreGateLeave(&g);
+    (void)RdcuEhciCoreGateTick(&g);
+    (void)RdcuEhciCoreGateTick(&g);
+    CHECK_EQ(RdcuEhciCoreGateTick(&g), RDCU_EHCI_CGATE_WAKE, "a is late: b is woken too");
+    CHECK(g.First == &b && a.Woken && b.Woken, "a is behind b and keeps its wake");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &a), RDCU_EHCI_CGATE_TAKEN, "a comes to the free gate and is in");
+    CHECK(g.First == &b && g.Last == &b && !a.Woken, "b is first and alone");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_WAIT, "b finds it held and has used its wake");
+    CHECK_EQ(RdcuEhciCoreGateLeave(&g), RDCU_EHCI_CGATE_WAKE, "and is woken by the release");
+    CHECK_EQ(RdcuEhciCoreGateEnter(&g, &b), RDCU_EHCI_CGATE_TAKEN, "b is in");
+
+    GmWalk();
+    CHECK(gmEnds > 0 && !gmFull, "the walk reached every state");
     CHECK_EQ(gmTwoInside, 0, "no order puts two inside the gate");
+    CHECK_EQ(gmAsleep, 0, "a free gate's first waiter is always woken or on its way");
+    CHECK_EQ(gmShut, 0, "a woken waiter that comes to a free gate gets in");
     CHECK_EQ(gmStuck, 0, "no order leaves a thread waiting with no wake owed");
-    CHECK_EQ(gmBad, 0, "every end: gate free, no mark, no poll queued, running or lost");
+    CHECK_EQ(gmBad, 0, "every end: gate free, no mark, no waiter, no poll lost");
 
     memset(&r, 0, sizeof(r));
     r.Armed = 1;
@@ -5412,6 +6024,7 @@ int main(void)
     test_xport_ids();
     test_fit_high();
     test_window_probe();
+    test_ehci_window();
     test_take_over_wait();
     test_owned();
     test_hidden();
@@ -5485,6 +6098,7 @@ int main(void)
     test_plat_side();
     test_contract_host();
     test_gate();
+    test_gate_progress();
     test_gate_wait();
     test_event_wait();
     test_gate_wait_bound();

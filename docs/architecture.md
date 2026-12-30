@@ -4,7 +4,7 @@ How the code of rdc-usb-windows is divided, what each part owns, and the interfa
 
 ## The overview for 0.1.9.0
 
-The figure shows the parts by system: the programs at the top, the four columns of systems, the drivers each column loads and what loads them, and rdc-usb-core beneath; the legend marks what is written once and shared, the upper sides that rdc-usb-function-drivers supplies, and rdc-winwdm. The figure, too, targets 0.1.9.0.
+The figure shows the parts by system: the programs at the top, the three columns of systems, the drivers each column loads and what loads them, and rdc-usb-core beneath; the legend marks what is written once and shared, the upper sides that rdc-usb-function-drivers supplies, and rdc-winwdm. The figure, too, targets 0.1.9.0.
 
 ![Architecture by system, showing the shared controller cores, WDM hosts, client drivers and USB4 networking on each system's own NDIS](architecture.svg)
 
@@ -38,7 +38,7 @@ Each driver is built against a pinned commit of rdc-usb-core, named in `src/wdm/
 
 At 0.1.9.0 both pins name rdc-usb-core 0.1.7.0, commit `c343f888`, host contract 0.42. It adds UHCI and OHCI suspend and resume with their devices kept (rdc-usb-core design record 0110; issues 0097 and 0104), the port map's acceptance of up to sixteen Supported Protocol capabilities (its record 0111; issue 0105), the register snapshot that an xHCI start failure leaves (its record 0112), and the start refusals the core no longer makes (its record 0113; design record 0271). `rdcuxhci.sys` now gives the core's Bus Master Enable grant on the systems design record 0271 names. The pins are the files' last line.
 
-On the release 2 branch both pins name rdc-usb-core 0.2.1.0, commit `adb32626`, host contract 0.45. The WDM host for UHCI, OHCI and EHCI and the Own storage VxD keep one transfer at a time in the core per bulk or interrupt pipe. The shared controller cores can accept ordered queues, so the host and adapter still decide when the next request goes to the core.
+At 0.2.3.0 both pins name rdc-usb-core 0.2.6.0, commit `8695a4d6`, host contract 0.50 ([pin record](testing/core-pins-8695a4d6.md)). The WDM host for UHCI, OHCI and EHCI and the Own storage VxD keep one transfer at a time in the core per bulk or interrupt pipe. The shared controller cores can accept ordered queues, so the host and adapter still decide when the next request goes to the core.
 
 ### USB4 networking
 

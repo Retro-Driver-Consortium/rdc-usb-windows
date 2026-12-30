@@ -36,9 +36,10 @@ typedef void *HANDLE;
 static int staleRepairSkipped;
 #define GetLastError() 5UL
 
+#include "ehci_stage_vxd.h"
 typedef unsigned long INST_U32;
 typedef struct {
-    int Usb, NoTbNet, CmOnly, StkTick[4], StkUntick[4];
+    int Usb, NoTbNet, CmOnly, StkTick[4], StkUntick[4], NoPfw;
 } TEST_OPTS;
 typedef struct {
     int Present, Inf, Runs, Done, Refused, Action;
@@ -55,6 +56,7 @@ static struct { int Offered; } stkEhci;
 static int stkRead = 1, stkActs[4] = {0, 0, 1, 0}, ehciWindow = -1;
 static int upgOn, upgUas, restagePending[INST_INF_COUNT], restageOk[INST_INF_COUNT];
 static int infTrap[INST_INF_COUNT], infFailedRun[INST_INF_COUNT], groupStale[4], staleOwed[4];
+static int pfwOnly, pfwRanOnly, tbDevice, tbImage, ehciNone9x, ehciFails, xhciFails;
 static int usbInclude, usbFirst, usbOffered, usbWindowTick;
 static int groupVerdict[2], pendingUas, queueDuringCopy, residentReads;
 static int fnReady, fnUasOwn, fnChoice;
@@ -116,7 +118,12 @@ static int ehci_run_nt(void)
     }
     return 1;
 }
-static void ehci_run_9x(void) { (void)ehci_run_nt(); }
+static void ehci_run_9x(void)
+{
+    (void)ehci_run_nt();
+    ehciNone9x = ehciFails;
+    infFailedRun[INST_INF_XHCI] = xhciFails;
+}
 static void ehci_own_write(void) {}
 static void ehci_handback_run(void) {}
 static int make_local_copy(void)
@@ -220,8 +227,24 @@ static int plan_still_holds(INST_U32 before)
 static int failStage1;
 static unsigned stagedForUpgrade;
 
+static int vmdLine;         /* SYSTEM.INI has mouse=*vmd (record 0292) */
+static int vmdFirst;        /* it was put right before any driver      */
+static int vmdWaits;        /* an earlier run's text waits for the start */
+static int vmd_waits(void)
+{
+    flagRestart |= vmdWaits;
+    return vmdWaits;
+}
+static int vmd_run(void)
+{
+    flagRestart |= vmdLine != 0;
+    vmdFirst = vmdLine && !applied && !helperRan;
+    return vmdLine >= 0;
+}
+
 static int upg_stage1(void)
 {
+    vmdLine = 0;
     stagedForUpgrade = devicePathWrites ? copied : 0;
     return !failStage1;
 }
@@ -244,8 +267,16 @@ static void stale_files_nt(void)
 static void usbui_place_nt(void) {}
 static const char *inst_action_text(int action) { (void)action; return ""; }
 static void write_values(void) { settingsWritten += setting; }
-static int pfw_mode(int mode) { return mode; }
-static void pfw_run(int mode) { (void)mode; }
+static int pfwBoxMode, pfwSystem, pfwCarried, pfwRan;
+static int tb_there(void) { return tbDevice; }
+static int tb_image_9x(void) { return tbImage; }
+int inst_pfw_decode_only(int mode, int runMode, int tbThere);
+static int pfw_mode(int uninstall) { (void)uninstall; return pfwBoxMode; }
+static int pfw_kind(void) { return pfwSystem; }
+static int pfw_have(void) { return pfwCarried; }
+static int pfw_run_mode(void);
+int inst_pfw_usb_mode(int mode, int sysKind, int havePfw, int noSwitch, int usbIn);
+static void pfw_run(int mode) { pfwRan = mode; pfwRanOnly = pfwOnly; }
 static void cm_xhci_entries(void) {}
 static void check_results(void) { resultShown++; }
 static void check_results_9x(void) { resultShown++; }
@@ -484,6 +515,57 @@ static void reset(int nt)
     api.WaitInstall = wait_available;
     applied = 0;
     srcDir[0] = '\0';
+}
+
+/* Design record 0290: which mode an install run gives RDCUPFW's step. */
+static void check_vxd(void)
+{
+    static const struct {
+        int Nt, Usb, Ehci, CmOnly, NoPfw, Box, Want;
+        const char *What;
+        int TbDevice, TbImage, XhciFails, EhciFails, Only;
+    } c[] = {
+        { 0, 1, 0, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: the USB 3 driver alone", 0, 0, 0, 0, 1 },
+        { 0, 0, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: the USB 2 driver alone", 0, 0, 0, 0, 1 },
+        { 0, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: the Thunderbolt driver there already", 1, 0, 0, 0, 0 },
+        { 0, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: its controller not present now", 0, 1, 0, 0, 0 },
+        { 0, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: the USB 3 driver failed, not the USB 2 one", 0, 0, 1, 0, 1 },
+        { 0, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_SELECTED, "98: the USB 2 driver failed, not the USB 3 one", 0, 0, 0, 1, 1 },
+        { 0, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_INACTIVE, "98: both failed", 0, 0, 1, 1, 0 },
+        { 0, 1, 0, 0, 0, INST_VSD_INACTIVE, INST_VSD_INACTIVE, "98: the USB 3 driver alone failed", 0, 0, 1, 0, 0 },
+        { 0, 1, 1, 0, 0, INST_VSD_SELECTED, INST_VSD_SELECTED, "98: the box ticked, both failed", 0, 0, 1, 1, 0 },
+        { 0, 0, 0, 0, 0, INST_VSD_INACTIVE, INST_VSD_INACTIVE, "98: no USB driver" },
+        { 0, 0, 1, 1, 0, INST_VSD_INACTIVE, INST_VSD_INACTIVE, "98: /cmonly" },
+        { 0, 1, 1, 0, 1, INST_VSD_INACTIVE, INST_VSD_DESELECTED, "98: /nordcupfw" },
+        { 0, 1, 1, 0, 0, INST_VSD_DESELECTED, INST_VSD_DESELECTED, "98: the box unticked" },
+        { 0, 1, 1, 0, 0, INST_VSD_SELECTED, INST_VSD_SELECTED, "98: the box ticked" },
+        { 1, 1, 1, 0, 0, INST_VSD_INACTIVE, INST_VSD_INACTIVE, "2000 and later" }
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(c) / sizeof(c[0])); i++) {
+        reset(c[i].Nt);
+        pfwSystem = c[i].Nt ? INST_PFW_SYS_ALWAYS : INST_PFW_SYS_9X;
+        pfwCarried = 1;
+        pfwBoxMode = c[i].Box;
+        pfwRan = -1;
+        opts.CmOnly = c[i].CmOnly;
+        opts.NoPfw = c[i].NoPfw;
+        opts.StkUntick[STK_T_EHCI] = !c[i].Ehci;
+        usbInclude = usbFirst = c[i].Usb;
+        tbDevice = c[i].TbDevice;
+        tbImage = c[i].TbImage;
+        xhciFails = c[i].XhciFails;
+        ehciFails = c[i].EhciFails;
+        ehciNone9x = pfwOnly = pfwRanOnly = 0;
+        (void)(c[i].Nt ? run_install_nt() : run_install_9x());
+        expect(pfwRan == c[i].Want, c[i].What, "the VxD step's mode");
+        expect(pfwRanOnly == c[i].Only, c[i].What, "the VxD's decode pass alone");
+    }
+    tbDevice = tbImage = xhciFails = ehciFails = ehciNone9x = 0;
+    infFailedRun[INST_INF_XHCI] = 0;
+    pfwBoxMode = INST_VSD_NONE;
+    pfwCarried = 0;
 }
 
 static void device_work(int inf)
@@ -845,6 +927,7 @@ int main(void)
     int nt;
 
     check_finisher_wait();
+    check_vxd();
     for (nt = 0; nt <= 1; nt++) {
         check_modern(nt);
         check_old(nt, 0, 0);
@@ -873,6 +956,37 @@ int main(void)
     expect(stagedForUpgrade ==
            (INF_BIT(INST_INF_XHCI) | INF_BIT(INST_INF_UAS) | INF_BIT(INST_INF_CM)),
            "9x stage 1", "publish the package sources before upgrade device jobs");
+    for (nt = 0; nt < 3; nt++) {
+        static const char *const what[] = { "a run that ends well",
+            "a run whose first stage fails", "a run cancelled at a driver" };
+
+        reset(0);
+        vmdLine = 1;
+        vmdFirst = 0;
+        upgOn = failStage1 = nt == 1;
+        cancelAfterIndex = nt == 2;
+        expect((run_install_9x() == inst_exit_code(0, 0, 1, 0)) == (nt == 0), what[nt],
+               "the run's own result");
+        expect(vmdFirst && flagRestart, what[nt],
+               "the mouse line goes before the drivers, and its restart stays");
+    }
+    reset(0);
+    setting = 1;
+    vmdLine = 1;
+    expect(run_install_9x() == inst_exit_code(0, 0, 1, 0), "the mouse line alone",
+           "ask for the restart");
+    reset(0);
+    vmdLine = -1;
+    expect(run_install_9x() != 0 && flagRestart && vmdLine == -1 && !applied &&
+           !helperRan && !arpWritten, "SYSTEM.INI waits for the next start",
+           "nothing more is changed");
+    reset(0);
+    vmdLine = 0;
+    vmdWaits = 1;
+    expect(run_install_9x() != 0 && flagRestart && !devicePathWrites &&
+           scanCount == 0, "SYSTEM.INI still waits for the next start",
+           "nothing at all is changed");
+    vmdWaits = 0;
     check_upgrade_headings();
     check_uas_pending();
     check_stale_repair();

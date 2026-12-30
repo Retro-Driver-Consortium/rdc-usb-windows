@@ -147,8 +147,8 @@ Run $py @("-I", (Join-Path $checks "callcheck.py"), "--self-test")
 Run $powershell @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $checks "check-pfw.ps1"), "-SelfTest")
 
 # Every unit, the data's after the code's, in xHCI98's link order.
-$units = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io", "rdcu_pfw_data", "rdcu_pfw_mbox", "rdcu_pfw_ids")
-$withCode = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_io", "rdcu_pfw_mbox")
+$units = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_dec", "rdcu_pfw_io", "rdcu_pfw_data", "rdcu_pfw_mbox", "rdcu_pfw_ids")
+$withCode = @("rdcu_pfw", "rdcu_pfw_scan", "rdcu_pfw_line", "rdcu_pfw_dec", "rdcu_pfw_io", "rdcu_pfw_mbox")
 $pfw = Join-Path $Root "src\vxd\pfw"
 foreach ($c in (Get-ChildItem -LiteralPath $pfw -Filter "*.c")) {
     if ($units -notcontains $c.BaseName) { Write-Err "src\vxd\pfw\$($c.Name) is not one of the units this build compiles"; exit 1 }

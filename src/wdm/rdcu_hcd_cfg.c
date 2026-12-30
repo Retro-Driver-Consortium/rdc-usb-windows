@@ -17,6 +17,7 @@
 #include "rdcu_sext.h"
 #include "rdcu_xfer.h"
 #include "xhci_own.h"
+#include "xhci_adapt.h"
 #include "xhci_dbg.h"
 
 /* URB functions, Windows 2000 DDK inc\usbdi.h. */
@@ -661,6 +662,13 @@ RDCU_STATUS HcdCfgResetRestore(PHCD_CONTROLLER hc, PHCD_USB_DEVICE dev,
         if (st != RDCU_OK) {
             return st;
         }
+        /* The open fences a pipe whose streams the reset kept (contract
+         * 0.49, its record 0123), and only RdcuPipeStreamsClose lifts that,
+         * which this driver does not use: its own close of the streams would
+         * leave the pipe refusing every transfer. While they are open the
+         * submit refuses the pipe without the fence too. No submit passes
+         * before the reset's end. */
+        ((PHCD_PIPE_HOST)(PVOID)handle)->Fenced = 0;
         slot->ResetNote[i].Opened = (PVOID)handle;
         slot->ResetOpened = i + 1;
         if ((PVOID)handle != slot->ResetNote[i].Handle ||

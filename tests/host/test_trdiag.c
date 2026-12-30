@@ -94,7 +94,8 @@ static void test_names(void)
         "RdcUsbPfwHoldTicks", "RdcUsbPfwTickHz", "RdcUsbPfwResult",
         "RdcUsbPfwClosed", "RdcUsbPfwRefused", "RdcUsbPfwParked",
         "RdcUsbPfwAcross", "RdcUsbPfwBarsInside", "RdcUsbPfwFunctions",
-        "RdcUsbPfwXhciHigh", "RdcUsbPfwBridges", "RdcUsbPfwBars", "RdcUsbPfwXhci"
+        "RdcUsbPfwXhciHigh", "RdcUsbPfwBridges", "RdcUsbPfwBars", "RdcUsbPfwXhci",
+        "RdcUsbPfwDecode"
     };
     int i;
 
@@ -200,7 +201,8 @@ static void test_pfw(void)
     CHECK(has("bit 0: the scan finished"), "pfw 98: bit 0");
     CHECK(has("bit 4: a window across 4 GB"), "pfw 98: bit 4");
     CHECK(has("bit 6: an xHCI controller's BAR"), "pfw 98: bit 6");
-    CHECK(has("bit 7: not one this tool knows"), "pfw 98: unknown bit");
+    CHECK(has("bit 7: an interrupt line was freed"), "pfw 98: bit 7");
+    CHECK(!has("RdcUsbPfwDecode"), "pfw 98: no decode record, nothing said");
     CHECK(has("RdcUsbPfwClosed      00000006  windows closed: 6"),
           "pfw 98: a count");
     CHECK(has("RdcUsbPfwXhciHigh    0000000C  xHCI BARs above 4 GB: 12"),
@@ -216,6 +218,41 @@ static void test_pfw(void)
     CHECK(has("PCI 04:00.0 BAR 10h, upper dword 00000041"), "pfw 98: bar");
     CHECK(has("PCI 05:00.0 1B21:2426 BAR 10h at 00000041_F0000000"),
           "pfw 98: xhci");
+
+    /* Design record 0290: every outcome of the decode pass. */
+    {
+        static const char *const what[] = {
+            "PCI 00:1A.0 USB controller at D4829000: turned on",
+            "PCI 00:1A.1 USB controller at D4829000: the write was refused (undone)",
+            "PCI 00:1A.2 USB controller at D4829000: left: no usable address",
+            "PCI 00:1A.3 USB controller at D4829000: left: may be system memory",
+            "PCI 00:1A.4 USB controller at D4829000: left: another device is there",
+            "PCI 00:1A.5 USB controller at D4829000: left: not passed on by its bridge",
+            "PCI 00:1A.6 USB controller at D4829000: left: another device may be there",
+            "PCI 00:1A.7 USB controller at D4829000: not an outcome this tool knows"
+        };
+        static unsigned char dec[8 * 8];
+        int i;
+
+        for (i = 0; i < 8; i++) {
+            dec[i * 8 + 1] = (unsigned char)(0xD0 + i);
+            dec[i * 8 + 3] = 10;    /* the size it read */
+            dec[i * 8 + 2] = (unsigned char)(i + 1);
+            put32(dec + i * 8 + 4, 0xD4829000UL);
+        }
+        dv_bin(&v[TR_PFW_DECODE], dec, sizeof(dec));
+        dv_dword(&v[TR_PFW_RESULT], 0x7000UL);
+        tr_text_init(&t, text, sizeof(text));
+        tr_pfw_text(&t, TR_DK_OPEN, 0, v, 0);
+        CHECK(!t.Overflow && cols_ok(), "pfw decode: fits, 79 columns");
+        for (i = 0; i < 8; i++) {
+            CHECK(has(what[i]), what[i]);
+        }
+        CHECK(has("bit 12: a USB controller's address was turned on"), "pfw decode: bit 12");
+        CHECK(has("bit 13: only the step for USB controllers ran"), "pfw decode: bit 13");
+        CHECK(!has("the scan did not run"), "pfw decode: no word of a scan");
+        CHECK(has("bit 14: not one this tool knows"), "pfw decode: unknown bit");
+    }
 
     pfw_set(v, 1);
     tr_text_init(&t, text, sizeof(text));

@@ -947,6 +947,14 @@ typedef struct _HCD_BME_HOP {
     UCHAR Header[0x1B];
 } HCD_BME_HOP;
 
+/* What the registry gave for the moderation interval, for the report and the
+ * counters: the core holds HCD_IMOD_ABSENT as a value read where it gave
+ * none (issue 0125). hc is a controller. IRQL: any. */
+#define HCD_IMOD_STATUS(hc) \
+    ((hc)->ImodAbsent ? (ULONG)MP_STATUS_FAILURE : (hc)->Core->Hc.ImodStatus)
+#define HCD_IMOD_REQUESTED(hc) \
+    ((hc)->ImodAbsent ? 0UL : (hc)->Core->Hc.ImodRequested)
+
 typedef struct _HCD_CONTROLLER {
     HCD_COMMON Common;
     PDEVICE_OBJECT Pdo;
@@ -1805,6 +1813,8 @@ typedef struct _HCD_CONTROLLER {
                              * stop's map drain waits them out             */
     HCD_SLOT_HOST SlotHost[XHCI_MAX_SLOTS + 1];
     HCD_CFG_SLOT CfgSlot[XHCI_MAX_SLOTS + 1];
+    ULONG ImodAbsent;       /* no RdcUsbXhciImodInterval250ns at the start:
+                             * the core was given HCD_IMOD_ABSENT          */
 } HCD_CONTROLLER, *PHCD_CONTROLLER;
 
 /* A device's slot part (HCD_SLOT_HOST; design record 0060, section 6.1).

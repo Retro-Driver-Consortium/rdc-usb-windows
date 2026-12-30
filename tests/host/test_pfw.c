@@ -36,6 +36,10 @@ typedef struct FN {
     int Reads24;
     int Track;          /* every state after a write checked          */
     PFW_U32 UpperMask;  /* bits 28h/2Ch implement (0: all 32)         */
+    PFW_U32 BarMask[6]; /* the bits a BAR holds; a type 0 function's   */
+    int MovesBar;       /* this BAR moves when Command is written (0)  */
+    int BadLate;        /* BarBad once Command was written so          */
+    int BarBad;         /* BAR writes of anything but ones that fail    */
 } FN;
 
 static FN fns[MAXFN];
@@ -43,6 +47,8 @@ static int nfn;
 static int writes;      /* every write, any function                  */
 static int stray;       /* writes to a function the model lacks       */
 static int unsafe;      /* tracked states neither closed nor above    */
+static int barWrites;   /* writes to a type 0 function's BAR          */
+static int barLive;     /* those with its memory or bus mastering on   */
 
 static FN *find(PFW_U32 bus, PFW_U32 devfn)
 {
@@ -89,10 +95,27 @@ void PfwCfgWrite(PFW_U32 bus, PFW_U32 devfn, PFW_U32 off, PFW_U32 val)
     FN *f = find(bus, devfn);
     int idx;
 
+    if (f != NULL && (f->Cfg[0x0C / 4] & 0x007F0000UL) == 0 &&
+        off >= 0x10 && off < 0x28) {
+        PFW_U32 mask = f->BarMask[(off - 0x10) / 4];
+
+        barWrites++;
+        barLive += (f->Cfg[1] & 6UL) != 0;
+        if (val != 0xFFFFFFFFUL && f->BarBad > 0) {
+            f->BarBad--;
+            val ^= 0x00100000UL;
+        }
+        f->Cfg[off / 4] = (val & mask) | (f->Cfg[off / 4] & ~mask);
+        return;
+    }
     writes++;
     if (f == NULL) {
         stray++;
         return;
+    }
+    if (off == 4 && f->MovesBar != 0 && (val & 2) != 0) {
+        f->BarBad = f->BadLate;
+        f->Cfg[4 + f->MovesBar] ^= 0x00010000UL;
     }
     idx = f->Writes++;
     if (idx == f->IgnoreAt) {
@@ -121,6 +144,8 @@ static void reset(void)
     memset(fns, 0, sizeof(fns));
     nfn = 0;
     writes = 0;
+    barWrites = 0;
+    barLive = 0;
     stray = 0;
     unsafe = 0;
 }
@@ -950,6 +975,716 @@ static void test_line_ids(void)
     CHECK(cls, "the class row there, PFW_CLASS_USB4_NHI");
 }
 
+/* Design record 0290: the decode pass. */
+static FN *usb(PFW_U32 bus, PFW_U32 dev, PFW_U32 fn, PFW_U32 prog,
+               PFW_U32 cmd, PFW_U32 bar)
+{
+    FN *f = add(bus, dev, fn, 0, 0x0C0300UL | prog);
+
+    f->Cfg[0x04 / 4] = 0x02900000UL | cmd;
+    f->Cfg[0x10 / 4] = bar;
+    f->BarMask[0] = prog == 0x20 ? 0xFFFFFC00UL : 0xFFFFF000UL;
+    if ((bar & 7UL) == 4UL) {
+        f->BarMask[1] = 0xFFFFFFFFUL;
+    }
+    return f;
+}
+
+/* A device in use whose only window starts at `bar`. */
+static FN *live(PFW_U32 bus, PFW_U32 dev, PFW_U32 bar)
+{
+    FN *f = add(bus, dev, 0, 0, 0x020000UL);
+
+    f->Cfg[1] = 7;
+    f->Cfg[4] = bar;
+    return f;
+}
+
+static void decode(PFW_RESULT *r)
+{
+    memset(r, 0, sizeof(*r));
+    PfwDecode(r);
+}
+
+/* A display adapter that decodes memory at `bar`, as at every start. */
+static FN *display(PFW_U32 bar)
+{
+    FN *f = add(0, 2, 0, 0, 0x030000UL);
+
+    f->Cfg[1] = 7;
+    f->Cfg[0x18 / 4] = bar | 0x0CUL;    /* 64-bit, below 4 GB */
+    return f;
+}
+
+static FN *port(PFW_U32 bus, PFW_U32 dev, PFW_U32 sec, PFW_U32 cmd,
+                PFW_U32 r20, PFW_U32 r24)
+{
+    FN *f = bridge(bus, dev, 0, sec, sec, r24, 0, 0);
+
+    f->Cfg[1] = cmd;
+    f->Cfg[0x20 / 4] = r20;
+    return f;
+}
+
+static void test_decode(void)
+{
+    static const struct { PFW_U32 Prog, Cmd, Bar, Hi; int Out; const char *What; } one[] = {
+        { 0x20, 0x0000, 0xD4829000UL, 0, PFW_DEC_ON, "an EHCI with an address and its decode off" },
+        { 0x10, 0x0000, 0xD4829000UL, 0, PFW_DEC_ON, "an OHCI" },
+        { 0x30, 0x0100, 0xD4400004UL, 0, PFW_DEC_ON, "an xHCI, a 64-bit BAR below 4 GB" },
+        { 0x20, 0x0401, 0xD4829000UL, 0x5001, PFW_DEC_ON, "a 32-bit BAR, the next register not its half" },
+        { 0x20, 0x0004, 0xD4829000UL, 0, PFW_DEC_DOUBT, "bus mastering on: no size asked for" },
+        { 0x20, 0x0000, 0xC0000000UL - 0x400UL, 0, PFW_DEC_LOW, "just below the lowest window in use" },
+        { 0x20, 0x0000, 0x7F000000UL, 0, PFW_DEC_LOW, "an address that can be RAM" },
+        { 0x20, 0x0000, 0xC0000000UL, 0, PFW_DEC_TAKEN, "the display adapter's address" },
+        { 0x20, 0x0002, 0xD4829000UL, 0, 0, "decode on already" },
+        { 0x20, 0x0006, 0xD4829000UL, 0, 0, "decode and bus mastering on" },
+        { 0x20, 0xFFFF, 0xD4829000UL, 0, 0, "a Command register of all ones" },
+        { 0x20, 0x0000, 0x00000000UL, 0, PFW_DEC_NOADDR, "no address" },
+        { 0x20, 0x0000, 0x00FFF000UL, 0, PFW_DEC_NOADDR, "an address below 16 MB" },
+        { 0x20, 0x0000, 0xFFFFFC00UL, 0, PFW_DEC_NOADDR, "a 1 KB BAR left at its size probe" },
+        { 0x20, 0x0000, 0xFFFFFF00UL, 0, PFW_DEC_NOADDR, "a 256-byte BAR left at its size probe" },
+        { 0x10, 0x0000, 0xFFFFF000UL, 0, PFW_DEC_NOADDR, "a 4 KB BAR left at its size probe" },
+        { 0x30, 0x0000, 0xFFFF0004UL, 0, PFW_DEC_NOADDR, "a 64 KB BAR left at its size probe" },
+        { 0x30, 0x0000, 0xD4829004UL, 0x5A, PFW_DEC_NOADDR, "a 64-bit BAR with an upper half" },
+        { 0x20, 0x0000, 0xFFFEFC00UL, 0, PFW_DEC_ON, "an address just below the last 64 KB" },
+        { 0x20, 0x0000, 0xFFFFFFFFUL, 0, PFW_DEC_NOADDR, "a BAR of all ones" },
+        { 0x20, 0x0000, 0xFEE00000UL, 0, PFW_DEC_NOADDR, "the interrupt controllers' addresses" },
+        { 0x20, 0x0000, 0xD4829002UL, 0, PFW_DEC_NOADDR, "a below-1-MB BAR type" },
+        { 0x30, 0x0000, 0xD4400004UL, 1, PFW_DEC_NOADDR, "a 64-bit BAR above 4 GB" },
+        { 0x20, 0x0000, 0x0000C001UL, 0, PFW_DEC_NOADDR, "an I/O BAR" },
+        { 0x00, 0x0000, 0xD4829000UL, 0, 0, "a UHCI" },
+        { 0x40, 0x0000, 0xD4829000UL, 0, 0, "a USB4 host interface" }
+    };
+    static PFW_RESULT r;
+    FN *f;
+    FN *g;
+    unsigned i;
+
+    for (i = 0; i < sizeof(one) / sizeof(one[0]); i++) {
+        int on = one[i].Out == PFW_DEC_ON;
+
+        reset();
+        (void)display(0xC0000000UL);
+        if (on) {
+            (void)live(0, 0x1F, ((one[i].Bar - 0x1000UL) & 0xFFFFF000UL) + 0x800UL);
+        }
+        f = usb(0, 0x1A, 0, one[i].Prog, one[i].Cmd, one[i].Bar);
+        f->Cfg[0x14 / 4] = one[i].Hi;
+        decode(&r);
+        CHECK_EQ(writes, on, one[i].What);
+        CHECK_EQ(r.NDec, (PFW_U32)(one[i].Out != 0), one[i].What);
+        CHECK_EQ(r.Dec[0].Outcome, one[i].Out, one[i].What);
+        CHECK_EQ(f->Cfg[0x10 / 4], one[i].Bar, "the address is put back");
+        CHECK_EQ(f->Cfg[0x14 / 4], one[i].Hi, "and the next register");
+        CHECK_EQ(barLive, 0, "no BAR written with memory or bus mastering on");
+        CHECK(barWrites == 0 || (one[i].Out != 0 && one[i].Out !=
+                                 PFW_DEC_NOADDR && one[i].Out != PFW_DEC_DOUBT),
+              "no size asked for where nothing can follow");
+        CHECK_EQ(r.Result, on ? PFW_RES_DECODE : 0, "the result says so");
+        CHECK_EQ(f->Cfg[1], on ? one[i].Cmd | 2UL : 0x02900000UL | one[i].Cmd,
+                 "the decode bit alone added, Status written 0");
+        if (one[i].Out != 0) {
+            CHECK_EQ(r.Dec[0].Bar, one[i].Bar, "the record's address");
+            CHECK_EQ(r.Dec[0].DevFn, 0xD0, "the record's function");
+            CHECK_EQ(r.Dec[0].Size, !on ? 0 : one[i].Prog == 0x20 ? 10 : 12,
+                     "the record's size");
+        }
+    }
+    CHECK_EQ(sizeof(PFW_DEC_REC), 8, "a decode record is 8 bytes");
+
+    /* nothing decodes: nothing shows where RAM ends */
+    reset();
+    (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_LOW, "no window in use to judge by");
+
+    /* the lowest window can be a bridge's, or a 32-bit prefetchable one */
+    for (i = 0; i < 2; i++) {
+        reset();
+        f = port(0, 1, 1, 2, i == 0 ? 0xD3F0D000UL : 0x0000FFF0UL,
+                 i == 0 ? 0x0000FFF0UL : 0xD3F1D3F1UL);
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "above a bridge's window");
+        f->Cfg[1] = 0;
+        reset();
+        (void)port(0, 1, 1, 0, 0xD3F0D000UL, 0x0000FFF0UL);
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_LOW, "a bridge that forwards nothing says nothing");
+    }
+
+    /* The range is the size the BAR holds: what starts in it is in the
+       way, at its base too; what starts at its end is not. */
+    for (i = 0; i < 6; i++) {
+        static const struct { PFW_U32 At; int Out; const char *What; } in[6] = {
+            { 0xD4828400UL, PFW_DEC_ON, "a window right behind the range" },
+            { 0xD4828300UL, PFW_DEC_TAKEN, "a window in its last 256 bytes" },
+            { 0xD4828000UL, PFW_DEC_TAKEN, "a window at its base" },
+            { 0xD4827C00UL, PFW_DEC_ON, "a window that ends below it" },
+            { 0xD4827000UL, PFW_DEC_ON, "a window aligned to end below it" },
+            { 0xD4820000UL, PFW_DEC_DOUBT, "a window that may reach it" }
+        };
+
+        reset();
+        (void)display(0xC0000000UL);
+        (void)live(0, 0x19, i == 5 ? 0xD4810000UL : 0xD4827000UL);
+        f = usb(0, 0x1A, 0, 0x20, 0, 0xD4828000UL);
+        g = live(0, 0x1D, in[i].At);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, in[i].Out, in[i].What);
+        CHECK_EQ(writes, in[i].Out == PFW_DEC_ON, in[i].What);
+        /* a 64-bit one below 4 GB is the same, one above it is not there */
+        f->Cfg[1] = 0;
+        g->Cfg[4] |= 4UL;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, in[i].Out, "the same, 64-bit");
+        f->Cfg[1] = 0;
+        g->Cfg[5] = 1;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "the same above 4 GB");
+        f->Cfg[1] = 0;
+        g->Cfg[5] = 0;
+        g->Cfg[1] = 1;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "one that does not decode");
+    }
+
+    /* A bridge's window counts to its last address, on any bus, however
+       far below it starts; only one on the controller's way is its own. */
+    for (i = 0; i < 9; i++) {
+        static const struct { PFW_U32 R20, R24, Bu, Lu; int Out; const char *What; } w[9] = {
+            { 0xD480D480UL, 0x0000FFF0UL, 0, 0, PFW_DEC_TAKEN, "a bridge forwards the range elsewhere" },
+            { 0xD480D000UL, 0x0000FFF0UL, 0, 0, PFW_DEC_TAKEN, "one that starts far below" },
+            { 0xD470D000UL, 0x0000FFF0UL, 0, 0, PFW_DEC_ON, "one that ends below" },
+            { 0xD5F0D490UL, 0x0000FFF0UL, 0, 0, PFW_DEC_ON, "one that starts above" },
+            { 0x0000FFF0UL, 0xD481D001UL, 0, 0, PFW_DEC_TAKEN, "a prefetchable one" },
+            { 0x0000FFF0UL, 0x0001D001UL, 0, 1, PFW_DEC_TAKEN, "a prefetchable one that ends above 4 GB" },
+            { 0x0000FFF0UL, 0xD481D001UL, 1, 1, PFW_DEC_ON, "a prefetchable one above 4 GB" },
+            { 0x0000FFF0UL, 0x0000FFF0UL, 0, 0, PFW_DEC_ON, "one that is closed" },
+            { 0x0000FFF0UL, 0xD481D001UL, 1, 1, PFW_DEC_TAKEN, "a 32-bit one, whatever its upper halves read" }
+        };
+
+        reset();
+        (void)display(0xC0000000UL);
+        (void)live(0, 0x19, 0xD4828800UL);
+        g = port(i & 1 ? 9 : 0, 0x1C, 0x25, 6, w[i].R20, w[i].R24);
+        if (i == 8) {
+            g->Cfg[0x24 / 4] &= 0xFFF0FFF0UL;
+        }
+        g->Cfg[0x28 / 4] = w[i].Bu;
+        g->Cfg[0x2C / 4] = w[i].Lu;
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, w[i].Out, w[i].What);
+    }
+
+    /* What starts further down cannot pass a window whose end is known. */
+    for (i = 0; i < 2; i++) {
+        reset();
+        (void)live(0, 2, 0xD0000000UL);
+        g = port(0, 0x1C, 1, i == 0 ? 6 : 0, 0xD470D470UL, 0x0000FFF0UL);
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, i == 0 ? PFW_DEC_ON : PFW_DEC_DOUBT,
+                 "a bridge's window between the two");
+    }
+    /* Only what an access gets to shows that nothing further down comes as
+       far: a window behind a bridge that forwards it does, one behind a
+       closed bridge does not, nor one on another host bridge's bus. That
+       one is itself asked how far it can reach. */
+    for (i = 0; i < 15; i++) {
+        static const struct { PFW_U32 Port, R20, R24, At; int Far; int Out; } v[15] = {
+            { 6, 0xD4B0D4B0UL, 0x0000FFF0UL, 0xD4927000UL, 0, PFW_DEC_DOUBT },
+            { 6, 0xD490D490UL, 0x0000FFF0UL, 0xD4927000UL, 0, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0xD490D490UL, 0xD4927000UL, 0, PFW_DEC_ON },
+            { 0, 0xD490D490UL, 0x0000FFF0UL, 0xD4927000UL, 0, PFW_DEC_DOUBT },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4927000UL, 0, PFW_DEC_DOUBT },
+            { 6, 0xD490D490UL, 0x0000FFF0UL, 0xD4940000UL, 0, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4927000UL, 1, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4A00000UL, 1, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4A00000UL, 2, PFW_DEC_DOUBT },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4927000UL, 2, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4927000UL, 3, PFW_DEC_DOUBT },
+            { 6, 0xD490D490UL, 0x0000FFF0UL, 0xD4927000UL, 4, PFW_DEC_DOUBT },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4A00000UL, 5, PFW_DEC_ON },
+            { 6, 0x0000FFF0UL, 0x0000FFF0UL, 0xD4A00000UL, 6, PFW_DEC_DOUBT },
+            { 6, 0xD490D490UL, 0x0000FFF0UL, 0xD4000000UL, 3, PFW_DEC_DOUBT }
+        };
+
+        reset();
+        /* 5: the bridge itself behind a closed one */
+        (void)live(0, 2, 0xD0000000UL);
+        (void)port(v[i].Far == 4 ? 7 : 0, 0x1C, 1, v[i].Port, v[i].R20,
+                   v[i].R24);
+        if (v[i].Far == 4) {
+            (void)port(0, 0x1B, 7, 6, 0x0000FFF0UL, 0x0000FFF0UL);
+        }
+        if (v[i].Far != 0 && v[i].Far != 3 && v[i].Far != 4) {
+            (void)live(0, 0x19, v[i].Far == 1 || v[i].Far == 6 ? 0xD4A27000UL :
+                                                                 0xD4827000UL);
+        }
+        (void)live(v[i].Far == 2 || v[i].Far == 3 || v[i].Far == 6 ? 9 : 1, 0,
+                   v[i].At);
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4A28000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, v[i].Out, "what shows that nothing comes as far");
+    }
+
+    /* A device behind the controller's own bridge is not stopped by that
+       bridge's base; one outside it is. */
+    for (i = 0; i < 2; i++) {
+        reset();
+        (void)display(0xC0000000UL);
+        (void)port(0, 0x1C, 1, 6, 0xD4F0D400UL, 0x0000FFF0UL);
+        (void)live(i, 5, 0xD0000000UL);
+        (void)usb(1, 0, 0, 0x30, 0, 0xD4400004UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, i == 0 ? PFW_DEC_ON : PFW_DEC_DOUBT,
+                 "a device outside the bridge, and one behind it");
+    }
+
+    /* A range that passes the end of its bridge's window, the interrupt
+       controllers or the BIOS's last 64 KB. */
+    for (i = 0; i < 4; i++) {
+        static const struct { PFW_U32 Bar, Mask, Bus; int Out; const char *What; } end[4] = {
+            { 0xD4400000UL, 0xFFF00000UL, 1, PFW_DEC_ON, "a range that ends with its bridge's window" },
+            { 0xD4400000UL, 0xFFE00000UL, 1, PFW_DEC_BRIDGE, "one that passes its bridge's window" },
+            { 0xFE800000UL, 0xFF800000UL, 0, PFW_DEC_NOADDR, "one that reaches the interrupt controllers" },
+            { 0xFFF00000UL, 0xFFF00000UL, 0, PFW_DEC_NOADDR, "one that reaches the last 64 KB" }
+        };
+
+        reset();
+        (void)display(0xC0000000UL);
+        (void)port(0, 0x1C, 1, 6, 0xD440D440UL, 0x0000FFF0UL);
+        (void)live(0, 5, 0xD4300000UL);
+        f = usb(end[i].Bus, 0, 0, 0x30, 0, end[i].Bar);
+        f->BarMask[0] = end[i].Mask;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, end[i].Out, end[i].What);
+        CHECK_EQ(f->Cfg[4], end[i].Bar, "the address is put back");
+    }
+
+    /* a bridge that forwards it through its prefetchable window alone */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)port(0, 0x1C, 1, 6, 0x0000FFF0UL, 0xD440D440UL);
+    (void)live(0, 5, 0xD4300000UL);
+    f = usb(1, 0, 0, 0x30, 0, 0xD440000CUL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "a bridge's prefetchable window");
+    f->Cfg[1] = 0;
+    f->Cfg[4] = 0xD4400004UL;
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_BRIDGE, "not for a BAR that is not prefetchable");
+
+    /* A window no access gets to shows nothing of where RAM ends. */
+    for (i = 0; i < 4; i++) {
+        reset();
+        (void)port(0, 0x1C, 1, i == 0 || i == 2 ? 0 : 6,
+                   i < 2 ? 0x10001000UL : 0x0000FFF0UL, 0x0000FFF0UL);
+        if (i < 2) {
+            (void)live(1, 0, 0x10000000UL);
+        } else {
+            find(0, 0xE0)->Cfg[8] = i == 2 ? 0x0000FFF0UL : 0x10001000UL;
+            (void)port(1, 0, 2, 6, 0x10001000UL, 0x0000FFF0UL);
+        }
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0x80000000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, i & 1 ? PFW_DEC_ON : PFW_DEC_LOW,
+                 "only a window an access gets to is above RAM");
+    }
+
+    /* A window or a bridge in the range that a closed bridge hides. */
+    for (i = 0; i < 4; i++) {
+        reset();
+        (void)display(0xC0000000UL);
+        (void)live(0, 0x19, 0xD4827000UL);
+        (void)port(0, 0x1C, 1, i & 1 ? 6 : 0, 0x0000FFF0UL, 0x0000FFF0UL);
+        find(0, 0xE0)->Cfg[8] = 0xD480D480UL;
+        if (i < 2) {
+            (void)live(1, 0, 0xD4828000UL);
+        } else {
+            (void)port(1, 0, 2, 6, 0xD480D480UL, 0x0000FFF0UL);
+        }
+        (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4828000UL);
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, i & 1 ? PFW_DEC_TAKEN : PFW_DEC_ON,
+                 "a closed bridge hides what is behind it");
+    }
+
+    /* A device on the controller's bus whose first address the outer
+       bridge does not forward, behind a nearer one on bus 0. */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)port(0, 0x1C, 1, 6, 0xD4A0D4A0UL, 0x0000FFF0UL);
+    (void)port(1, 0, 2, 6, 0xD4B0D480UL, 0x0000FFF0UL);
+    (void)live(0, 5, 0xD49FF000UL);
+    (void)live(2, 5, 0xD4800000UL);
+    (void)usb(2, 0, 0, 0x20, 0, 0xD4A28000UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_DOUBT, "a device on its own bus");
+
+    /* the same on a bus between the controller's bridge and bus 0 */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)port(0, 0x1C, 1, 6, 0xD9F0D800UL, 0x0000FFF0UL);
+    (void)port(1, 0, 2, 6, 0xD900D900UL, 0x0000FFF0UL);
+    (void)live(1, 5, 0xD0000000UL);
+    (void)usb(2, 0, 0, 0x20, 0, 0xD9000000UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_DOUBT, "a device on a bus between");
+
+    /* Two controllers next to each other: the first one's size is known
+       once this pass turned it on. */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 0x19, 0xD4827000UL);
+    (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4828000UL);
+    (void)usb(0, 0x1D, 0, 0x20, 0, 0xD4828400UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "the first of two neighbours");
+    CHECK_EQ(r.Dec[1].Outcome, PFW_DEC_ON, "the second of two neighbours");
+    CHECK_EQ(writes, 2, "both turned on");
+
+    /* The function's other BARs: the bit turns them on too. */
+    for (i = 0; i < 5; i++) {
+        static const struct { PFW_U32 Bar, Mask; int Out; const char *What; } b2[5] = {
+            { 0xD4826000UL, 0xFFFFF000UL, PFW_DEC_ON, "a second BAR that is free" },
+            { 0, 0xFFFFF000UL, PFW_DEC_NOADDR, "a second BAR with no address" },
+            { 0xD4827000UL, 0xFFFFF000UL, PFW_DEC_TAKEN, "a second BAR at a device in use" },
+            { 0xD4826000UL, 0xFFFFE000UL, PFW_DEC_TAKEN, "a second BAR that reaches one" },
+            { 0xD4826000UL, 0xFF0FF000UL, PFW_DEC_DOUBT, "a size that is not one" }
+        };
+
+        reset();
+        (void)display(0xC0000000UL);
+        (void)live(0, 0x19, 0xD4827000UL);
+        (void)live(0, 0x18, 0xD4825000UL);
+        f = usb(0, 0x1A, 0, 0x30, 0, 0xD4829000UL);
+        f->Cfg[6] = b2[i].Bar;
+        f->BarMask[2] = b2[i].Mask;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, b2[i].Out, b2[i].What);
+        CHECK_EQ(writes, b2[i].Out == PFW_DEC_ON, b2[i].What);
+        CHECK_EQ(f->Cfg[6], b2[i].Bar, "the second address is put back");
+    }
+    /* its own BARs over each other */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 0x18, 0xD47FF000UL);
+    f = usb(0, 0x1A, 0, 0x30, 0, 0xD4800000UL);
+    f->BarMask[0] = 0xFFFF0000UL;
+    f->Cfg[6] = 0xD4808000UL;
+    f->BarMask[2] = 0xFFFFF000UL;
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_TAKEN, "two of its own BARs over each other");
+    CHECK_EQ(writes, 0, "and its decode left off");
+    /* a BAR that reads otherwise once the decode is on */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 0x19, 0xD4827000UL);
+    f = usb(0, 0x1A, 0, 0x30, 0, 0xD4828000UL);
+    f->Cfg[6] = 0xD4826000UL;
+    f->BarMask[2] = 0xFFFFF000UL;
+    f->MovesBar = 2;
+    (void)live(0, 0x18, 0xD4825000UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_REFUSED, "its second BAR moved");
+    CHECK_EQ(f->Cfg[1] & 0xFFFFUL, 0, "Command as it was");
+    CHECK_EQ(f->Cfg[6], 0xD4826000UL, "and the BAR");
+    f->BarBad = 0;
+    f->BadLate = 1;
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_REFUSED, "its second BAR moved again");
+    CHECK_EQ(f->Cfg[6], 0xD4826000UL, "put back by the second write");
+    f->IgnoreAt = f->Writes + 1;
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_REFUSED, "Command not taken back at once");
+    CHECK_EQ(f->Cfg[1] & 0xFFFFUL, 0, "but by the second write");
+    CHECK_EQ(f->Cfg[6], 0xD4826000UL, "and the BAR after it");
+    CHECK_EQ(barLive, 0, "not written while the decode is on");
+
+    /* An old value that does not read back is written once more, and the
+       controller is left. */
+    for (i = 1; i < 3; i++) {
+        reset();
+        (void)display(0xC0000000UL);
+        (void)live(0, 0x19, 0xD4827000UL);
+        f = usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+        f->BarBad = i;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_REFUSED, "the address not put back at once");
+        CHECK_EQ(f->Cfg[1] & 0xFFFFUL, 0, "its decode left off");
+        CHECK_EQ(barWrites, 3, "ones, and the old value twice");
+        CHECK_EQ(writes, 0, "Command not written");
+        CHECK_EQ(f->Cfg[4], i == 1 ? 0xD4829000UL : 0xD4929000UL, "the address after it");
+    }
+
+    /* two controllers the firmware gave the same address: one is enough */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 0x19, 0xD4828800UL);
+    (void)usb(0, 0x1A, 0, 0x20, 0, 0xD4829000UL);
+    (void)usb(0, 0x1D, 0, 0x20, 0, 0xD4829000UL);
+    decode(&r);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, "the first of two at one address");
+    CHECK_EQ(r.Dec[1].Outcome, PFW_DEC_TAKEN, "the second of two at one address");
+
+    /* behind bridges: every one on the way must forward the range */
+    for (i = 0; i < 6; i++) {
+        reset();
+        (void)display(0xC0000000UL);
+        f = port(0, 0x1C, 1, 6, 0xD4F0D400UL, 0x0000FFF0UL);
+        f->Cfg[6] = 0x00020100UL;
+        g = port(1, 0, 2, 6, 0xD440D440UL, 0x0000FFF0UL);
+        (void)usb(i == 5 ? 9 : 2, 0, 0, 0x30, 0, 0xD4400004UL);
+        if (i == 1) g->Cfg[1] = 5;
+        if (i == 2) g->Cfg[8] = 0xD430D430UL;
+        if (i == 3) f->Cfg[8] = 0xD430D400UL;
+        if (i == 4) f->Cfg[8] = 0x0000FFF0UL;
+        decode(&r);
+        CHECK_EQ(r.Dec[0].Outcome, i == 0 ? PFW_DEC_ON : PFW_DEC_BRIDGE,
+                 "a controller two bridges down");
+    }
+
+    /* not a USB controller, and a bridge with a USB class code */
+    reset();
+    (void)display(0xC0000000UL);
+    f = usb(0, 4, 0, 0x20, 0, 0xD4000000UL);
+    f->Cfg[2] = 0x02000000UL;
+    f = usb(0, 3, 0, 0x20, 0, 0xD4000000UL);
+    f->Cfg[3] = 1UL << 16;
+    decode(&r);
+    CHECK_EQ(writes, 0, "another class and another header are left");
+    CHECK_EQ(r.NDec, 0, "and not recorded");
+
+    /* a write that does not hold is taken back */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 0x19, 0xD4828800UL);
+    f = usb(0, 0x1A, 0, 0x20, 0x0100, 0xD4829000UL);
+    f->IgnoreAt = 0;
+    decode(&r);
+    CHECK_EQ(writes, 2, "the refused write and the old value");
+    CHECK_EQ(f->Cfg[1] & 0xFFFFUL, 0x0100UL, "Command as it was");
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_REFUSED, "recorded as refused");
+    CHECK_EQ(r.Result, 0, "a refusal does not say turned on");
+
+    /* functions behind function 0; a single-function device's other
+       functions are not asked */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)add(0, 0x1D, 0, 0x80, 0x060100UL);
+    (void)usb(0, 0x1D, 7, 0x20, 0, 0xD4828000UL);
+    (void)add(0, 4, 0, 0, 0x060100UL);
+    (void)usb(0, 4, 1, 0x20, 0, 0xD4900000UL);
+    (void)live(0, 0x19, 0xD4827000UL);
+    decode(&r);
+    CHECK_EQ(r.NDec, 1, "function 7 alone");
+    CHECK_EQ(r.Dec[0].DevFn, 0xEF, "the function found");
+
+    /* the table's limit: turned on all the same */
+    reset();
+    (void)display(0xC0000000UL);
+    (void)live(0, 4, 0xD3FFF000UL);
+    for (i = 0; i < PFW_MAX_DEC + 1; i++) {
+        (void)usb(0, i + 5, 0, 0x20, 0, 0xD4000000UL + 0x1000UL * i);
+    }
+    decode(&r);
+    CHECK_EQ(r.NDec, PFW_MAX_DEC, "a full table");
+    CHECK_EQ(r.Result, PFW_RES_DECODE | PFW_RES_FULL, "and said so");
+    CHECK_EQ(writes, PFW_MAX_DEC + 1, "each controller turned on");
+}
+
+/* Four public start logs of the notebooks issue 0122 is about, the
+ * addresses alone: a bridge's buses (18h), its windows, and each memory
+ * BAR with its last address. The second log's are the first's, and so are
+ * those in the reports of the issue's own PC, where the controllers' are
+ * the ones Windows kept at a start that worked. */
+typedef struct PCROW {
+    PFW_U8 Bus;
+    PFW_U8 Dev;
+    PFW_U8 Fn;
+    PFW_U8 Off;
+    PFW_U32 Lo;
+    PFW_U32 Hi;
+} PCROW;
+
+static const PCROW pc1[] = {
+    { 0x00, 0x1C, 0, 0x18, 0x01, 0x01 },
+    { 0x00, 0x1C, 1, 0x18, 0x02, 0x22 },
+    { 0x00, 0x1C, 2, 0x18, 0x23, 0x23 },
+    { 0x00, 0x1C, 3, 0x18, 0x24, 0x24 },
+    { 0x00, 0x1C, 7, 0x18, 0x25, 0x25 },
+    { 0x00, 0x1C, 0, 0x20, 0xD4700000UL, 0xD47FFFFFUL },
+    { 0x00, 0x1C, 1, 0x20, 0xD0000000UL, 0xD3FFFFFFUL },
+    { 0x00, 0x1C, 2, 0x20, 0xD4600000UL, 0xD46FFFFFUL },
+    { 0x00, 0x1C, 3, 0x20, 0xD4500000UL, 0xD45FFFFFUL },
+    { 0x00, 0x1C, 7, 0x20, 0xD4400000UL, 0xD44FFFFFUL },
+    { 0x00, 0x02, 0, 0x10, 0xD4000004UL, 0xD43FFFFFUL },
+    { 0x00, 0x02, 0, 0x18, 0xC0000004UL, 0xCFFFFFFFUL },
+    { 0x00, 0x16, 0, 0x10, 0xD4824004UL, 0xD482400FUL },
+    { 0x00, 0x19, 0, 0x10, 0xD4800000UL, 0xD481FFFFUL },
+    { 0x00, 0x19, 0, 0x14, 0xD482A000UL, 0xD482AFFFUL },
+    { 0x00, 0x1A, 0, 0x10, 0xD4829000UL, 0xD48293FFUL },
+    { 0x00, 0x1B, 0, 0x10, 0xD4820004UL, 0xD4823FFFUL },
+    { 0x00, 0x1D, 0, 0x10, 0xD4828000UL, 0xD48283FFUL },
+    { 0x00, 0x1F, 2, 0x24, 0xD4827000UL, 0xD48277FFUL },
+    { 0x23, 0x00, 0, 0x10, 0xD4600000UL, 0xD46007FFUL },
+    { 0x23, 0x00, 0, 0x14, 0xD4605000UL, 0xD46050FFUL },
+    { 0x23, 0x00, 1, 0x10, 0xD4604000UL, 0xD46040FFUL },
+    { 0x23, 0x00, 2, 0x10, 0xD4603000UL, 0xD46030FFUL },
+    { 0x24, 0x00, 0, 0x10, 0xD4500004UL, 0xD4501FFFUL },
+    { 0x25, 0x00, 0, 0x10, 0xD4400004UL, 0xD4401FFFUL }
+};
+
+static const PCROW pc3[] = {
+    { 0x00, 0x01, 0, 0x18, 0x01, 0x01 },
+    { 0x00, 0x1C, 0, 0x18, 0x02, 0x02 },
+    { 0x00, 0x1C, 1, 0x18, 0x03, 0x23 },
+    { 0x00, 0x1C, 2, 0x18, 0x24, 0x24 },
+    { 0x00, 0x1C, 3, 0x18, 0x25, 0x25 },
+    { 0x00, 0x1C, 7, 0x18, 0x26, 0x26 },
+    { 0x00, 0x01, 0, 0x20, 0xD4400000UL, 0xD44FFFFFUL },
+    { 0x00, 0x01, 0, 0x24, 0xC0000000UL, 0xCFFFFFFFUL },
+    { 0x00, 0x1C, 0, 0x20, 0xD4300000UL, 0xD43FFFFFUL },
+    { 0x00, 0x1C, 1, 0x20, 0xD0000000UL, 0xD3FFFFFFUL },
+    { 0x00, 0x1C, 2, 0x20, 0xD4200000UL, 0xD42FFFFFUL },
+    { 0x00, 0x1C, 3, 0x20, 0xD4100000UL, 0xD41FFFFFUL },
+    { 0x00, 0x1C, 7, 0x20, 0xD4000000UL, 0xD40FFFFFUL },
+    { 0x00, 0x16, 0, 0x10, 0xD4524004UL, 0xD452400FUL },
+    { 0x00, 0x19, 0, 0x10, 0xD4500000UL, 0xD451FFFFUL },
+    { 0x00, 0x19, 0, 0x14, 0xD452A000UL, 0xD452AFFFUL },
+    { 0x00, 0x1A, 0, 0x10, 0xD4529000UL, 0xD45293FFUL },
+    { 0x00, 0x1B, 0, 0x10, 0xD4520004UL, 0xD4523FFFUL },
+    { 0x00, 0x1D, 0, 0x10, 0xD4528000UL, 0xD45283FFUL },
+    { 0x00, 0x1F, 2, 0x24, 0xD4527000UL, 0xD45277FFUL },
+    { 0x01, 0x00, 0, 0x10, 0xC0000004UL, 0xCFFFFFFFUL },
+    { 0x01, 0x00, 0, 0x18, 0xD4400004UL, 0xD441FFFFUL },
+    { 0x01, 0x00, 1, 0x10, 0xD4420004UL, 0xD4423FFFUL },
+    { 0x24, 0x00, 0, 0x10, 0xD4200000UL, 0xD42007FFUL },
+    { 0x24, 0x00, 0, 0x14, 0xD4205000UL, 0xD42050FFUL },
+    { 0x24, 0x00, 1, 0x10, 0xD4204000UL, 0xD42040FFUL },
+    { 0x24, 0x00, 2, 0x10, 0xD4203000UL, 0xD42030FFUL },
+    { 0x25, 0x00, 0, 0x10, 0xD4100004UL, 0xD4103FFFUL },
+    { 0x26, 0x00, 0, 0x10, 0xD4000004UL, 0xD4001FFFUL }
+};
+
+static const PCROW pc4[] = {
+    { 0x00, 0x01, 0, 0x18, 0x01, 0x01 },
+    { 0x00, 0x1C, 0, 0x18, 0x02, 0x02 },
+    { 0x00, 0x1C, 1, 0x18, 0x03, 0x23 },
+    { 0x00, 0x1C, 2, 0x18, 0x24, 0x24 },
+    { 0x00, 0x1C, 3, 0x18, 0x25, 0x25 },
+    { 0x00, 0x1C, 7, 0x18, 0x26, 0x26 },
+    { 0x00, 0x01, 0, 0x20, 0xD4400000UL, 0xD44FFFFFUL },
+    { 0x00, 0x01, 0, 0x24, 0xC0000000UL, 0xCFFFFFFFUL },
+    { 0x00, 0x1C, 0, 0x20, 0xD4300000UL, 0xD43FFFFFUL },
+    { 0x00, 0x1C, 1, 0x20, 0xD0000000UL, 0xD3FFFFFFUL },
+    { 0x00, 0x1C, 2, 0x20, 0xD4200000UL, 0xD42FFFFFUL },
+    { 0x00, 0x1C, 3, 0x20, 0xD4100000UL, 0xD41FFFFFUL },
+    { 0x00, 0x1C, 7, 0x20, 0xD4000000UL, 0xD40FFFFFUL },
+    { 0x00, 0x16, 0, 0x10, 0xD4524004UL, 0xD452400FUL },
+    { 0x00, 0x19, 0, 0x10, 0xD4500000UL, 0xD451FFFFUL },
+    { 0x00, 0x19, 0, 0x14, 0xD4529000UL, 0xD4529FFFUL },
+    { 0x00, 0x1A, 0, 0x10, 0xD4528000UL, 0xD45283FFUL },
+    { 0x00, 0x1B, 0, 0x10, 0xD4520004UL, 0xD4523FFFUL },
+    { 0x00, 0x1D, 0, 0x10, 0xD4527000UL, 0xD45273FFUL },
+    { 0x01, 0x00, 0, 0x10, 0xC0000004UL, 0xCFFFFFFFUL },
+    { 0x01, 0x00, 0, 0x18, 0xD4400004UL, 0xD441FFFFUL },
+    { 0x01, 0x00, 1, 0x10, 0xD4420004UL, 0xD4423FFFUL },
+    { 0x24, 0x00, 0, 0x10, 0xD4200000UL, 0xD42007FFUL },
+    { 0x24, 0x00, 0, 0x14, 0xD4205000UL, 0xD42050FFUL },
+    { 0x24, 0x00, 1, 0x10, 0xD4204000UL, 0xD42040FFUL },
+    { 0x24, 0x00, 2, 0x10, 0xD4203000UL, 0xD42030FFUL },
+    { 0x25, 0x00, 0, 0x10, 0xD4100004UL, 0xD4101FFFUL },
+    { 0x26, 0x00, 0, 0x10, 0xD4000004UL, 0xD4001FFFUL }
+};
+
+static void pc(const PCROW *row, unsigned n, int second, const char *what)
+{
+    static PFW_RESULT r;
+    FN *f;
+    FN *e[2];
+    PFW_U32 df;
+    unsigned i;
+
+    reset();
+    e[0] = e[1] = NULL;
+    for (i = 0; i < n; i++, row++) {
+        df = ((PFW_U32)row->Dev << 3) | row->Fn;
+        f = find(row->Bus, df);
+        if (f == NULL) {
+            f = add(row->Bus, row->Dev, row->Fn, row->Off == 0x18 && row->Lo <
+                    256 ? 1 : 0, 0x020000UL);
+            f->Cfg[1] = 7;
+            if (df == 0xD0 || df == 0xE8) {
+                f->Cfg[1] = 0;
+                f->Cfg[2] = 0x0C032000UL;
+                e[df == 0xE8] = f;
+            }
+        }
+        if ((f->Cfg[3] >> 16) == 1) {
+            if (row->Off == 0x18) {
+                f->Cfg[6] = row->Bus | (row->Lo << 8) | (row->Hi << 16);
+                f->Cfg[8] = f->Cfg[9] = 0x0000FFF0UL;
+            } else {
+                f->Cfg[row->Off / 4] = (row->Lo >> 16) |
+                                       (row->Hi & 0xFFF00000UL);
+            }
+        } else {
+            f->Cfg[row->Off / 4] = row->Lo;
+            f->BarMask[(row->Off - 0x10) / 4] =
+                ~(row->Hi - (row->Lo & 0xFFFFFFF0UL)) & 0xFFFFFFF0UL;
+        }
+    }
+    /* function 0 says there are more, as those devices do */
+    for (i = 0; i < (unsigned)nfn; i++) {
+        if ((fns[i].DevFn & 7) != 0) {
+            f = find(fns[i].Bus, fns[i].DevFn & 0xF8UL);
+            if (f == NULL) {
+                f = add(fns[i].Bus, fns[i].DevFn >> 3, 0, 0, 0x060100UL);
+            }
+            f->Cfg[3] |= 0x00800000UL;
+        }
+    }
+    CHECK(e[0] != NULL && e[1] != NULL, what);
+    decode(&r);
+    CHECK_EQ(r.NDec, 2, what);
+    CHECK_EQ(r.Dec[0].Outcome, PFW_DEC_ON, what);
+    CHECK_EQ(r.Dec[1].Outcome, second, what);
+    CHECK_EQ(barLive, 0, what);
+}
+
+static void test_decode_pcs(void)
+{
+    pc(pc1, sizeof(pc1) / sizeof(pc1[0]), PFW_DEC_ON, "the first and second log");
+    pc(pc3, sizeof(pc3) / sizeof(pc3[0]), PFW_DEC_ON, "the third log");
+    /* 00:16.0 at D4524000h is not known to end below D4527000h. */
+    pc(pc4, sizeof(pc4) / sizeof(pc4[0]), PFW_DEC_DOUBT, "the fourth log");
+}
+
+static void test_decode_only(void)
+{
+    static const PFW_SWITCH no[6] = {
+        { 2, 0, 0, 0, 0, 0 },           /* no key                      */
+        { 0, 2, 0, 4, 0, 0 },           /* no value                    */
+        { 0, 0, 4, 4, 0, 0 },           /* 0                           */
+        { 0, 0, 4, 4, 2, 0 },           /* another number              */
+        { 0, 0, 3, 4, 1, 0 },           /* another type                */
+        { 0, 0, 4, 1, 1, 0 }            /* another length              */
+    };
+    static const PFW_SWITCH yes = { 0, 0, 4, 4, 1, 0 };
+    int i;
+
+    for (i = 0; i < 6; i++) {
+        CHECK(!PfwDecodeOnly(&no[i]), "every pass runs");
+    }
+    CHECK(PfwDecodeOnly(&yes), "a dword of 1: the decode pass alone");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -969,6 +1704,9 @@ int main(void)
     test_lines();
     test_line_versions();
     test_line_ids();
+    test_decode();
+    test_decode_pcs();
+    test_decode_only();
     printf("test_pfw: %d checks, %d failures\n", checks, failures);
     return failures != 0;
     }

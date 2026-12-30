@@ -853,7 +853,10 @@ static VOID cmHpCreate(PCM_NHI nhi, PCM_HP h)
             continue;
         }
         CmZero(&grant, sizeof(grant));
-        grant.Version = RDCU_CONTRACT_VERSION;
+        /* Contract 0.49, not the header's: from 0.50 on the core withdraws a
+         * stop request and tells KEPT, which this host does not act on. An
+         * earlier minor is served as before. */
+        grant.Version = (RDCU_CONTRACT_MAJOR << 16) | 49UL;
         grant.Size = sizeof(grant);
         grant.Ports = (const RDCU_U32 *)h->Port;
         grant.Count = count;

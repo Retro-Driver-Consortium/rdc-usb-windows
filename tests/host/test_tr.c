@@ -2417,75 +2417,126 @@ static void test_usb_eject(void)
     }
 
     /* the answers */
-    r = tr_usb_answer_nt(0, 0, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(0, 0, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_DONE && out[0] == '\0', "answer NT: stopped");
-    r = tr_usb_answer_nt(0, 5, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(0, 5, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "a program is using F:"),
           "answer NT: success with a veto type is a veto (XP)");
     CHECK(tr_eject_cr(0, 0) == 0 && tr_eject_cr(0, 6) == INST_CR_REMOVE_VETOED &&
           tr_eject_cr(INST_CR_ACCESS_DENIED, 12) == INST_CR_ACCESS_DENIED,
           "eject cr: only a success with a veto type changes");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "STORAGE\\VOLUME\\1", 0, "F:",
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "STORAGE\\VOLUME\\1", 0, "F:", 5, 1,
                          out, sizeof(out));
     CHECK(r == INST_EJ_VETO &&
           strcmp(out, "Windows refused: a program is using F:. Close it and "
                       "try again.") == 0, "answer NT: an open file on F:");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "", 0, "USB Mass Storage Device",
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "", 0, "USB Mass Storage Device", 5, 1,
                          out, sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "is using USB Mass Storage Device."),
           "answer NT: no letter, the name");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 3, "notepad.exe", 0, "F:, G:",
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 3, "notepad.exe", 0, "F:, G:", 5, 1,
                          out, sizeof(out));
     CHECK(r == INST_EJ_VETO &&
           strcmp(out, "Windows refused: notepad.exe is using F:, G:. Close it "
                       "and try again.") == 0, "answer NT: an application");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 4, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 4, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "a program is using F:"),
           "answer NT: a service with no name");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "USBSTOR\\DISK\\1", 0, "F:",
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "USBSTOR\\DISK\\1", 0, "F:", 5, 1,
                          out, sizeof(out));
     CHECK(r == INST_EJ_VETO &&
           strcmp(out, "Windows refused: USBSTOR\\DISK\\1 did not allow it.") == 0,
           "answer NT: a device's veto, named");
     r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "STORAGE\\RemovableMedia\\7&1&RM", 1,
-                         "F:", out, sizeof(out));
+                         "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_VETO &&
           strcmp(out, "Windows refused: F: is in use (a program has a file or "
                       "folder open on it). Close it and try again.") == 0,
           "answer NT: its own volume's veto names the drive (XP)");
-    r = tr_usb_answer_nt(0, 6, "STORAGE\\RemovableMedia\\7&1&RM", 1, "F:", out,
+    r = tr_usb_answer_nt(0, 6, "STORAGE\\RemovableMedia\\7&1&RM", 1, "F:", 5, 1, out,
                          sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "F: is in use"),
           "answer NT: the same when XP answers success with the veto");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 99, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 99, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "(veto 99)"),
           "answer NT: an unknown veto, numbered");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 12, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 12, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_RIGHTS, "answer NT: the rights veto");
-    r = tr_usb_answer_nt(INST_CR_ACCESS_DENIED, 0, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(INST_CR_ACCESS_DENIED, 0, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_RIGHTS && has(out, "administrator"), "answer NT: access denied");
-    r = tr_usb_answer_nt(INST_CR_NO_SUCH_DEVNODE, 0, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(INST_CR_NO_SUCH_DEVNODE, 0, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_CHANGED, "answer NT: gone");
-    r = tr_usb_answer_nt(0x1FUL, 0, "", 0, "F:", out, sizeof(out));
+    r = tr_usb_answer_nt(0x1FUL, 0, "", 0, "F:", 5, 1, out, sizeof(out));
     CHECK(r == INST_EJ_FAILED && has(out, "(code 0x0000001F)"),
           "answer NT: anything else, with its code");
-    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "", 0, "F:", out, 8);
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 5, "", 0, "F:", 5, 1, out, 8);
     CHECK(r == INST_EJ_VETO && strlen(out) == 7, "answer NT: a small buffer");
 
-    r = tr_usb_answer9x(0, "E:", out, sizeof(out));
+    r = tr_usb_answer9x(0, "E:", 0, out, sizeof(out));
     CHECK(r == INST_EJ_DONE && out[0] == '\0', "answer 9x: accepted");
-    r = tr_usb_answer9x(INST_CR_REMOVE_VETOED, "E:", out, sizeof(out));
+    r = tr_usb_answer9x(INST_CR_REMOVE_VETOED, "E:", 0, out, sizeof(out));
     CHECK(r == INST_EJ_VETO &&
           strcmp(out, "Windows refused: E: is in use. A program may have a "
                       "file open on it, or a DOS box may be using it. Close "
                       "it and try again.") == 0, "answer 9x: refused, no cause");
-    r = tr_usb_answer9x(INST_CR_NO_SUCH_DEVNODE, "E:", out, sizeof(out));
+    r = tr_usb_answer9x(INST_CR_NO_SUCH_DEVNODE, "E:", 0, out, sizeof(out));
     CHECK(r == INST_EJ_CHANGED && !has(out, "code"), "answer 9x: gone");
-    r = tr_usb_answer9x(INST_CR_CALL_NOT_IMPLEMENTED, "E:", out, sizeof(out));
+    r = tr_usb_answer9x(INST_CR_CALL_NOT_IMPLEMENTED, "E:", 0, out, sizeof(out));
     CHECK(r == INST_EJ_UNSUPPORTED, "answer 9x: not offered");
-    r = tr_usb_answer9x(0x1FUL, "E:", out, sizeof(out));
+    r = tr_usb_answer9x(0x1FUL, "E:", 0, out, sizeof(out));
     CHECK(r == INST_EJ_VETO && has(out, "(code 0x0000001F)"),
           "answer 9x: another refusal, with its code");
+
+    /* before NT 5.0 and on 9x: a refusal with no cause named */
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "", 0, "F:", 4, 1, out,
+                         sizeof(out));
+    CHECK(r == INST_EJ_VETO &&
+          strcmp(out, "Windows refused: F: is still in use, or data could not "
+                      "be saved to it. Close its files and check the files you "
+                      "copied last. Then try again.") == 0,
+          "answer NT before 5.0: a disk");
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "", 0, "USB Printer", 3, 0,
+                         out, sizeof(out));
+    CHECK(r == INST_EJ_VETO &&
+          strcmp(out, "Windows refused: USB Printer is still in use. Close the "
+                      "programs that use it and try again.") == 0,
+          "answer NT before 5.0: another device");
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 6, "", 0,
+                         "USB\\VID_46F4&PID_0001", 4, 1, out, sizeof(out));
+    CHECK(r == INST_EJ_VETO &&
+          strcmp(out, "Windows refused: the USB disk is still in use, or data "
+                      "could not be saved to it. Close its files and check the "
+                      "files you copied last. Then try again.") == 0,
+          "answer NT before 5.0: a disk with an ID for a name");
+    r = tr_usb_answer_nt(INST_CR_REMOVE_VETOED, 7, "", 0,
+                         "USB\\VID_0403&PID_6001", 4, 0, out, sizeof(out));
+    CHECK(r == INST_EJ_VETO &&
+          strcmp(out, "Windows refused: the USB device is still in use. Close "
+                      "the programs that use it and try again.") == 0,
+          "answer NT before 5.0: another device with an ID for a name");
+    r = tr_usb_answer_nt(0, 0, "", 0, "F:", 4, 1, out, sizeof(out));
+    CHECK(r == INST_EJ_DONE && out[0] == '\0', "answer NT before 5.0: accepted");
+    r = tr_usb_answer9x(INST_CR_REMOVE_VETOED, "E:, G:", 1, out, sizeof(out));
+    CHECK(r == INST_EJ_VETO &&
+          strcmp(out, "Windows refused: E:, G: is still in use, or data could "
+                      "not be saved to it. Close its files and any DOS box "
+                      "that uses it, and check the files you copied last. Then "
+                      "try again.") == 0, "answer 9x: a disk");
+
+    /* the next access of a device's open */
+    CHECK(tr_door_next(1, 4, 0, 50) == TR_ACC_READ &&
+          tr_door_next(1, 3, 0, 50) == TR_ACC_READ,
+          "open, NT before 5.0: read after 'not supported'");
+    CHECK(tr_door_next(1, 4, TR_ACC_READ, 5) == TR_ACC_READ_WRITE &&
+          tr_door_next(1, 4, TR_ACC_READ_WRITE, 5) == 0,
+          "open, NT before 5.0: then read and write, then no more");
+    CHECK(tr_door_next(1, 4, 0, 2) == 0,
+          "open, NT before 5.0: a device that is not there is not asked again");
+    CHECK(tr_door_next(1, 5, 0, 50) == 0 && tr_door_next(1, 10, 0, 50) == 0,
+          "open, 2000 and later: once, as before");
+    CHECK(tr_door_next(0, 4, 0, 5) == TR_ACC_READ_WRITE &&
+          tr_door_next(0, 4, TR_ACC_READ_WRITE, 5) == 0,
+          "open, 98 SE and ME: read and write, as before");
 
     /* console text */
     tr_wrap("Windows has stopped USB Flash Disk (F:). You can now unplug the "
@@ -7030,6 +7081,13 @@ static int tr_wcm_on(void)
     return ejWcm;
 }
 
+static int ejWcm95;
+
+static int tr_wcm_on95(void)
+{
+    return ejWcm95;
+}
+
 static int tr_wcm_whole(void)
 {
     return 1;
@@ -7423,6 +7481,28 @@ static void test_eject_generation(void)
             CHECK(has(answer, cases[i].Answer), "the refusal explains what changed");
         }
     }
+    /* The second call's refusal: on Windows 95 it is the driver's, with
+     * nothing begun; on 98 SE and ME the removal had begun. */
+    for (i = 0; i < 2; i++) {
+        ej_reset(0);
+        memset(&q, 0, sizeof(q));
+        CHECK(usb_prepare(0, &q), "capture the stop of a disk");
+        strcpy(q.What, "E:");
+        q.Disk = 1;
+        ejWcm95 = i == 0;
+        ejResult = INST_CR_REMOVE_VETOED;
+        CHECK_EQ(usb_run(&q, answer, sizeof(answer), &rights, &markStopped, &work),
+                 i == 0 ? INST_EXIT_STEPS : INST_EXIT_FAILED,
+                 "a refused removal's exit code");
+        CHECK(i == 0 ? strcmp(answer, "Windows refused: E: is still in use, or "
+                              "data could not be saved to it. Close its files "
+                              "and any DOS box that uses it, and check the "
+                              "files you copied last. Then try again.") == 0
+                     : has(answer, "could not finish"),
+              "a refused removal's text on Windows 95 and on 98");
+    }
+    ejWcm95 = 0;
+    ej_reset(0);
 }
 
 static void test_descriptor_busy(DWORD error, DWORD elapsed, DWORD bytes,

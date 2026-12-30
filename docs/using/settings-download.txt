@@ -111,7 +111,7 @@ RdcUsbPollActiveMs   (1 to RdcUsbPollIdleMs, default 1)
 RdcUsbPollFineTimer   (0-1, default 0)
   Windows 2000 to 7: asks for a finer system clock while polling at RdcUsbPollActiveMs. Off by default because the clock can fall behind and USB keyboard input can be lost. On 32-bit Windows it needs rdcuhlpr.sys. Any value but 0 turns it on.
 
-RdcUsbXhciImodInterval250ns   (10-4000, default 4000, installed 160)
+RdcUsbXhciImodInterval250ns   (10-4000, default 160)
   Shortest gap between two interrupts, in units of 250 ns: 160 is 40 us, 4000 is 1 ms. For audio stutter or instability under load, raise it towards 4000. An out-of-range value is read as 4000.
 
 RdcUsbXhciEventRingTrbs   (256 or 1024, default 256)
@@ -477,6 +477,8 @@ PCI port filter (RDCUPFW.VXD, RDCUPFW.SYS)
 RdcUsbPfwNhiLine   (0-1, default 1)
   Windows 98 and ME, in HKLM\System\CurrentControlSet\Services\VxD\RDCUPFW. 1 frees the IRQ of the Thunderbolt or USB4 controller and its PCI port at each start, where the BIOS gave them one already in use; 0 leaves it. No effect on Windows 95. Written by the installer.
 
+RdcUsbPfwDecodeOnly, in the same key, is not a setting: Setup puts it right each time it runs. 1 means that Setup installed the filter only for the USB controllers.
+
 RDCUPFW.SYS, on Windows 2000 to 32-bit 10, has no setting.
 
 
@@ -528,7 +530,7 @@ The drivers write these records themselves, for the USB Tree and the installer. 
 
 - USB 3 and USB 2.0 drivers: RdcUsbStartFailure. USB 3 driver only: RdcUsbMode4Refusal, RdcUsbIntelPortSwitchResult, and the volatile key RdcUsbIntelPortSwitchSession with its value RdcUsbReadyAtStart.
 - Connection manager: RdcUsbCmStatus, RdcUsbCmQueryName, RdcUsbCmEjectReply, RdcUsbCmEjectResult, RdcUsbCmBridgeDiag, RdcUsbCmBridgeReqDiag, RdcUsbCmNoIrqDiag, RdcUsbCmOscPending; and, written by the installer and the USB Tree for it to answer, RdcUsbCmStatusAsk, RdcUsbCmEjectAsk, RdcUsbCmEjectConfirm.
-- PCI port filter: RdcUsbPfwResult, RdcUsbPfwClosed, RdcUsbPfwRefused, RdcUsbPfwParked, RdcUsbPfwAcross, RdcUsbPfwBarsInside, RdcUsbPfwFunctions, RdcUsbPfwXhciHigh, RdcUsbPfwBridges, RdcUsbPfwBars, RdcUsbPfwXhci, RdcUsbPfwLines, RdcUsbPfwLineSwitch, RdcUsbPfwVersion, RdcUsbPfwSkipped, RdcUsbPfwMode, RdcUsbPfwRole, RdcUsbPfwBuses, RdcUsbPfwHoldTicks, RdcUsbPfwTickHz, RdcUsbPfwRootBuses, RdcUsbPfwSkippedAny, RdcUsbPfwResultAny, RdcUsbPfwClosedAll.
+- PCI port filter: RdcUsbPfwResult, RdcUsbPfwClosed, RdcUsbPfwRefused, RdcUsbPfwParked, RdcUsbPfwAcross, RdcUsbPfwBarsInside, RdcUsbPfwFunctions, RdcUsbPfwXhciHigh, RdcUsbPfwBridges, RdcUsbPfwBars, RdcUsbPfwXhci, RdcUsbPfwLines, RdcUsbPfwLineSwitch, RdcUsbPfwDecode, RdcUsbPfwVersion, RdcUsbPfwSkipped, RdcUsbPfwMode, RdcUsbPfwRole, RdcUsbPfwBuses, RdcUsbPfwHoldTicks, RdcUsbPfwTickHz, RdcUsbPfwRootBuses, RdcUsbPfwSkippedAny, RdcUsbPfwResultAny, RdcUsbPfwClosedAll.
 
 These names are used inside the drivers and are not registry values: RdcUsbDebugLevel, RdcUsbAmdSmbusRev, RdcUsbMaxPciBus and RdcUsbBootProbe. A value of that name in the registry has no effect.
 

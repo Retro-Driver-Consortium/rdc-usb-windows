@@ -82,7 +82,7 @@ The download's `nt-x86` and `nt-x64` folders each hold `txtsetup.oem`, the file 
 
 The release page also offers two ready 1.44 MB floppy images as separate files beside the zip: `rdc-usb-f6-2kxp-x86-<version>.img` for Windows 2000 and 32-bit XP and Server 2003, made from `nt-x86`, and `rdc-usb-f6-xp-x64-<version>.img` for XP x64 and Server 2003 x64, made from `nt-x64`. Each image holds the same `txtsetup.oem` and driver files as its folder.
 
-The floppy carries the USB 3 controller driver, `rdcuxhci.sys`, and on the 32-bit floppy its helper `rdcuhlpr.sys`, and no other RDC driver: with them, text-mode Setup serves the USB 3 controller and a USB keyboard, mouse or stick behind it. The EHCI, UAS and class drivers are not offered at F6; add them after Setup with `SETUP.EXE`, or integrate them as Plug and Play drivers (below).
+The floppy carries the USB 3 controller driver, `rdcuxhci.sys`, and on the 32-bit floppy its helper `rdcuhlpr.sys`, and no other RDC driver: with them, text-mode Setup serves the USB 3 controller and a USB keyboard, mouse or stick behind it. The EHCI, UAS and class drivers are not offered at F6; add them after Setup with `SETUP.EXE`, or integrate them as Plug and Play drivers (below). The driver needs no added settings at F6 or in a Windows PE: a value that is not in the registry has the default given in the settings guide.
 
 For the initial F6 and floppy-selection prompts on either architecture, use a keyboard that works before the RDC driver loads, such as a USB keyboard with firmware support, a PS/2 keyboard, or equivalent virtual machine input.
 
@@ -236,7 +236,7 @@ certutil -addstore TrustedPublisher nt-x64\rdcutest.cer
 bcdedit /set testsigning on
 ```
 
-On Windows Vista through 10 x64, the pinned UAS, gamepad, MIDI, audio
+On Windows Vista through 10 x64, the pinned UAS, MIDI, audio
 and serial drivers require Test Mode and trust in their shared certificate.
 Setup adds it when you install through Setup. For an integrated image or
 a manual Have Disk install, trust it on the installed system from an

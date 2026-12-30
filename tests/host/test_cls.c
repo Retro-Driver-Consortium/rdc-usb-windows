@@ -979,12 +979,49 @@ static void test_class_mw_values(void)
     }
 }
 
+/* Design record 0288: an older command line's game pad choice stops nothing,
+ * on a system the row served or not. */
+static void test_retired_pad_choice(void)
+{
+    char *args[] = { "setup", "/drv:rdcupad", "/nodrv:rdcupad", "/drv:rdcuas" };
+    INST_ENV env;
+    INST_OPTS opts;
+    int blocked[INST_FN_COUNT];
+    char line[200];
+    int i;
+
+    memset(&env, 0, sizeof(env));
+    env.Nt = 1;
+    env.Major = 5;
+    env.Minor = 1;
+    env.Arch = INST_ARCH_X86;
+    for (i = 0; i < INST_FN_COUNT; i++) {
+        blocked[i] = 1;
+    }
+    CHECK_EQ(inst_parse_args(3, args, &opts, line, sizeof(line)), 0, "parse the pad choices");
+    CHECK_EQ(opts.ChoiceCount, 2, "both spellings are recorded");
+    CHECK(inst_fn_validate(&opts, &env, blocked, line, sizeof(line)),
+          "a game pad choice is taken where the package carries none");
+    CHECK_EQ(opts.ChoiceCount, 0, "nothing after the check reads the choice");
+    CHECK_EQ(inst_parse_args(3, args, &opts, line, sizeof(line)), 0, "parse again");
+    env.Major = 6;
+    env.Minor = 1;
+    CHECK(inst_fn_validate(&opts, &env, blocked, line, sizeof(line)),
+          "a game pad choice is taken where the row serves no system");
+    blocked[INST_FN_UAS] = 0;
+    CHECK_EQ(inst_parse_args(4, args, &opts, line, sizeof(line)), 0, "parse with a neighbour");
+    env.Major = 5;
+    CHECK(inst_fn_validate(&opts, &env, blocked, line, sizeof(line)) && opts.ChoiceCount == 1 &&
+          strcmp(opts.Choice[0].Id, "rdcuas") == 0, "the choice beside them stays");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     test_9x_addreg();
     test_selection_regressions();
     test_class_mw_values();
+    test_retired_pad_choice();
     test_descriptions();
     test_serial_x64_members();
     CHECK(inst_text_lines(inst_page_text(INST_PT_CLASS), inst_page_cols(284)) <= 3,

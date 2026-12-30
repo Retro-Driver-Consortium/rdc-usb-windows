@@ -23,12 +23,13 @@ typedef unsigned char  RDCU_EHCI_U8;
 int RdcuEhciOhciRevisionOk(RDCU_EHCI_U32 Revision);
 int RdcuEhciOhciPortsOk(RDCU_EHCI_U32 RhDescriptorA);
 int RdcuEhciCapsOk(RDCU_EHCI_U32 CapHeader);
+int RdcuEhciHcsParamsOk(RDCU_EHCI_U32 HcsParams);
 
 typedef RDCU_EHCI_U32 (*RDCU_EHCI_READ32)(void *Window, RDCU_EHCI_U32 Offset);
 /* Probe a mapped OHCI or EHCI window. PciId is the PCI header dword 00h
-   (vendor low, device high). On failure Report holds the header,
-   zero for a short window, or 480000xxh for the last OHCI descriptor's
-   port count xxh. IRQL and locking follow the read callback. */
+   (vendor low, device high). On failure Report holds the value of the
+   register that was refused, zero for a short window, or 480000xxh for
+   the last OHCI descriptor's port count xxh. IRQL and locking follow the read callback. */
 int RdcuEhciProbeWindow(RDCU_EHCI_U32 Type, RDCU_EHCI_U32 PciId, void *Window,
                        RDCU_EHCI_U32 Length, RDCU_EHCI_READ32 Read, RDCU_EHCI_U32 *Report);
 
@@ -248,21 +249,52 @@ int RdcuEhciPlatSide(int Vmm, int Nt);
  * it was held, so the release owes one poll. Each operation is made under
  * the gate's spin lock and answers what its caller does after letting the
  * lock go. IRQL: any; the caller holds the gate's spin lock.
+ *
+ * Threads that wait stand in a queue, each by its own record (design record
+ * 0291). While one waits, a free gate is reserved for the first: a thread
+ * that is not queued may pass it RDCU_EHCI_CGATE_PASSES times, then it
+ * queues. A first waiter that was woken and has not come for
+ * RDCU_EHCI_CGATE_LATE ticks goes to the end of the queue. A waiter that was woken (Woken) and comes to a free gate takes it
+ * wherever it stands. A DPC is turned away from a free gate only once the
+ * first waiter has come RDCU_EHCI_CGATE_LOST times and found a DPC inside,
+ * and at most until the tick after the first one turned away (Refused). A record is on
+ * the queue from the Enter that answers WAIT to the one that answers TAKEN,
+ * or to GiveUp; its storage is the waiter's.
  */
+typedef struct RdcuEhciCoreWaiter {
+    struct RdcuEhciCoreWaiter *Next;
+    int Queued;
+    int Woken;              /* its wake was set and it has not looked since */
+} RDCU_EHCI_CWAITER;
+
 typedef struct RdcuEhciCoreGate {
     int Held;
     int Missed;
+    RDCU_EHCI_CWAITER *First;
+    RDCU_EHCI_CWAITER *Last;
+    int Passes;             /* threads that passed First */
+    int ByDpc;              /* Held by a DPC */
+    int Lost;               /* times First came and found a DPC inside */
+    int Refused;            /* a DPC was turned away from the free gate */
+    int Late;               /* ticks since First was woken and has not come */
+    unsigned int Turns;     /* times a thread took it; wraps */
 } RDCU_EHCI_CGATE;
 
-#define RDCU_EHCI_CGATE_WAIT     0   /* Enter: wait on the wake, then try again */
+#define RDCU_EHCI_CGATE_PASSES   2
+#define RDCU_EHCI_CGATE_LOST     8
+#define RDCU_EHCI_CGATE_LATE     3
+
+#define RDCU_EHCI_CGATE_WAIT     0   /* Enter: queued; wait on the own wake, then try again */
 #define RDCU_EHCI_CGATE_TAKEN    1   /* Enter and Try: the caller holds the gate */
-#define RDCU_EHCI_CGATE_MARKED   2   /* Try: held by another; Missed set */
-int RdcuEhciCoreGateEnter(RDCU_EHCI_CGATE *G);
+#define RDCU_EHCI_CGATE_MARKED   2   /* Try: held, or First is due (Lost); Missed set */
+int RdcuEhciCoreGateEnter(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W);
 int RdcuEhciCoreGateTry(RDCU_EHCI_CGATE *G);
 
-#define RDCU_EHCI_CGATE_WAKE     0x1 /* Leave: set the wake event */
-#define RDCU_EHCI_CGATE_QUEUE    0x2 /* Leave: queue the poll DPC once */
+#define RDCU_EHCI_CGATE_WAKE     0x1 /* Leave, GiveUp and Tick: set First's wake */
+#define RDCU_EHCI_CGATE_QUEUE    0x2 /* Leave and GiveUp: queue the poll DPC once */
 int RdcuEhciCoreGateLeave(RDCU_EHCI_CGATE *G);
+int RdcuEhciCoreGateGiveUp(RDCU_EHCI_CGATE *G, RDCU_EHCI_CWAITER *W);
+int RdcuEhciCoreGateTick(RDCU_EHCI_CGATE *G);
 
 /*
  * The timer's poll (design record 0023, section 6; question 662): nonzero

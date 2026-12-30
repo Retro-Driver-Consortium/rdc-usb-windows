@@ -90,6 +90,16 @@ echo or double-click it in Explorer.
 goto end
 
 :nt
+rem Windows NT 3.1 to 4.0: their CMD has no if /i, no path forms of arguments and no
+rem exit /b, so this file takes them there with the syntax COMMAND.COM
+rem knows, from the current directory, which is this file's own, and with that
+rem branch's limits: /console in its three spellings, eight words at most.
+rem Started from another directory it says so at :nodir.
+rem VER names them "Version 3.x" or "Version 4.x"; later Windows names 5 or more.
+ver | %SystemRoot%\system32\find "Version 3." >nul
+if not errorlevel 1 goto oldnt
+ver | %SystemRoot%\system32\find "Version 4." >nul
+if not errorlevel 1 goto oldnt
 setlocal
 set "XEXE=RDCUINST.EXE"
 set "XWIZ=RDCUWIZ.EXE"
@@ -120,5 +130,22 @@ if not exist "%~dp0tools\rdcuinst\%XEXE%" (
 rem The console tool takes the word /console and goes on with the rest.
 "%~dp0tools\rdcuinst\%XEXE%" /dir %XDIR% %*
 exit /b %ERRORLEVEL%
+
+:oldnt
+if not exist TOOLS\RDCUINST\RDCUINST.EXE goto nodir
+if not "%9"=="" goto toomany
+if "%1"=="/console" goto consoleold
+if "%1"=="/Console" goto consoleold
+if "%1"=="/CONSOLE" goto consoleold
+if not exist TOOLS\RDCUINST\RDCUWIZ.EXE goto nodir
+rem A batch file waits for the window; the program's exit code is the
+rem last one set, which goto keeps.
+TOOLS\RDCUINST\RDCUWIZ.EXE %1 %2 %3 %4 %5 %6 %7 %8 %9
+goto end
+
+rem Nothing may run after this program, a goto included: cmd /c INSTALL.BAT
+rem then ends with its exit code, not 0.
+:consoleold
+TOOLS\RDCUINST\RDCUINST.EXE /dir nt-x86 %2 %3 %4 %5 %6 %7 %8 %9
 
 :end

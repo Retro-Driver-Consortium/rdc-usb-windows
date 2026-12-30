@@ -25,9 +25,19 @@ def file_sha(path):
     return hasher.hexdigest()
 
 
-def unchanged_files(paths, previous, candidate):
+def drops_game_pad(inventory):
+    """A package with no game pad file at all; a part of the set is not that."""
+    return not any(path.startswith("usbdrv/gamepad/") for path in inventory)
+
+
+def unchanged_files(paths, previous, candidate, carried=None):
+    """carried: every file of the candidate, where candidate lists a part of them."""
     from profiles import release_path
 
+    # The game pad driver is no longer carried (design record 0288): its files are no
+    # candidate's to replace, so they say nothing about whether the rest changed.
+    if drops_game_pad(candidate if carried is None else carried):
+        paths = tuple(path for path in paths if not path.startswith("usbdrv/gamepad/"))
     if all(path in previous and previous[path] == candidate.get(release_path(path, candidate))
            for path in paths):
         return paths
@@ -77,6 +87,7 @@ def plan_warnings(plan):
                      for path in candidate.rglob("*") if path.is_file()}
             resolved = {release_path(path, paths) for path in roles}
             inventory = {path: file_sha(paths[path]) for path in resolved if path in paths}
+            carried = paths
             for leg in legs:
                 image = paths.get(drivers(leg["id"])[0].image)
                 if image:
@@ -87,12 +98,13 @@ def plan_warnings(plan):
                             for leg in legs}
                 resolved = {release_path(path, new.inventory) for path in roles}
                 inventory = {path: digest(new.read(path)) for path in resolved if path in new.inventory}
+                carried = new.inventory
         for leg in legs:
             problem = old_problems[leg["id"]] or problems.get(leg["id"])
             if problem:
                 yield f'{leg["id"]}: {problem}'
                 continue
-            same = unchanged_files(leg_paths[leg["id"]], old_hashes, inventory)
+            same = unchanged_files(leg_paths[leg["id"]], old_hashes, inventory, carried)
             if same:
                 yield f'{leg["id"]}: candidate does not differ from previous for ' + ", ".join(same)
 

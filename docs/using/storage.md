@@ -2,11 +2,11 @@
 
 The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
-`rdcumsc.sys`, rdc-usb-function-drivers' storage front end, gives USB mass storage devices (USB sticks, card reader slots and USB floppy drives, and on NT 3.1 to 4.0 also CD or DVD drives) as drives on Windows 95 and Windows NT 3.1 to 4.0, where rdc-winwdm loads it (`WINWDM.386` on Windows 95, `WDMHOST.SYS` on NT). It serves devices that use Bulk-Only, CBI or UAS.
+`rdcumsc.sys`, rdc-usb-function-drivers' storage front end, gives USB mass storage devices (USB sticks, card reader slots, USB floppy drives and CD or DVD drives) as drives on Windows 95 and Windows NT 3.1 to 4.0, where rdc-winwdm loads it (`WINWDM.386` on Windows 95, `WDMHOST.SYS` on NT). It serves devices that use Bulk-Only, CBI or UAS.
 
 It is installed from this package's `95` and `nt3-4` folders, where it sits beside the controller drivers ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)); the installation file `rdcumscw.inf` binds the bare class 08 id, and on Windows 95 the port driver file `rdcumsio.pdr` carries each unit to the I/O Supervisor.
 
-On Windows 95 each disk unit is a drive of the I/O Supervisor, with the drive letter the I/O Supervisor gives it. A CD or DVD unit is installed without a driver, so no drive appears.
+On Windows 95 each disk, CD or DVD unit is a drive of the I/O Supervisor, with the drive letter the I/O Supervisor gives it.
 
 On NT 3.1 to 4.0 each unit is a disk or CD-ROM drive of Windows NT's own disk and CD drivers, through a virtual SCSI port. Four disks and four CD or DVD drives at most.
 

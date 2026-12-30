@@ -1586,6 +1586,7 @@ static HANDLE open_device(const char *name)
 {
     char path[TR_NAME_LEN + 8];
     HANDLE h;
+    DWORD access = 0;
 
     if (name[0] == '\\') {
         tr_copy(path, name, sizeof(path));
@@ -1593,15 +1594,17 @@ static HANDLE open_device(const char *name)
         tr_sprintf(path, sizeof(path), "\\\\.\\%s", name);
     }
     /* Windows 95: the link, then WINWDM.386's gateway (design record
-     * 0065, section 3). */
-    h = tr_door_open(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE);
-    if (h == INVALID_HANDLE_VALUE && !envNt) {
-        /* 98 SE and ME: a WDM device name may want an access mask; the
-         * IOCTLs stay FILE_ANY_ACCESS and nothing is written. */
-        h = tr_door_open(path, GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    return h;
+     * 0065, section 3). Asked again with an access mask where the system
+     * wants one (tr_door_next); the IOCTLs stay FILE_ANY_ACCESS and
+     * nothing is written. */
+    do {
+        h = tr_door_open(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (h != INVALID_HANDLE_VALUE) {
+            return h;
+        }
+        access = tr_door_next(envNt, envMajor, access, GetLastError());
+    } while (access != 0);
+    return INVALID_HANDLE_VALUE;
 }
 
 /* The query of one NHI into *buf (allocated, the caller frees), parsed
@@ -12257,6 +12260,14 @@ static int usb_call_available(void)
                              : (api.QueryRemove != NULL && api.Remove != NULL));
 }
 
+/* A disk of Windows' class, or a storage driver's of this package on the
+ * systems where that has no class. */
+static int usb_is_disk(const DNODE *m)
+{
+    return m->IsDisk || ((!envNt || tr_wcm_on()) &&
+                         tr_usb_ios_disk(m->Hw, m->HwBytes));
+}
+
 /* The facts of the rule for devnode d of walk w and its set. */
 static void usb_facts(const WALK *w, int d, int portIsHub, int devClass,
                       const int *set, int n, int known, int over, int w2k, TR_USBF *f)
@@ -12293,7 +12304,7 @@ static void usb_facts(const WALK *w, int d, int portIsHub, int devClass,
             tr_msz_has_prefix(m->Compat, m->CompatBytes, "USB\\Class_E0")) {
             f->Radio = 1;
         }
-        if (m->IsDisk || ((!envNt || tr_wcm_on()) && tr_usb_ios_disk(m->Hw, m->HwBytes))) {
+        if (usb_is_disk(m)) {
             f->Disks++;
         }
         if (m->IsVolume) {
@@ -12483,6 +12494,7 @@ typedef struct _USBREQ {
     char Label[160];        /* disks and letters, or the device's name      */
     char Name[128];         /* the device's own devnode                     */
     char What[TR_LETTERS_TEXT_BYTES + 32]; /* letters, or the name         */
+    int Disk;               /* its set has a disk                          */
     int PortIsHub;
     int DevClass;
     int W2kStopped;
@@ -12518,6 +12530,7 @@ static int usb_prepare(int d, USBREQ *q)
     q->W2kStopped = tr_w2k_code24(env_w2k(), w2k_stopped_has(q->Id), 0, 0);
     for (i = 0; i < n; i++) {
         tr_copy(q->Ids[q->Count++], gw.N[set[i]].Id, sizeof(q->Ids[0]));
+        q->Disk |= usb_is_disk(&gw.N[set[i]]);
     }
     return 1;
 }
@@ -12698,7 +12711,8 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights,
                 }
             }
             outcome = tr_usb_answer_nt(cr, veto, vetoName, inSet, q->What,
-                                       answer, sizeof(answer));
+                                       envMajor, q->Disk, answer,
+                                       sizeof(answer));
         }
         if (outcome != INST_EJ_DONE) {
             tr_put(&t, answer);
@@ -12711,7 +12725,8 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights,
     } else {
         const char *text;
         cr = api.QueryRemove(w.N[d].Dn, TR_UI_NOT_OK);
-        outcome = tr_usb_answer9x(cr, q->What, answer, sizeof(answer));
+        outcome = tr_usb_answer9x(cr, q->What, q->Disk, answer,
+                                  sizeof(answer));
         if (outcome != INST_EJ_DONE) {
             tr_put(&t, answer);
             code = inst_eject_code(outcome);
@@ -12719,6 +12734,15 @@ static int usb_run(const USBREQ *q, char *msg, size_t cap, int *rights,
         }
         /* Accepted: the removal always follows (record 24 section 7.1). */
         cr = api.Remove(w.N[d].Dn, TR_UI_NOT_OK);
+        if (cr == INST_CR_REMOVE_VETOED && tr_wcm_on95()) {
+            /* rdc-winwdm's one request is the query too: refused, nothing
+             * has begun. */
+            outcome = tr_usb_answer9x(cr, q->What, q->Disk, answer,
+                                      sizeof(answer));
+            tr_put(&t, answer);
+            code = inst_eject_code(outcome);
+            goto out;
+        }
         outcome = inst_eject9x_remove(cr, &text);
         if (outcome != INST_EJ_DONE) {
             tr_printf(&t, "%s\n(code 0x%08lX)", text, (unsigned long)cr);

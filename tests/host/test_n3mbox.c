@@ -4,6 +4,7 @@
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../../src/wdm/net/ndisn/rdcu_95_ndis.h"
 #include "../../src/wdm/net/ndisn/rdcu_nc.h"
@@ -106,25 +107,30 @@ PFW_U32 PfwGetVmmVersion(void)
     return vmmVersion;
 }
 
-/* The absent VxD key leaves the line-pass switch at its default. */
+/* The absent VxD key leaves the line-pass switch at its default and runs
+ * every pass. */
+static unsigned long decodeOnly;    /* RdcUsbPfwDecodeOnly, 0: no key */
+
 PFW_U32 PfwRegOpenKey(PFW_U32 hkey, const char *sub, PFW_U32 *result)
 {
     (void)hkey;
     (void)sub;
     (void)result;
-    return PFW_RC_NOT_FOUND;
+    return decodeOnly != 0 ? 0 : PFW_RC_NOT_FOUND;
 }
 
 PFW_U32 PfwRegQueryValueEx(PFW_U32 hkey, const char *name, PFW_U32 *reserved,
                            PFW_U32 *type, void *data, PFW_U32 *bytes)
 {
     (void)hkey;
-    (void)name;
     (void)reserved;
-    (void)type;
-    (void)data;
-    (void)bytes;
-    return PFW_RC_NOT_FOUND;
+    if (strcmp(name, "RdcUsbPfwDecodeOnly") != 0) {
+        return PFW_RC_NOT_FOUND;
+    }
+    CHECK(*bytes == 4);
+    *type = PFW_TYPE_DWORD;
+    *(PFW_U32 *)data = decodeOnly;
+    return 0;
 }
 
 PFW_U32 PfwRegCloseKey(PFW_U32 hkey)
@@ -189,7 +195,17 @@ static void CheckCriticalInit(PFW_U32 version)
     box->Slots = 0;
 
     vmmVersion = version;
+    memset(&PfwRes, 0, sizeof(PfwRes));
     CHECK(PfwCtrl(PFW_SYS_CRITICAL_INIT) == 0);
+    /* The scan's own bit and the switch's reading show which passes ran. */
+    if (decodeOnly == 1) {
+        CHECK(PfwRes.Result == PFW_RES_DECODE_ONLY && PfwRes.Switch.Setting == 0);
+    } else {
+        CHECK((PfwRes.Result & PFW_RES_DONE) != 0 &&
+              (PfwRes.Result & PFW_RES_DECODE_ONLY) == 0 &&
+              PfwRes.Switch.Setting ==
+                  (PFW_U32)(decodeOnly ? PFW_SW_ON : PFW_SW_FAILED));
+    }
     CHECK(RDCUPFW_DDB.ReferenceData == (unsigned long)&PfwMailbox);
     CHECK(box->Magic == RDCU_MBOX_MAGIC && box->Version == RDCU_MBOX_VERSION &&
           box->Size == sizeof(RDCU_MBOX) && box->Slots == RDCU_MBOX_SLOTS);
@@ -219,8 +235,10 @@ int main(void)
     CHECK(stubs->Magic == PFW_STUB_MAGIC && stubs->Version == PFW_STUB_VERSION &&
           stubs->Size == sizeof(*stubs));
 
-    CheckCriticalInit(0x0400UL);
-    CheckCriticalInit(0x040AUL);
+    for (decodeOnly = 0; decodeOnly < 3; ++decodeOnly) {
+        CheckCriticalInit(0x0400UL);
+        CheckCriticalInit(0x040AUL);
+    }
 
     for (i = 0; i < PFW_STUB_SLOTS; ++i) {
         unsigned prior = forwarded;

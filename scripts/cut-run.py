@@ -29,7 +29,6 @@ INSTALLER_ARRIVAL = "src/installer/ARRIVAL.tsv"
 INSTALLER_CLASS_TRUST = {
     "FN_TRUST_CERT_SHA256": "usbdrv/rdc-usb-function-drivers.cer",
     "FN_TRUST_UAS_CAT_SHA256": "nt-x64/rdcuas.cat",
-    "FN_TRUST_PAD_CAT_SHA256": "usbdrv/gamepad/nt-x64/rdcupad.cat",
     "FN_TRUST_MIDI_CAT_SHA256": "usbdrv/midi/nt-x64/rdcumidi.cat",
     "FN_TRUST_AUDIO_CAT_SHA256": "usbdrv/audio/nt-x64/rdcuaud.cat",
 }
@@ -47,6 +46,8 @@ OPTIONAL_INSTALLER_CLASS_TRUST = {
     "FN_TRUST_SERIAL_CAT_SHA256": "usbdrv/serial/nt-x64/rdcuser.cat",
 }
 SERIAL_INF_DEST = "USBDRV/serial/98-me/rdcuser9.inf"
+# The game pad driver is rdc-winhid's: the pin's files of it are not carried (design record 0288).
+FD_OMITTED = "gamepad/"
 FD_DOCS = {"README.TXT", "LICENSE", "LICENSE-docs.md", "README.md", "release-notes.md"}
 XHCI_INPUTS = (
     ":(glob)src/wdm/*.[ch]", ":(glob)src/wdm/rdcuxhc*.*",
@@ -126,7 +127,8 @@ def inventory_at(root, fd, pin, refresh=False):
     require(header, f"{path}: missing pin header")
     manifest = blob(fd, pin, "releases/MANIFEST.md").decode("ascii")
     rows = re.findall(r"(?m)^\| `([^`]+)` \| (\d+) \| `([a-f0-9]{64})` \|", manifest)
-    hashes = {source: (int(size), digest) for source, size, digest in rows if source not in FD_DOCS}
+    hashes = {source: (int(size), digest) for source, size, digest in rows
+              if source not in FD_DOCS and not source.startswith(FD_OMITTED)}
     missing = [source for source in SERIAL_X64_SOURCES if source not in hashes]
     require(len(missing) in (0, len(SERIAL_X64_SOURCES)),
             f"releases/MANIFEST.md: serial/nt-x64: incomplete, missing {missing}")

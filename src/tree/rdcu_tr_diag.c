@@ -41,7 +41,8 @@ static const TR_DNAME trPfw[TR_PFW_COUNT] = {
     { "RdcUsbPfwXhciHigh",   TR_REG_DWORD,  0, "xHCI BARs above 4 GB" },
     { "RdcUsbPfwBridges",    TR_REG_BINARY, 0, NULL },
     { "RdcUsbPfwBars",       TR_REG_BINARY, 0, NULL },
-    { "RdcUsbPfwXhci",       TR_REG_BINARY, 0, NULL }
+    { "RdcUsbPfwXhci",       TR_REG_BINARY, 0, NULL },
+    { "RdcUsbPfwDecode",     TR_REG_BINARY, 0, NULL }
 };
 
 /* Task 44.53's records in xhcicm's log (cm_filt.c, branch p44-w2kirq):
@@ -224,14 +225,23 @@ static int dword_of(TR_TEXT *t, const TR_DVAL *v, const char *name,
 
 /* ---- XHCIPFW ------------------------------------------------------------ */
 
-static const char *const pfwResultBits[7] = {
+#define PFW_RESULT_BITS 14
+
+static const char *const pfwResultBits[PFW_RESULT_BITS] = {
     "the scan finished",
     "a bridge read otherwise at the close, left as it was",
     "a write was refused (undone)",
     "a bridge was parked",
     "a window across 4 GB was found",
     "a table was full",
-    "an xHCI controller's BAR lies above 4 GB"
+    "an xHCI controller's BAR lies above 4 GB",
+    "an interrupt line was freed",
+    "RdcUsbPfwNhiLine is 0: the interrupt lines were left",
+    "RdcUsbPfwNhiLine could not be read: the interrupt lines were left",
+    "an interrupt line's write was refused",
+    "Windows 95: the interrupt lines were left",
+    "a USB controller's address was turned on",
+    "only the step for USB controllers ran"
 };
 
 static const char *const pfwSkipBits[4] = {
@@ -367,6 +377,39 @@ static void pfw_xhci(TR_TEXT *t, const TR_DVAL *v)
     }
 }
 
+/* RDCUPFW.VXD's decode pass (design record 0290); not recorded by a
+ * version before it, or by RDCUPFW.SYS. */
+static void pfw_decode(TR_TEXT *t, const TR_DVAL *v)
+{
+    char loc[24];
+    const unsigned char *r;
+    const char *what;
+    int n;
+    int i;
+
+    if (v->State == TR_DV_ABSENT) {
+        return;
+    }
+    n = records_of(t, v, trPfw[TR_PFW_DECODE].Name, TR_PFW_DEC_BYTES,
+                   TR_PFW_MAX_DEC);
+    for (i = 0; i < n; i++) {
+        r = v->Data + i * TR_PFW_DEC_BYTES;
+        tr_diag_bdf(((TR_U32)r[0] << 8) | r[1], loc, sizeof(loc));
+        switch (r[2]) {
+        case 1: what = "turned on"; break;
+        case 2: what = "the write was refused (undone)"; break;
+        case 3: what = "left: no usable address"; break;
+        case 4: what = "left: may be system memory"; break;
+        case 5: what = "left: another device is there"; break;
+        case 6: what = "left: not passed on by its bridge"; break;
+        case 7: what = "left: another device may be there"; break;
+        default: what = "not an outcome this tool knows"; break;
+        }
+        tr_printf(t, "    %s USB controller at %08lX: %s\n", loc,
+                  (unsigned long)rd32(r + 4), what);
+    }
+}
+
 static void pfw_version(TR_TEXT *t, const TR_DVAL *v)
 {
     const char *name = trPfw[TR_PFW_VERSION].Name;
@@ -468,7 +511,7 @@ void tr_pfw_text(TR_TEXT *t, int key, TR_U32 err, const TR_DVAL *v, int nt)
     if (dword_of(t, &v[TR_PFW_RESULT], trPfw[TR_PFW_RESULT].Name, &d)) {
         tr_printf(t, "  %-20s %08lX\n", trPfw[TR_PFW_RESULT].Name,
                   (unsigned long)d);
-        pfw_bits(t, d, pfwResultBits, 7, "nothing set: the scan did not run");
+        pfw_bits(t, d, pfwResultBits, PFW_RESULT_BITS, "nothing set: the scan did not run");
     }
     for (i = TR_PFW_CLOSED; i <= TR_PFW_XHCIHIGH; i++) {
         if (dword_of(t, &v[i], trPfw[i].Name, &d)) {
@@ -479,6 +522,7 @@ void tr_pfw_text(TR_TEXT *t, int key, TR_U32 err, const TR_DVAL *v, int nt)
     pfw_bridges(t, &v[TR_PFW_BRIDGES]);
     pfw_bars(t, &v[TR_PFW_BARS]);
     pfw_xhci(t, &v[TR_PFW_XHCI]);
+    pfw_decode(t, &v[TR_PFW_DECODE]);
 }
 
 /* ---- XhciCmBridgeDiag ---------------------------------------------------- */

@@ -67,7 +67,7 @@ On 2000 to 10, `rdcucm.sys` is the upper filter of each tunnel bridge. `rdcucmf.
 
 On 98 SE and ME the same step is `RDCUPFW.VXD`, a static VxD that runs at `Sys_Critical_Init` and also frees the controller's IRQ where `RdcUsbPfwNhiLine` asks. That value, `1` by default, frees the IRQ of the Thunderbolt or USB4 controller and of its PCI port at each start, so that Windows starts them where the BIOS gave them an IRQ already in use; `0` leaves the BIOS's IRQ. On Windows 95 the value has no effect: the IRQ is left as the BIOS gave it, because the connection manager uses it there.
 
-Setup installs the applicable image directly without an INF. It writes `RdcUsbPfwNhiLine` as `1`.
+Setup installs the applicable image directly without an INF. It writes `RdcUsbPfwNhiLine` as `1`. Without the Thunderbolt / USB4 support Setup installs `RDCUPFW.VXD` for the USB controllers alone; it then does neither of these steps.
 
 ### The safe-removal mark service
 

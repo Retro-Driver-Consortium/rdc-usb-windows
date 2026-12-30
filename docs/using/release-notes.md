@@ -6,7 +6,29 @@ Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/releas
 
 See the [0.1.2.0 release notes](release-notes-0.1.2.0.md) for the first public download.
 
-Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md), [0.2.2.0](release-notes-0.2.2.0.md).
+Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md), [0.2.2.0](release-notes-0.2.2.0.md), [0.2.3.0](release-notes-0.2.3.0.md).
+
+## Changes in 0.2.3.0
+
+See also the [0.2.3.0 release notes](release-notes-0.2.3.0.md).
+
+- **Windows 95, 98 SE and Me, USB controller with Code 33 or Code 10.** Windows could give a USB 2 or USB 3 controller an address that belongs to another part of the PC. Setup now installs a small start-up file, RDCUPFW.VXD, that keeps the address the BIOS gave the controller. The USB 2 driver also checks an address more strictly before it uses it.
+- **Windows NT 3.1 to 4.0, USB Tree with a USB 3 controller.** The USB Tree showed no devices behind a USB 3 controller, so Safely Remove was not available there. It now shows them.
+- **Windows 98, 98 SE and Me, blue screen or no movement with a USB mouse.** If `SYSTEM.INI` has the line `mouse=*vmd`, which WINUSB can leave behind, a USB mouse stops Windows 98 with a blue screen and does not move on Me. Setup now puts Windows' own line back.
+- **Windows 95, NT 3.51 and NT 4.0 (with rdc-winwdm), USB serial adapters with WCH's own CH341 driver.** After such an adapter was unplugged, Windows NT no longer noticed any USB device until a restart, and Windows 95 could hang. This is fixed.
+- **USB 3 driver loaded from the F6 image,** for example in BartPE or during Windows Setup. The controller reported finished transfers only once a millisecond, which slows down fast disks. It now reports them as often as with the installed driver.
+- **Game pads.** The game pad driver is no longer included. Use RDC WinHID for USB game pads. A game pad driver that is already installed keeps working. There is no replacement for Xbox One and Series pads that were set up by hand on Windows 8 to 11.
+- **USB devices that stopped after the PC had stood still.** If the whole PC stood still for a quarter of a second or longer, the drivers could take a working USB controller for a broken one, and all its USB devices stopped. This no longer happens.
+- **Windows 95 and 98, USB CD and DVD drives.** A USB CD or DVD drive now gets a drive letter. Disc changes, ejecting from Windows or with the drive's button, and unplugging work. This also holds for drives that use UAS on Windows 98 SE and ME.
+- **Windows 95, 98 and ME, a CD or DVD drive that stops answering.** The driver resets the drive and goes on. If that does not help, programs get an error after about a minute and a half. Unplug the drive and plug it in again to use it.
+- **Windows 95 and NT 3.1 to 4.0, ordinary USB game pads.** The HID driver now reads ordinary USB game pads, up to four at a time, and gives them to RDC WinHID, which makes them joysticks.
+- **Windows 98 SE and Me.** A USB drive is now told to save its data before Windows says it can be unplugged.
+- **Windows NT 3.1 to 4.0, a drive or card taken out too early.** If it is taken out before its data is safely saved, the next Safely Remove is now refused once, without giving the reason; before, it reported success. Asking again works. The driver also asks a drive to save its data shortly after the last write.
+- **Windows NT 3.1 to 4.0, drive letters and safe removal.** A USB stick or floppy disk that has a FAT file system and no partition table now gets a drive letter. A card put into a slot that was empty now gets one too. An empty card reader slot no longer stops Safely Remove.
+- **USB sticks of the same model.** A stick is now told apart by its whole serial number and vendor ID, so another stick is not taken for the one that was there.
+- **Windows 95, mouse clicks.** A button no longer stays pressed after a very quick press and release.
+- **Core.** The drivers build against rdc-usb-core 0.2.6.0.
+- **Function drivers.** The download carries rdc-usb-function-drivers 0.2.3.0.
 
 ## Changes in 0.2.2.0
 

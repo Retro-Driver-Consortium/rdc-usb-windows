@@ -68,7 +68,8 @@ typedef struct _TR_DVAL {
 #define TR_PFW_BRIDGES          13
 #define TR_PFW_BARS             14
 #define TR_PFW_XHCI             15
-#define TR_PFW_COUNT            16
+#define TR_PFW_DECODE           16  /* RDCUPFW.VXD alone                  */
+#define TR_PFW_COUNT            17
 
 /* Record sizes and the tables' bounds (pfw_scan.h). */
 #define TR_PFW_BRIDGE_BYTES     28
@@ -77,6 +78,8 @@ typedef struct _TR_DVAL {
 #define TR_PFW_MAX_BRIDGES      16
 #define TR_PFW_MAX_BARS         16
 #define TR_PFW_MAX_XHCI         8
+#define TR_PFW_DEC_BYTES        8
+#define TR_PFW_MAX_DEC          16
 
 /* Value i's name and its type; NULL past the table. */
 const char *tr_pfw_name(int i);

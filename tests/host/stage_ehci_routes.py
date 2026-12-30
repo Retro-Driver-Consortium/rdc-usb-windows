@@ -44,15 +44,41 @@ wait_advice = re.search(r'^static const char unjWaitAdvice\[\]\s*=\s*"[^"\n]+";'
                         engine, re.M)[0]
 source = upgrade_text + [wait_advice] + [re.search(r'^#define INST_UAS_LOGON_CHECK[^\n]*', engine, re.M)[0]]
 source += [function(engine, name) for name in (
-    'usb_apply', 'inst_eng_usb_choose', 'ehci_in', 'flat_inf_in_plan',
+    'usb_apply', 'inst_eng_usb_choose', 'ehci_in', 'pfw_run_mode', 'flat_inf_in_plan',
     'stage_plan',
     'confirm_words', 'inst_unj_set_service_context', 'nothing_pending', 'run_install_nt', 'copy_plan_9x',
     'sys_9x_uas_wait', 'sys_9x_uas_preflight', 'stale_usb_repair_skipped',
     'uas_boot_logon_enabled', 'run_install_9x',
     'upgrade_work_text', 'inst_eng_confirm_text', 'inst_eng_summary_head')]
 source += [function(read('rdcu_inst_stk'), 'inst_stk_ehci_in')]
+core_header = (root / 'src/installer/rdcu_inst_core.h').read_text(encoding='ascii')
+(stage / 'ehci_stage_vxd.h').write_bytes('\r\n'.join(
+    re.findall(r'^#define INST_(?:VSD_(?:NONE|INACTIVE|SELECTED|DESELECTED|UNINSTALL)|PFW_SYS_\w+) [^\n/]*',
+               core_header, re.M) + ['']).encode('ascii'))
 source += [function(read('rdcu_inst_core'), name) for name in (
-    'inst_confirm_text', 'inst_summary_head')]
+    'inst_confirm_text', 'inst_summary_head', 'inst_pfw_usb_mode',
+    'inst_pfw_decode_only')]
+
+# The static-VxD key's writer, over a registry the fixture supplies.
+(stage / 'pfw_key_routes.h').write_bytes(('\n\n'.join(
+    function(engine, name) for name in (
+        'pfw_key_is_set', 'pfw_only_value', 'pfw_key_write')) + '\n')
+    .replace('\n', '\r\n').encode('ascii'))
+
+# SYSTEM.INI's mouse line and the WININIT.INI queue it is written under, in
+# a folder the fixture supplies.
+(stage / 'vmd_routes.h').write_bytes(('\n\n'.join(
+    [re.search(r'^typedef struct _VSD_DELETE \{.*?^\} VSD_DELETE;', engine, re.M | re.S)[0],
+     re.search(r'^static const char vmdFailed\[\] =.*?;', engine, re.M | re.S)[0],
+     re.search(r'^static const char vmdQueued\[\] =.*?;', engine, re.M | re.S)[0],
+     'static int vmdSeen;'] +
+    re.findall(r'^#define INST_VE_U\w+ +\d+', engine, re.M) +
+    [function(engine, name) for name in (
+        'read_file', 'delete_file', 'wininit_text', 'vsd_delete_line',
+        'vsd_entry_r', 'sys_9x_side', 'sys_9x_short', 'sys_9x_entry',
+        'sys_9x_take_back', 'sys_9x_queue', 'vmd_read', 'vmd_put',
+        'vmd_holds', 'vmd_queue', 'vmd_write', 'vmd_wait', 'vmd_waits', 'vmd_run', 'inst_eng_vmd_plan')]) + '\n')
+    .replace('\n', '\r\n').encode('ascii'))
 
 # Keep NT's actual store loop guard, with only the store call replaced.
 body = function(engine, 'stage_nt')
@@ -349,7 +375,7 @@ job = [function(tree, name) for name in (
     'env_w2k', 'join', 'first_hw', 'dn_started', 'dn_name', 'driver_key_path',
     'cm_prop', 'dword_prop', 'prop_ok', 'prop9x', 'dn_read', 'walk_from',
     'walk_into', 'walk', 'walk_find_id', 'usb_desc', 'fast_win_bos', 'usb_relations',
-    'usb_set_buf', 'usb_set', 'usb_call_available', 'usb_facts', 'usb_after',
+    'usb_set_buf', 'usb_set', 'usb_call_available', 'usb_is_disk', 'usb_facts', 'usb_after',
     'usb_revalidate', 'usb_run', 'usb_eject_thread', 'usb_eject_answer', 'usb_eject_collect',
     'usb_eject_start', 'usb_eject_window_closed', 'usb_eject_ui', 'ej_unit',
     'quit_all', 'tray_eject_exit_blocks')]
@@ -381,7 +407,8 @@ start_routes += [function(pci, name) for name in (
     'EhciTakeSfr', 'EhciSfrResources', 'RdcuEhciOsStartRecord')]
 start_routes += [function(pure, name) for name in (
     'RdcuEhciTypeDisabled', 'RdcuEhciGateOpen', 'RdcuEhciPickWindow',
-    'RdcuEhciOhciRevisionOk', 'RdcuEhciOhciPortsOk', 'RdcuEhciCapsOk', 'RdcuEhciProbeWindow',
+    'RdcuEhciOhciRevisionOk', 'RdcuEhciOhciPortsOk', 'RdcuEhciCapsOk',
+    'RdcuEhciHcsParamsOk', 'EhciWindowOk', 'RdcuEhciProbeWindow',
     'RdcuEhciIrqParameters', 'RdcuEhciHandBack', 'RdcuEhciHandBackHc')]
 start_routes += [function(door, name) for name in (
     'DoorCtrlOpen', 'RdcuEhciDoorCtrlFailed')]
@@ -443,3 +470,35 @@ n5_modes += between(n5_init, '#if defined(_M_IX86)\n    vmmVersion =',
 n5_open += ['static void testInitializeModes(PNET_ADAPTER a)\n{\n' + n5_modes + '}']
 (stage / 'test_n5_open.inc').write_bytes(
     ('\n\n'.join(n5_open) + '\n').replace('\n', '\r\n').encode('ascii'))
+
+
+# A device reset's restore with the alternate's select and the pipes' open.
+(stage / 'ehci_usbdi_reset.h').write_bytes((
+    '\n\n'.join(function(usbdi, name) for name in (
+        'SelectAlt', 'PipeOpenAgain', 'RdcuSvcDevResetRestore')) +
+    '\n').replace('\n', '\r\n').encode('ascii'))
+
+
+# rdcuxhci.sys: a port reset's restore, with the core's own fence at a pipe's
+# open and its submit's test of it, and a copy that leaves the fence set.
+xhci_cfg = (root / 'src/wdm/rdcu_hcd_cfg.c').read_text(encoding='ascii')
+adapt_dev = (core / 'src/xhci/xhci_adapt_dev.c').read_text(encoding='ascii')
+adapt = (core / 'src/xhci/xhci_adapt.c').read_text(encoding='ascii')
+restore = function(xhci_cfg, 'HcdCfgResetRestore')
+unfence = '        ((PHCD_PIPE_HOST)(PVOID)handle)->Fenced = 0;\n'
+if restore.count(unfence) != 1:
+    raise ValueError('the restore does not lift the fence once')
+altered = restore.replace(unfence, '').replace('HcdCfgResetRestore',
+                                               'AlteredResetRestore')
+fence, refuse = (re.findall(pattern, text, re.M) for pattern, text in (
+    (r'^    ph->Fenced = \(rec->Streams != NULL\)[^;]*;', adapt_dev),
+    (r'^    \} else if \((ph->Fenced != 0 [^{]*)\) \{$', adapt)))
+if len(fence) != 1 or len(refuse) != 1:
+    raise ValueError('the core\'s fence of a pipe with streams')
+(stage / 'xhci_cfg_reset.h').write_bytes((
+    '\n\n'.join((
+        'static void core_fence(PHCD_PIPE rec, PHCD_PIPE_HOST ph)\n{\n' +
+        fence[0] + '\n}',
+        'static int core_refuses(PHCD_PIPE p, PHCD_PIPE_HOST ph)\n{\n'
+        '    return ' + refuse[0] + ';\n}',
+        restore, altered)) + '\n').replace('\n', '\r\n').encode('ascii'))

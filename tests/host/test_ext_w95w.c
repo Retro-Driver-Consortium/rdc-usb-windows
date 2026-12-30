@@ -787,13 +787,20 @@ static void controller_registry_read(void)
 }
 
 static int pfwCode, pfwCalls;
-static int pfw_run(int mode, int needMailbox)
+static int pfwUsb, pfwUsbMode;      /* a USB run: its VxD step's mode */
+static int pfwUsbOnly;              /* and whether it decodes alone  */
+static int pfw_run(int mode, int needMailbox, int decodeOnly)
 {
     if (needMailbox) {
         CHECK_EQ(mode, INST_VSD_SELECTED, "native networking selects the VxD");
         CHECK(mwValue == 0 && !file_state("C:\\WIN\\SYSTEM\\rdcun95.sys"),
               "the VxD runs before the network files and setting are published");
         pfwCalls++;
+        return pfwCode;
+    }
+    if (pfwUsb) {
+        pfwUsbMode = mode;
+        pfwUsbOnly = decodeOnly;
         return pfwCode;
     }
     if (mode == INST_VSD_DESELECTED && cmPresent == 2) {
@@ -1153,6 +1160,120 @@ static void hosted_receipt_uninstall(void)
                  "only the unchanged recorded page provider is removed");
         CHECK_EQ(file_state(inf), i == 3 ? 1 : 0,
                  "only the recorded hosted INF is removed");
+    }
+}
+
+/* Design record 0290: the VxD with a USB controller driver, without the
+ * Thunderbolt support. */
+static void usb_vxd_mode(void)
+{
+    static const int modes[] = { INST_VSD_NONE, INST_VSD_UNINSTALL,
+                                 INST_VSD_SELECTED, INST_VSD_DESELECTED };
+    static const int kinds[] = { INST_PFW_SYS_NONE, INST_PFW_SYS_ALWAYS,
+                                 INST_PFW_SYS_SEEN, INST_PFW_SYS_FILTER,
+                                 INST_PFW_SYS_GONE };
+    int i;
+
+    CHECK_EQ(inst_pfw_usb_mode(INST_VSD_INACTIVE, INST_PFW_SYS_9X, 1, 0, 1),
+             INST_VSD_SELECTED, "a USB driver in the run places the VxD");
+    CHECK_EQ(inst_pfw_usb_mode(INST_VSD_INACTIVE, INST_PFW_SYS_9X, 0, 0, 1),
+             INST_VSD_INACTIVE, "not where the package lacks it");
+    CHECK_EQ(inst_pfw_usb_mode(INST_VSD_INACTIVE, INST_PFW_SYS_9X, 1, 1, 1),
+             INST_VSD_DESELECTED, "/nordcupfw leaves it out and removes it");
+    CHECK_EQ(inst_pfw_usb_mode(INST_VSD_INACTIVE, INST_PFW_SYS_9X, 1, 0, 0),
+             INST_VSD_INACTIVE, "not in a run with no USB driver");
+    for (i = 0; i < (int)(sizeof(modes) / sizeof(modes[0])); i++) {
+        CHECK_EQ(inst_pfw_usb_mode(modes[i], INST_PFW_SYS_9X, 1, 0, 1), modes[i],
+                 "a decided mode stays: the box unticked, an uninstall");
+    }
+    for (i = 0; i < (int)(sizeof(kinds) / sizeof(kinds[0])); i++) {
+        CHECK_EQ(inst_pfw_usb_mode(INST_VSD_INACTIVE, kinds[i], 1, 0, 1),
+                 INST_VSD_INACTIVE, "Windows 2000 and later as before");
+    }
+
+    reset();
+    pfwPresent = 1;
+    nCtl = 2;
+    memset(ctls, 0, 2 * sizeof(ctls[0]));
+    ctls[0].Ctrl.Type = W95_T_CM;
+    ctls[0].Install = 1;
+    ctls[1].Ctrl.Type = STK_T_EHCI;
+    CHECK_EQ(pfw_run_mode95(), INST_VSD_INACTIVE,
+             "a Thunderbolt controller is no USB controller, and the USB one is left alone");
+    ctls[1].Install = 1;
+    CHECK_EQ(pfw_run_mode95(), INST_VSD_SELECTED, "a USB controller installed now");
+    ctls[1].Install = 0;
+    ctls[1].Ctrl.Owner = STK_O_OURS;
+    CHECK_EQ(pfw_run_mode95(), INST_VSD_SELECTED, "a USB controller installed before");
+    ctls[0].Install = 0;
+    CHECK_EQ(pfw_decode_only95(), 1, "for USB alone, only the decode pass runs");
+    ctls[0].Ctrl.Owner = STK_O_OURS;
+    CHECK_EQ(pfw_decode_only95(), 0, "the Thunderbolt driver there already: every pass");
+    ctls[0].Ctrl.Owner = 0;
+    fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcucm.sys", "cm");
+    CHECK_EQ(pfw_decode_only95(), 0, "its driver file alone there: every pass");
+    delete_file("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcucm.sys");
+    CHECK_EQ(pfw_decode_only95(), 1, "and gone again");
+    pfwMode = INST_VSD_SELECTED;
+    CHECK_EQ(pfw_decode_only95(), 0, "with the Thunderbolt support: every pass");
+    pfwMode = INST_VSD_INACTIVE;
+    options.NoPfw = 1;
+    CHECK_EQ(pfw_run_mode95(), INST_VSD_DESELECTED, "/nordcupfw on Windows 95");
+    CHECK_EQ(pfw_decode_only95(), 0, "nothing placed, nothing said");
+    output[0] = '\0';
+    pfw_plan();
+    CHECK(strstr(output, "RDCUPFW") == NULL, "only /list names the VxD");
+    options.List = 1;
+    planned = gbAny = 0;
+    clsInfThere[0] = clsInfThere[1] = 0;
+    pfw_plan();
+    CHECK(strstr(output, "RDCUPFW") == NULL,
+          "/list promises nothing where the run would change nothing");
+    planned = 1;
+    pfw_plan();
+    CHECK(strstr(output, "RDCUPFW.VXD would not be installed (/nordcupfw)") != NULL,
+          "/list names what /nordcupfw does");
+    output[0] = '\0';
+    options.NoPfw = 0;
+    pfw_plan();
+    CHECK(strstr(output, "RDCUPFW.VXD would be installed") != NULL,
+          "/list names the VxD's install");
+    planned = 0;
+    options.List = 0;
+    options.NoPfw = 1;
+    CHECK_EQ(pfwMode, INST_VSD_INACTIVE, "the plan's own mode does not change");
+}
+
+static void usb_vxd_run(void)
+{
+    int no;
+
+    for (no = 0; no < 3; no++) {
+        reset();
+        options.Yes = 1;
+        options.NoPfw = no == 1;
+        base_package();
+        CHECK(package_read(0), "read the package without Thunderbolt media");
+        pfwPresent = 1;
+        usbdHow = W95_USBD_KEEP;
+        if (no != 2) {
+            nCtl = 1;
+            memset(&ctls[0], 0, sizeof(ctls[0]));
+            ctls[0].Ctrl.Type = STK_T_EHCI;
+            ctls[0].Ctrl.State = STK_S_SERVED;
+            ctls[0].Ctrl.Owner = STK_O_OURS;
+        }
+        pfwUsb = 1;
+        pfwUsbMode = -1;
+        pfwCode = INST_EXIT_RESTART;
+        CHECK_EQ(inst_w95_run(), no == 2 ? INST_EXIT_DONE : INST_EXIT_RESTART,
+                 "a USB run's exit code follows the VxD's");
+        CHECK_EQ(pfwUsbMode, no == 0 ? INST_VSD_SELECTED :
+                             no == 1 ? INST_VSD_DESELECTED : -1,
+                 "the run places the VxD with a USB controller, /nordcupfw removes it");
+        CHECK_EQ(no == 0 && pfwUsbOnly, no == 0, "and hands on that it decodes alone");
+        CHECK_EQ(pfwMode, INST_VSD_INACTIVE, "the Thunderbolt box's mode is not touched");
+        pfwUsb = 0;
     }
 }
 
@@ -2885,6 +3006,8 @@ int main(void)
     front.SelfName = "RDCUINST.EXE";
     hid_class_95();
     serial_uninstall_scan();
+    usb_vxd_mode();
+    usb_vxd_run();
     native_net_install();
     native_net_vxd_run();
     native_net_multiple_cm();

@@ -41,6 +41,8 @@ Two of its points are followed in this project's own form: polling kept beside t
 
 ### 3.2 The gate
 
+Changed by [design record 0291](0291-core-gate-in-order.md): waiting threads stand in a queue, each with its own event, and a release keeps the gate for the first. The text below is the gate as first built.
+
 `CoreMutex` becomes a spin lock (`CoreGate`), a flag (`CoreHeld`), a flag (`CoreMissed`) and the same synchronization event, used as a wake alone.
 
 | Operation | Steps | IRQL |

@@ -3183,6 +3183,17 @@ int inst_pfw_box(int sysKind, int havePfw, int tbTicked, int noSwitch,
  * DESELECTED unticked. */
 int inst_pfw_mode(int sysKind, int uninstall, int havePfw, int tbTicked,
                   int ticked);
+/* Design record 0290: `mode` (inst_pfw_mode's), or SELECTED where that is
+ * INACTIVE on 95, 98 SE or ME and a USB controller driver of the package
+ * is in the run (usbIn): its decode pass keeps the firmware's address of
+ * the controller. /nordcupfw (noSwitch) makes that DESELECTED: left out,
+ * and Setup's own copy removed. */
+int inst_pfw_usb_mode(int mode, int sysKind, int havePfw, int noSwitch,
+                      int usbIn);
+/* 1 when the VxD placed by runMode (inst_pfw_usb_mode's of `mode`) is to
+ * run its decode pass alone: it is there for the USB controllers, and no
+ * Thunderbolt support is in the run or installed already (tbThere). */
+int inst_pfw_decode_only(int mode, int runMode, int tbThere);
 /* 1 when a devnode's hardware or compatible ids (multi-strings of the
  * byte lengths given) name a PCI root bus, *PNP0A03 or *PNP0A08: the
  * devnodes XHCIPFW.SYS filters on 8 and 8.1. */
@@ -3702,5 +3713,17 @@ int inst_upg_setting_line(const INST_UPG_SET *s, unsigned part, char *out,
  * ("xHCI98 "): the front ends tell an upgrade run from an install's by it,
  * since the engine reports the upgrade to them only through this text. */
 int inst_upg_text_head(const char *text);
+
+/* ---- SYSTEM.INI's mouse line on 98, 98 SE and ME (design record 0292) ---- */
+#define INST_VMD_OWN    "*vmouse, msmouse.vxd"  /* Windows' own value */
+#define INST_VMD_NONE   0   /* no mouse=*vmd                               */
+#define INST_VMD_FIX    1   /* one, and its value is to be put right       */
+#define INST_VMD_LEFT   2   /* one, left: a mouse driver that does not
+                               register with VMOUSE, WINUSB still loaded,
+                               or a second line that loads a mouse VxD     */
+/* SYSTEM.INI's text, len bytes of it: INST_VMD_*. With FIX, *at and *n are
+ * the value's place: the bytes INST_VMD_OWN is to take. */
+int inst_vmd_line(const char *text, unsigned long len, unsigned long *at,
+                  unsigned long *n);
 
 #endif /* INST_CORE_H */
