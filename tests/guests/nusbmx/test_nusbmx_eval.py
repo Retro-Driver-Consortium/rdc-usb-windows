@@ -140,7 +140,7 @@ def sample(leg, order='before'):
     if want == ev.UNKNOWN:
         item = next(l.removeprefix('nusb: item: ') for l in log.splitlines()
                     if l.startswith('nusb: item: '))
-        row += ' ' + item + '. Confirm this list to be offered the RDC storage driver.'
+        row += ' ' + item + '.'
     if leg == 'p-inf':
         row += ' USBSTOR.INF is in the INF folder without USBNTMAP.INF, so a new USB disk would stop Windows: remove that copy of USBSTOR.INF first.'
     logs['out-list'] = row

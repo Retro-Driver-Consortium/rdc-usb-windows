@@ -233,3 +233,102 @@ objects. The platform host suites (`test_plat`, `test_platp`,
 `test_msg4` and `test_m4gate`) passed. The mode-4 resolver ran 63
 checks with zero failures and caught all 15 altered copies.
 Controller guest readings remain under 25.3-R.
+
+## The released msi4nt 1.1.1 header
+
+Design record 0009, section 13.10. The header at msi4nt commit
+`52e02bc038ea14e01b257165e5d8d5011c54decf`, its release 1.1.1, is Git blob
+`24b0ca2f9e0f8d378604f2a941b1aad6fc563a10`, its CRLF checkout SHA-256
+`fba8f8598c43d9a2955f9211703bc03b80201f161a6003eab1471ec1cbd933ed`. All
+eight build stages that hold `msi4nt.h` held it with that SHA-256.
+
+`scripts/build-wdm.ps1` built the same Windows sources twice, once with
+the header of the section above and once with this one, against core
+commit `8695a4d6c54cc54c3123ed33fa9cf67ad5d99dfb`, x86 (Visual C++ 6.0 and
+the Windows 2000 DDK) and amd64 (WDK 7.1), release and QEMU flavours. The
+26 `.sys` images of the two builds have the same sizes. Compared byte for
+byte, they differ only in the time stamp and checksum of the PE header,
+the time stamps of the debug directory, and the identifier of the debug
+database. No byte of code or data differs. The images that do not include
+the header differ in the same fields, which is what any second build
+changes. The images that include it are `rdcuxhci.sys` and `rdcucm.sys`:
+
+| Image | Bytes | Previous header, SHA-256 | Released header, SHA-256 |
+|---|---|---|---|
+| `rdcuxhci.sys`, x86, release | 648,733 | `68dee2e2f65219e37acebad54108da6dcdf7f959de3d68095368dab6f5e0439f` | `c680237596c13ead6f3ba28d4853f5969488f7adb1f98dfdb65144d395482876` |
+| `rdcucm.sys`, x86, release | 706,571 | `88cac3b4e3f44e1b930acd7f1701215738590b8f7022ce6a7002621f381d5d0d` | `31a4c913f1765b5e5b4927dd8984719bd78acbfa5dce8b9cc209b1921bd23979` |
+| `rdcuxhci.sys`, x86, qemu | 747,165 | `deeb709dc6501932c5dfa0825707dc9fe40b38f464c0103d9505d5a7e3cec0ea` | `2199a4dd2f628f3486843647498a568483772d8f5667d08cc4aa01a0f374a803` |
+| `rdcucm.sys`, x86, qemu | 708,683 | `723c35c90825b3764cfd6e9d4173df35f97c05d7ee0eafdadff83426611edd18` | `320e448c1dfcb97afa52e5cd723c798328fb7f03a908a581f757f7e29a9ce21a` |
+| `rdcuxhci.sys`, amd64, release | 731,648 | `b05b000c6cd13807a3908bac66aff5b030db9baa57a9cfca176f54be4a2fc936` | `c650d22ad79b06397c29751dbc09c24400a3840ae5c9e509ee667faa9d106d96` |
+| `rdcucm.sys`, amd64, release | 725,504 | `bf14129252c192e1aae8083912b25cad82f4b9139a8b3886ae708f4e522fc2d3` | `20948218b3f7a1cbb4b2ed17ef704e37efdd08bf5d483ca84554f0d9a110555f` |
+| `rdcuxhci.sys`, amd64, qemu | 1,380,352 | `4dc66faae39cd20f2d360b0633beec61f36794859d1745f6b0b34232a7cea110` | `aa84519ea0a2163e5192d89f9390a7baeed143c52e6ef1da8d16ff74d4dac46f` |
+| `rdcucm.sys`, amd64, qemu | 1,209,344 | `2efdd4d371a84c4314dff65a3c92370b3b17c67bcff8ab4c59932f603084dc99` | `d0c1efe7295b7380d2b67d4933bd5ed0fec383e7f0ce4649cf2de26895fada4c` |
+
+The package carries one x86 `rdcuxhci.sys` for Windows 95, 98 SE and ME,
+2000, XP and later, and NT 3.1 to 4.0, and one amd64 image. The earlier
+readings of Mode 4 therefore stand for this header.
+
+The arrival evidence check read 424 Windows Git objects with no findings.
+`test_msi`, `test_msg4`, `test_m4gate` and the four platform suites
+passed, the mode-4 resolver ran 63 checks with zero failures and caught
+all 15 altered copies, and the import check passed for the 15 WDM
+binaries it reads.
+
+One reading in QEMU 11.1.0 (`qemu-xhci`, two processors) on Windows XP SP3
+x86 with `tests/guests/rdcu-nt/run_rdcu.py`, the x86 QEMU flavour image of
+the table and `RdcUsbInterruptMode` 4 set in the INF. The start after the
+install was refused (reason 26, status C0000182), as every earlier reading
+on XP found. The two starts that followed connected a message (delivery 4,
+reason 21, status 0). On them the keyboard typed its token and the mouse
+and tablet moved. A 1 MiB file was copied to the stick at 5 Gbit/s and,
+on the next start, at 480 Mbit/s; each compared equal in the guest, and
+the SHA-256 of both read back from the stick image equals the source's.
+The uninstall completed. The rig's added check of the `intr.delivery` log
+line failed, since the driver logged none; the delivery above is read from
+the start record of the test build (`M86 S`), as in the earlier readings.
+
+## The released msi4nt 1.1.2 header
+
+Design record 0009, section 13.11. Header at msi4nt commit
+`f7643a89c69e0505fec7b9307c9ae0fc3065a545`, its release 1.1.2, Git blob
+`22ffd07f845b2f323c9436ac1713e1774f36970b`; core commit
+`ab0877b0b7f7fbc1d6bc427bc82669e53bcb8aa2`. QEMU guests, one run each. Two
+package builds were read. Every `.sys` file of the two is equal byte for
+byte, so a reading of a driver on one stands for the other.
+
+**`RdcUsbInterruptMode` 4.**
+
+| System | Read | Result |
+|---|---|---|
+| NT 3.1, NT 3.5, Standard PC | Two starts: message connected, keyboard, stick, serial adapter and printer, 3 copies to the stick, uninstall | pass |
+| NT 3.51, Standard PC, local APIC on | the same | pass |
+| NT 4.0, `halapic.dll`, one processor | the same, 40 copies | pass |
+| NT 4.0, `hal.dll` | the same | pass |
+| NT 4.0, the value set through Setup's `/set` | the same | pass |
+| 2000 SP4 | Install, removal and installation of the controller again, all device checks | pass |
+| XP SP3 | Stress row on xHCI | pass |
+| XP SP3 | Standby and resume with a stick | pass |
+| XP SP3 | Message connected (delivery 4, status 0) in both starts after the first restart | pass; the start right after the install refused (reason 26), as in every earlier reading on XP |
+
+- **The System log of NT.** With the header of the section above, NT 4.0 with
+  `hal.dll` had an entry of an IRQ conflict with the floppy drive after each
+  start. With this header no entry comes from the drivers of this project on
+  any row of the table.
+- **NT 3.51 without a local APIC.** The first run used a processor whose
+  local APIC is switched off. Mode 4 was refused
+  (`MSGIRQ_STATUS_HAL_UNSUPPORTED`) and the controller did not start, as
+  intended.
+- **XP with a second serial port.** Mode 4 found no free IRQ and was refused
+  (`MSGIRQ_STATUS_NO_VECTORS`): the port at 2F8h holds IRQ 3. XP records
+  IRQ 3 for a port at that address even when the port uses another line.
+
+**`RdcUsbCmRingInterrupt` 2**, connection manager on an Alpine Ridge model.
+
+| System | Read | Result |
+|---|---|---|
+| NT 4.0, `halapic.dll` | Two starts: message connected, the driver's own test of it passed, USB devices on the xHCI controller, uninstall, System log | pass |
+| XP SP3 | The USB Tree shows the ring interrupt on, by message; a USB4 device plugged in was accepted | pass; one keyboard check after the cold start was not made |
+
+**Default settings**, where the library is not called: the install, update
+and stress rows are in
+[0.2.4.0 builds and rows](release-0.2.4.0-builds-and-rows.md).

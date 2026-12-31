@@ -1383,7 +1383,7 @@ class ReleaseGate(unittest.TestCase):
                     self.assertEqual(self.check('rebound'), 'FAIL')
 
     def test_9x_accepts_native_esdi_only_below_the_rdc_ios_disk(self):
-        esdi = r'esdi\qemu____qemu_harddisk___2\rdcuuas&iosdisk&0usb&vid_46f4&pid_0003&x98uas01'
+        esdi = r'esdi\qemu____qemu_harddisk___2\rdcuuas&iosdisk&0usb&vid_46f4&pid_0003&x98uas0100'
         for tag in ('A0', 'A1'):
             tree, reg = tag + 'TREE.TXT', tag + 'REG.TXT'
             row = self.tree([(5, esdi, 'Disk drive')])

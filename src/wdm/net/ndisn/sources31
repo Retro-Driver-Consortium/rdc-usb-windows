@@ -21,4 +21,5 @@ SOURCES=..\net_frame.c \
         rdcu_nc_lookup_nt.c \
         rdcu_31_mac.c \
         rdcu_31_nt.c \
-        rdcu_31_image.c
+        rdcu_31_image.c \
+        rdcun31.rc

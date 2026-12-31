@@ -379,8 +379,9 @@ if (Test-Path -LiteralPath $cmDir -PathType Container) {
 # step 5; and the platform answer, rdcuplat.c and rdcuplat.h, since design
 # record 0025, section 9, stage 5; and the check beside WINUSB's NT driver
 # with the system's version, rdcu_coex.c, rdcu_coex.h, rdcu_coexk.c and
-# rdcu_coexk.h, since design record 0066, sections 5.1 and 5.8.
-$cmTop = @("rdcu_regsrc.c", "msi4nt.h", "rdcu_cmnet.h", "rdcu_cmiso.h", "xhci_hlpr.c", "xhci_hlpr.h", "xhci_compat.h", "rdcuplat.c", "rdcuplat.h", "rdcu_coex.c", "rdcu_coex.h", "rdcu_coexk.c", "rdcu_coexk.h")
+# rdcu_coexk.h, since design record 0066, sections 5.1 and 5.8; and the
+# mapping of the register window, rdcumap.h (design record 0271, section 3.1).
+$cmTop = @("rdcu_regsrc.c", "msi4nt.h", "rdcu_cmnet.h", "rdcu_cmiso.h", "xhci_hlpr.c", "xhci_hlpr.h", "xhci_compat.h", "rdcuplat.c", "rdcuplat.h", "rdcumap.h", "rdcu_coex.c", "rdcu_coex.h", "rdcu_coexk.c", "rdcu_coexk.h")
 $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
 # The core's src\usb4 is staged into cm and held to src\wdm\core.commit.
 # It also holds the status record's builder (cm_status.c, cm_statb.h,
@@ -699,7 +700,7 @@ function Build-Nt31Network {
     $netStage = Join-Path $stage "net"
     $nt31Stage = Join-Path $netStage "ndisn"
     [void](New-Item -ItemType Directory -Path $nt31Stage)
-    Copy-Item -LiteralPath (Join-Path $wdm "rdcu_cmnet.h") -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $wdm "rdcu_cmnet.h"), (Join-Path $Root "src\include\rdcu_version.h") -Destination $stage
     Copy-Item -LiteralPath (Join-Path $CoreDir "src\usb4\net_frame.c"),
         (Join-Path $CoreDir "src\usb4\net_frame.h"),
         (Join-Path $CoreDir "src\include\rdcutypes.h") -Destination $netStage
@@ -708,7 +709,7 @@ function Build-Nt31Network {
     foreach ($file in (Get-ChildItem -LiteralPath $nt31Source -File | Where-Object {
         $_.Name -match '^rdcu_31_.*\.[ch]$' -or
         $_.Name -in "rdcu_nc.c", "rdcu_nc.h", "rdcu_nc_priv.h", "rdcu_nc_lookup.h",
-                     "rdcu_nc_lookup_nt.c", "rdcu_nc_oid.c", "rdcu_nc_oid.h"
+                     "rdcu_nc_lookup_nt.c", "rdcu_nc_oid.c", "rdcu_nc_oid.h", "rdcun31.rc"
     })) {
         Copy-Item -LiteralPath $file.FullName -Destination $nt31Stage
     }

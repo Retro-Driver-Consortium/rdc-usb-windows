@@ -243,6 +243,38 @@ Windows ME can also stand still at a start, just after the desktop came up: the 
 - **Not new.** The logs kept from earlier work, before the signed 0.2.3.0 download, have 28 starts of Windows ME guests that stopped at the same line, in about 3900: 16 of about 1260 first starts and 12 of about 2610 later ones. They were found by a search for that line with no further line for four minutes or more; the screens were not looked at one by one.
 - **More often in these runs.** Both kinds of start stood still more often here than in the earlier logs. That fits a cause outside the drivers, the load of the PC for one, and does not prove it. The numbers are too small to tell whether 0.2.3.0 makes it more frequent than 0.2.2.0. The cause is not established.
 
+- **With 0.2.4.0.** Counted on its own: Setup once, then the first start after it again and again, each on a copy of the same disk, on a PC with up to 40 guests. The first package of 0.2.4.0, not released; its drivers for Windows ME differ from the released ones only in the function of issue [0140](0140-xhci-descriptor-read-blue-screen-d1.md).
+
+| | Starts | Good | Blue screen | Stood still |
+|---|---:|---:|---:|---:|
+| 0.2.4.0 | 116 | 98 | 11 | 7 |
+| 0.2.3.0 | 109 | 92 | 12 | 5 |
+
+  No clear difference. Every blue screen was exception 0E in Windows' own range (BFF62170, BFF66CFF, BFF77328, BFF775B4, BFF775DD, BFF7B018). In the install row `me` it stood twice before Setup ran, with none of this project's files installed (C0013518, C003076B), once at the first start after Setup (C005255A) and once at a later start (C00138C2).
+
+## Power-offs right after Setup
+
+The row `x98-me-present` (Setup over xHCI98), power-offs that did not end:
+
+| | Before Setup, xHCI98 alone | Right after Setup |
+|---|---:|---:|
+| earlier runs, several versions | 8 of 122 | 3 of 37 |
+| with 0.2.4.0 and 0.2.3.0, a PC with up to 40 guests | 2 of 18 | 4 of 5 |
+| the same, a PC with six guests | 1 of 18 | 2 of 6 |
+
+The first column leaves out the start `prime` of the row `x98-me-late`, where it stood in 17 of 17. So Setup's work in that start seems to have a part in it.
+
+Then the power-off right after Setup was counted on its own, each on a copy of the same disk, both versions side by side. "Old shutdown" is 0.2.4.0 with its drivers altered to ask for the device D3 again, as 0.2.3.0 does (issue [0129](0129-98se-ms-dos-mode-and-win-code-29.md)).
+
+| Power-offs right after Setup that stood | 0.2.4.0 | 0.2.3.0 | 0.2.4.0, old shutdown |
+|---|---:|---:|---:|
+| ME, Setup over xHCI98 | 11 of 16 | 1 of 26 | 0 of 17 |
+| ME, a new install without xHCI98 | 2 of 18 | 4 of 12 | 2 of 17 |
+| ME, an update from 0.2.3.0 | 0 of 6 | - | - |
+| 98 SE, Setup over xHCI98 | 0 of 12 | 0 of 12 | - |
+
+**Over xHCI98 it is more frequent with 0.2.4.0 than with 0.2.3.0**, and the new shutdown on ME is the likely reason: it is the one difference to the third column. Without xHCI98 no difference is seen. In the two such runs that went on, Windows was switched off and on and the update then finished with every check good. In the memory of six guests that stood, `rdcuxhci.sys` had finished its shutdown in five; in one the shutdown had not reached it. In the six updates the power-off one start earlier, still with 0.2.3.0, stood each time. The processor was in Windows' own code (C0009408 to C000BA15, C00137D7 to C0013973, C00511E1 to C005255A). How the missing D3 leads to it is not known. ME is to ask for the D3 again in a later release.
+
 ## Not yet known
 
 The system component that is waiting, and why a forced power-off sometimes

@@ -104,7 +104,7 @@ function Assert-ClassReleasePin {
         throw "src/wdm/class.commit does not match the function-driver release inventory pin"
     }
 }
-$script:ClassReleaseDate = "12/30/2026"
+$script:ClassReleaseDate = "12/31/2026"
 
 function Get-ClassReleaseFiles {
     param([string]$Pin)

@@ -64,4 +64,16 @@ ULONG RdcuS5HandBackWhy(ULONG vmm, ULONG system, ULONG started, ULONG d0,
  * pure, no lock. */
 ULONG RdcuS5HandBackLate(ULONG now, ULONG since, ULONG seen);
 
+/* 1 when the shutdown asks for no device power request: the platform is VMM
+ * and the system request is the shutdown's. On 98 SE the completion of a
+ * device D3 asked for with PoRequestPowerIrp makes Windows' PCI driver
+ * write 0 to every address register of the function and set D3hot, whether
+ * the request was passed down or not (read in a guest, issue 0129). MS-DOS
+ * mode and the Windows start after it come without a pass of the firmware,
+ * and a controller that is reset at its return to D0 then has no resources
+ * at all (Code 29). Windows' own USB drivers leave theirs in D0 there.
+ * rdcuehci.sys has the same rule, RdcuEhciShutNoDevice. IRQL: any; pure, no
+ * lock. */
+ULONG RdcuS5NoDevice(ULONG vmm, ULONG system);
+
 #endif /* RDCU_S5HB_H */

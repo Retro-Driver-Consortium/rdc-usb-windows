@@ -41,6 +41,7 @@ typedef struct {
 
 typedef struct {
     int StackSize;
+    struct _DRIVER_OBJECT *DriverObject;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 
 typedef struct {
@@ -90,6 +91,16 @@ typedef struct {
     UCHAR Control;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 
+typedef NTSTATUS (NTAPI *PDRIVER_DISPATCH)(PDEVICE_OBJECT, PIRP);
+#define IRP_MJ_MAXIMUM_FUNCTION 0x1b
+#define IRP_MJ_CREATE_NAMED_PIPE 0x01
+#ifndef RDCU_FAKE_DRIVER_OBJECT
+#define RDCU_FAKE_DRIVER_OBJECT
+typedef struct _DRIVER_OBJECT {
+    PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
+} DRIVER_OBJECT, *PDRIVER_OBJECT;
+#endif
+
 struct _IRP {
     struct { NTSTATUS Status; ULONG Information; } IoStatus;
     int RequestorMode;
@@ -124,6 +135,8 @@ typedef struct { BOOLEAN Signaled; } KEVENT, *PKEVENT;
 
 #define IRP_MJ_PNP 0x1b
 #define IRP_MN_QUERY_INTERFACE 0x08
+#define IRP_MN_QUERY_CAPABILITIES 0x09
+#define IRP_MN_QUERY_ID 0x13
 #define UNREFERENCED_PARAMETER(p) (void)(p)
 #define IRP_MJ_INTERNAL_DEVICE_CONTROL 0x0f
 #define SL_INVOKE_ON_SUCCESS 0x40
@@ -134,6 +147,23 @@ typedef struct { BOOLEAN Signaled; } KEVENT, *PKEVENT;
 
 enum { Executive, KernelMode, NotificationEvent, DelayedWorkQueue, NonPagedPool,
        CriticalWorkQueue };
+
+/* The miniport's lookup thread (NT 3.50 and later). */
+typedef PVOID HANDLE;
+typedef ULONG KAFFINITY;
+enum { SynchronizationEvent = 100, ThreadAffinityMask };
+#define SYNCHRONIZE 0x00100000L
+#define NtCurrentThread() ((HANDLE)-2)
+extern signed char *KeNumberProcessors;    /* the import: a pointer */
+NTSTATUS PsCreateSystemThread(HANDLE *thread, ULONG access, PVOID attributes,
+                              HANDLE process, PVOID client, VOID (*start)(PVOID),
+                              PVOID context);
+NTSTATUS PsTerminateSystemThread(NTSTATUS status);
+NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ULONG access, PVOID type,
+                                   int mode, PVOID *object, PVOID information);
+NTSTATUS ZwClose(HANDLE handle);
+NTSTATUS KeDelayExecutionThread(int mode, BOOLEAN alertable, PLARGE_INTEGER due);
+NTSTATUS ZwSetInformationThread(HANDLE thread, int kind, PVOID data, ULONG size);
 
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock);
 VOID NTAPI KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL oldIrql);

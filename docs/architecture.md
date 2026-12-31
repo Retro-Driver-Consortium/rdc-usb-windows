@@ -28,7 +28,7 @@ Each release has one base download, `rdc-usb-windows-<version>.zip`, cut with th
 | 8, 8.1, 10 below build 22000 | `rdcucm.sys` for Thunderbolt and USB4; `rdcuxhci.sys` offered but not supported; Windows 11 not supported | `README.md`; `docs/using/release-notes.md` |
 | Windows 95 (first release and OSR2), NT 3.1, 3.5, 3.51, 4.0 | The same WDM images on rdc-winwdm, installed first; the package's `95\` and `nt3-4\` folders | `docs/using/install-winwdm.md`; `docs/using/older-systems.md` |
 
-Windows 95 and NT 3.1 to 4.0 on rdc-winwdm (then 1.2 or 1.3) are supported from 0.1.5.0; 0.1.9.0 needs rdc-winwdm 1.5 or later. They were planned for 0.1.4.0, but that download, cut with the scope `98-up`, left out the `95\` and `nt3-4\` folders by mistake (`releases/README.md`, "Release 0.1.4.0" and "Release 0.1.5.0"; `docs/roadmap.md`, the release scope). Windows 3.x in 386 enhanced mode is not served here: rdc-usb-dos carries it (roadmap question 141; `AGENTS.md`, "Purpose").
+Windows 95 and NT 3.1 to 4.0 on rdc-winwdm (then 1.2 or 1.3) are supported from 0.1.5.0; 0.1.9.0 needs rdc-winwdm 1.5 or later, and from 0.2.4.0 Windows 95 needs 1.7 or later. They were planned for 0.1.4.0, but that download, cut with the scope `98-up`, left out the `95\` and `nt3-4\` folders by mistake (`releases/README.md`, "Release 0.1.4.0" and "Release 0.1.5.0"; `docs/roadmap.md`, the release scope). Windows 3.x in 386 enhanced mode is not served here: rdc-usb-dos carries it (roadmap question 141; `AGENTS.md`, "Purpose").
 
 ### The controller drivers and their relation to rdc-usb-core
 
@@ -38,7 +38,7 @@ Each driver is built against a pinned commit of rdc-usb-core, named in `src/wdm/
 
 At 0.1.9.0 both pins name rdc-usb-core 0.1.7.0, commit `c343f888`, host contract 0.42. It adds UHCI and OHCI suspend and resume with their devices kept (rdc-usb-core design record 0110; issues 0097 and 0104), the port map's acceptance of up to sixteen Supported Protocol capabilities (its record 0111; issue 0105), the register snapshot that an xHCI start failure leaves (its record 0112), and the start refusals the core no longer makes (its record 0113; design record 0271). `rdcuxhci.sys` now gives the core's Bus Master Enable grant on the systems design record 0271 names. The pins are the files' last line.
 
-At 0.2.3.0 both pins name rdc-usb-core 0.2.6.0, commit `8695a4d6`, host contract 0.50 ([pin record](testing/core-pins-8695a4d6.md)). The WDM host for UHCI, OHCI and EHCI and the Own storage VxD keep one transfer at a time in the core per bulk or interrupt pipe. The shared controller cores can accept ordered queues, so the host and adapter still decide when the next request goes to the core.
+At 0.2.4.0 both pins name rdc-usb-core 0.2.7.0, commit `ab0877b0`, host contract 0.51 ([pin record](testing/core-pins-ab0877b0.md)). The WDM host for UHCI, OHCI and EHCI and the Own storage VxD keep one transfer at a time in the core per bulk or interrupt pipe. The shared controller cores can accept ordered queues, so the host and adapter still decide when the next request goes to the core.
 
 ### USB4 networking
 
@@ -48,7 +48,7 @@ The USB4 networking drivers connect to `rdcucm.sys` and use each system's own ND
 |---|---|---|
 | Windows NT 3.1 | `rdcun31.sys` | NDIS 3.0 full MAC |
 | Windows NT 3.5, 3.51 and 4.0 | `rdcunet.sys` | NDIS 3.0 miniport |
-| Windows 95 | `rdcun95.sys` | Native NDIS miniport, the packaged adapter driver; rdc-winwdm 1.5 is its minimum. Whether it works end to end waits on the readings of design record 0275 (task 25.13-R) |
+| Windows 95 | `rdcun95.sys` | Native NDIS miniport, the packaged adapter driver; rdc-winwdm 1.7 is its minimum. Whether it works end to end waits on the readings of design record 0275 (task 25.13-R) |
 | Windows 98 first edition, 98 SE, ME and 2000 to 7 | `rdcunet.sys` | NDIS 5 miniport |
 | Windows 8, 8.1 and 10 | `rdcunet6.sys` | NDIS 6.20 miniport |
 

@@ -711,6 +711,14 @@ int inst_nusb_role(int ehci, int bulk, int unit)
     return unit ? NUSB_ROLE_DISK : -1;
 }
 
+const char *inst_nusb_rdc_file(int role)
+{
+    return role == NUSB_ROLE_USB ? "rdcumsc.sys" :
+           role == NUSB_ROLE_DISK ? "rdcumsio.pdr" :
+           role == NUSB_ROLE_UAS ? "rdcuas.sys" :
+           role == NUSB_ROLE_UAS_UNIT ? "rdcuasio.pdr" : NULL;
+}
+
 /* A value as read: the text where it was read under a key that is there,
  * else none. */
 static const char *read_text(int keyRd, int rd, const char *v)
@@ -723,23 +731,20 @@ static const char *read_text(int keyRd, int rd, const char *v)
  * 0002, section 7.8.1): the USB device's NTMPDriver names rdcumsc.sys alone
  * through rdcumsc.inf, or the disk unit's PortDriver rdcumsio.pdr alone
  * through rdcumsio.inf. The file name is matched as a whole entry, any
- * case, its folder ignored; the INF by its file name, any case. */
+ * case, its folder ignored; the INF by its file name, any case, alone or
+ * after the provider's name, as Windows keeps it in INF\OTHER. */
 static int stor_ours(int role, const char *driver, const char *inf)
 {
-    const char *file;
+    const char *file = inst_nusb_rdc_file(role);
     const char *infName;
 
     if (role == NUSB_ROLE_USB) {
-        file = "RDCUMSC.SYS";
         infName = "rdcumsc.inf";
     } else if (role == NUSB_ROLE_DISK) {
-        file = "RDCUMSIO.PDR";
         infName = "rdcumsio.inf";
     } else if (role == NUSB_ROLE_UAS) {
-        file = "RDCUAS.SYS";
         infName = "rdcuas.inf";
     } else if (role == NUSB_ROLE_UAS_UNIT) {
-        file = "RDCUASIO.PDR";
         infName = "rdcuasio.inf";
     } else {
         return 0;
@@ -748,8 +753,7 @@ static int stor_ours(int role, const char *driver, const char *inf)
         return 0;
     }
     inf = base_name(inf);
-    if ((role == NUSB_ROLE_UAS || role == NUSB_ROLE_UAS_UNIT) &&
-        strlen(inf) == sizeof("Retro Driver Consortium") - 1 + strlen(infName) &&
+    if (strlen(inf) == sizeof("Retro Driver Consortium") - 1 + strlen(infName) &&
         eq_nocase(inf + sizeof("Retro Driver Consortium") - 1, infName)) {
         char provider[sizeof("Retro Driver Consortium")];
 
@@ -922,11 +926,14 @@ static int dev_read(const NUSB_REG *reg, const NUSB_DEVIN *dv, NUSB_DEV *nd,
         r.ParentRd = b->Parent[0] != '\0' ? NUSB_RD_READ : NUSB_RD_UNREAD;
     }
     inst_nusb_dev_fill(nd, &r);
-    if (!nd->Rdc && !nd->Unread && reg->UasInf != NULL &&
-        (r.Role == NUSB_ROLE_UAS || r.Role == NUSB_ROLE_UAS_UNIT) &&
-        value_is(nd->Driver, r.Role == NUSB_ROLE_UAS ? "rdcuas.sys" :
-                 "rdcuasio.pdr") == 1 && nd->InfPath[0] != '\0') {
-        nd->Rdc = reg->UasInf(reg->Ctx, base_name(nd->InfPath), r.Role);
+    /* An INF Windows' own device installer took is in INF\OTHER under the
+     * provider's name before its own, and the driver key names it by its
+     * short name (RETROD~4.INF), so only its text says whose it is. */
+    if (!nd->Rdc && !nd->Unread && reg->RdcInf != NULL &&
+        inst_nusb_rdc_file(r.Role) != NULL &&
+        value_is(nd->Driver, inst_nusb_rdc_file(r.Role)) == 1 &&
+        nd->InfPath[0] != '\0') {
+        nd->Rdc = reg->RdcInf(reg->Ctx, base_name(nd->InfPath), r.Role);
     }
     return 1;
 }
@@ -1119,6 +1126,18 @@ static int known(const NUSB_INPUT *in, int i)
         }
     }
     return is(in, i, se_hash(in, i));
+}
+
+/* 1 when file i is one 98 itself has (its USB 1.1 drivers and NTMAP.SYS)
+ * in bytes of no profile and not 98's first ones, as Microsoft's later
+ * versions of them are, which its updates and packages made of those
+ * install. The bytes are not known here; but none of these files is a USB
+ * storage driver, so whatever they are they say nothing of one (issue
+ * 0126). A file whose copies differ, or one not read, is not this. */
+static int updated(const NUSB_INPUT *in, int i)
+{
+    return instNusbFile[i].SeMayLack && in->File[i].State == NUSB_PRESENT &&
+           !in->File[i].Differ && !known(in, i);
 }
 
 /* A part against a profile (NUSB_P_NONE: against 98 SE alone). */
@@ -1336,10 +1355,11 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
         classify_me(in, r);
         return;
     }
+    r->Ours = in->StorOurs > 0;
     r->StorByNusb = in->StorNusb > 0 || in->UnitNusb > 0;
 
     for (i = 0; i < NUSB_FILES; i++) {
-        if (!is(in, i, se_hash(in, i))) {
+        if (!is(in, i, se_hash(in, i)) && !updated(in, i)) {
             clean = 0;
         }
     }
@@ -1418,7 +1438,8 @@ void inst_nusb_classify(const NUSB_INPUT *in, NUSB_RESULT *r)
                 sprintf(text, "%s: could not be read", t->Name);
             } else if (f->Differ) {
                 sprintf(text, "%s: its copies differ", t->Name);
-            } else if (is(in, i, want)) {
+            } else if (is(in, i, want) ||
+                       (r->Profile == NUSB_P_NONE && updated(in, i))) {
                 continue;
             } else if (f->State == NUSB_ABSENT) {
                 sprintf(text, "%s: not there", t->Name);
@@ -1540,7 +1561,9 @@ void inst_nusb_short(const NUSB_RESULT *r, int haveDriver, int install,
         copy(out, cap, nusbKept);
         return;
     } else if (r->Outcome == NUSB_CLEAN) {
-        strcpy(t, install ?
+        strcpy(t, install && r->Ours ?
+               "The RDC USB storage driver is here; it will be updated." :
+               install ?
                "No USB storage driver found; the RDC one will be installed." :
                haveDriver ?
                "No USB storage driver found; the RDC one is not installed." :
@@ -1549,8 +1572,8 @@ void inst_nusb_short(const NUSB_RESULT *r, int haveDriver, int install,
         sprintf(t, "NUSB %s's storage left by its uninstall: left as it "
                 "is.", inst_nusb_profile_name(r->Profile));
     } else {
-        strcpy(t, "An incomplete or mixed USB storage install: left as it "
-               "is.");
+        strcpy(t, "Unknown USB storage files found: the RDC one is not "
+               "installed.");
     }
     copy(out, cap, t);
 }
@@ -1587,7 +1610,9 @@ void inst_nusb_note(const NUSB_RESULT *r, int haveDriver, int install,
         return;
     }
     if (r->Outcome == NUSB_CLEAN) {
-        add(out, cap, install ?
+        add(out, cap, install && r->Ours ?
+            "The RDC USB storage driver is here; it will be updated." :
+            install ?
             "No USB storage driver was found; the RDC storage driver will "
             "be installed." :
             haveDriver ?
@@ -1597,8 +1622,9 @@ void inst_nusb_note(const NUSB_RESULT *r, int haveDriver, int install,
             "so USB drives need one from elsewhere.");
         return;
     }
-    add(out, cap, "An incomplete or mixed USB storage installation was "
-        "found. It is left as it is. Found: ");
+    add(out, cap, "Setup cannot tell whose USB storage driver this is. It "
+        "is left as it is, and the RDC storage driver is not installed. "
+        "Found: ");
     for (i = 0; i < r->ItemCount; i++) {
         if (i > 0) {
             add(out, cap, "; ");
@@ -1610,10 +1636,6 @@ void inst_nusb_note(const NUSB_RESULT *r, int haveDriver, int install,
         add(out, cap, t);
     }
     add(out, cap, ".");
-    if (haveDriver) {
-        add(out, cap, " Confirm this list to be offered the RDC storage "
-            "driver.");
-    }
 }
 
 void inst_nusb_log_line(const NUSB_RESULT *r, char *out, size_t cap)

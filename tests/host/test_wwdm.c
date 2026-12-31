@@ -285,8 +285,8 @@ static void test_text(void)
     CHECK_STR(m, "This Windows needs rdc-winwdm, installed first, and it was not found: "
                  "Services\\WDMHOST is not in the registry. Install rdc-winwdm first "
                  "(from the releases of github.com/Retro-Driver-Consortium/"
-                 "rdc-winwdm; SETUP.EXE in its NT3 folder), restart Windows, then run this Setup "
-                 "again. Nothing has been changed.", "NT 3.x, no key: the NT3 folder");
+                 "rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup "
+                 "again. Nothing has been changed.", "NT 3.x, no key");
     inst_wwdm_text(WWDM_SYS_NT3, WWDM_NO_HOST, "Services\\WDMHOST", m, sizeof(m));
     CHECK_STR(m, "rdc-winwdm is installed, but its host service is not registered: "
                  "Services\\WDMHOST is not in the registry. Run HOSTCTL host register from the "
@@ -309,10 +309,36 @@ static void test_text(void)
     }
     inst_wwdm_text(WWDM_SYS_NT4, WWDM_DISABLED, "WDMHOST", m, sizeof(m));
     CHECK(strstr(m, "not found: its service WDMHOST is disabled. ") != NULL, "NT 4.0 disabled");
-    CHECK(strstr(m, "in its DESKTOP folder") != NULL, "NT 4.0: the DESKTOP folder");
+    CHECK(strstr(m, "at the top of the unzipped folder") != NULL, "NT 4.0: the Setup to run");
     inst_wwdm_text(WWDM_SYS_95, WWDM_NO_FILE, "C:\\WINDOWS\\WINWDM\\WINWDM.386", m, sizeof(m));
     CHECK(strstr(m, "C:\\WINDOWS\\WINWDM\\WINWDM.386 is not there. ") != NULL, "95: no file");
-    CHECK(strstr(m, "in its DESKTOP folder") != NULL, "95: the DESKTOP folder");
+    CHECK(strstr(m, "at the top of the unzipped folder") != NULL, "95: the Setup to run");
+    inst_wwdm_text(WWDM_SYS_95, WWDM_NO_KEY, "Services\\VxD\\WDMKIT", m, sizeof(m));
+    CHECK_STR(m, "This Windows needs rdc-winwdm 1.7 or later, installed first, and it was not "
+                 "found: Services\\VxD\\WDMKIT is not in the registry. Install rdc-winwdm first "
+                 "(from the releases of github.com/Retro-Driver-Consortium/"
+                 "rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this "
+                 "Setup again. Nothing has been changed.", "95, no key: the version needed");
+    inst_wwdm_old_text("1.6", m, sizeof(m));
+    CHECK_STR(m, "This Windows needs rdc-winwdm 1.7 or later, and version 1.6 is installed. "
+                 "Install the newer rdc-winwdm first (from the releases of "
+                 "github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the "
+                 "unzipped folder), restart Windows, then run this Setup again. Nothing has been changed.",
+              "95, an earlier version");
+    inst_wwdm_old_text("", m, sizeof(m));
+    CHECK_STR(m, "This Windows needs rdc-winwdm 1.7 or later, and the version installed could "
+                 "not be read. Install the newer rdc-winwdm first (from the releases of "
+                 "github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the "
+                 "unzipped folder), restart Windows, then run this Setup again. Nothing has been changed.",
+              "95, no version");
+    inst_wwdm_old_text("1.6 beta", m, sizeof(m));
+    CHECK(strstr(m, "could not be read") != NULL && strstr(m, "beta") == NULL,
+          "a version in another form is not shown");
+    small[0] = 'x';
+    inst_wwdm_old_text("1.6", small, 0);
+    CHECK(small[0] == 'x', "a zero buffer is left alone");
+    inst_wwdm_old_text("1.6", small, sizeof(small));
+    CHECK_STR(small, "This Windows ne", "cut to the buffer");
     inst_wwdm_text(WWDM_SYS_95, WWDM_NO_PATH, "Services\\VxD\\WDMKIT", m, sizeof(m));
     CHECK(strstr(m, "WDMKIT names no file. ") != NULL, "95: no StaticVxD");
     inst_wwdm_text(WWDM_SYS_NT4, WWDM_BAD_PATH, "ImagePath", m, sizeof(m));
@@ -426,16 +452,16 @@ static void test_system(void)
 
 static void test_version(void)
 {
-    static const char *const yes[] = { "1.6", "1.7", "1.10", "2.0", "1.6.1", "10.0" };
-    static const char *const no[] = { "1.5", "1.5.9", "0.9", "", "1", "1.", ".6", "v1.6",
-        "1.6a", "1.6 ", " 1.6", "1.-6", "1.6.", "1.6.beta", "1.6.1x", "11111.0", "1.66666" };
+    static const char *const yes[] = { "1.7", "1.8", "1.9", "1.10", "2.0", "1.7.1", "10.0" };
+    static const char *const no[] = { "1.5", "1.6", "1.6.9", "1.5.9", "0.9", "", "1", "1.", ".7", "v1.7",
+        "1.7a", "1.7 ", " 1.7", "1.-7", "1.7.", "1.7.beta", "1.7.1x", "11111.0", "1.66666" };
     int i;
 
     for (i = 0; i < (int)(sizeof(yes) / sizeof(yes[0])); i++) {
-        CHECK(inst_wwdm_version_from(yes[i], 1UL, 6UL), yes[i]);
+        CHECK(inst_wwdm_version_from(yes[i], WWDM_95_MAJOR, WWDM_95_MINOR), yes[i]);
     }
     for (i = 0; i < (int)(sizeof(no) / sizeof(no[0])); i++) {
-        CHECK(!inst_wwdm_version_from(no[i], 1UL, 6UL), no[i]);
+        CHECK(!inst_wwdm_version_from(no[i], WWDM_95_MAJOR, WWDM_95_MINOR), no[i]);
     }
 }
 

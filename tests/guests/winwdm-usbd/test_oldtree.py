@@ -138,6 +138,7 @@ EHCI_ROWS_TEXT = (
     "                               SuperSpeed part too)\n"
     "    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports);\n"
     "                                 default 0 (one translator for all its ports)\n"
+    "    RdcUsbIsoBeforeInterrupt (advanced): 1 (yes); default 1 (yes)\n"
     "    RdcUsbDisableControllers (advanced): 0; default 0\n"
     "    RdcUsbOhciOutPackets (advanced): 0; default 0\n"
     "    ehci:RdcUsbInterruptMode (advanced): 0 - automatic; default 0 - automatic\n")

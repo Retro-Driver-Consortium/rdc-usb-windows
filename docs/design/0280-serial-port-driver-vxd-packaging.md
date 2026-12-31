@@ -16,8 +16,10 @@ model.
   omits the serial offer.
 - Windows 95 first release and OSR2 under rdc-winwdm use rdcuserw.inf,
   rdcuser.sys and rdcusrpd.vxd, together in USBDRV\serial\95. Serial
-  there needs rdc-winwdm 1.6 or later; the general dependency stays 1.5
-  or later.
+  there needs rdc-winwdm 1.6 or later. From 0.2.4.0 Setup needs 1.7 or
+  later on Windows 95 for everything (record 0054, section 9), so the
+  separate serial rule and its line are gone from Setup; what the sections
+  below say of an earlier rdc-winwdm holds for the releases before.
 - NT 3.1 to 4.0 under rdc-winwdm keeps rdcuserw.inf and rdcuser.sys.
 
 ## Setup

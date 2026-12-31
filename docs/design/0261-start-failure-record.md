@@ -34,7 +34,7 @@ The steps: 0 cleared (the last start succeeded or the EHCI driver left a disable
 
 | xHCI step | Detail | Evidence |
 |---|---|---|
-| 7 (map) | 8 (`RDCU_SFR_AT_BAR_HIGH`) | VMM cannot map the register window. The BAR fields hold the translated address if it is above 4 GB, otherwise the raw address. |
+| 7 (map) | 8 (`RDCU_SFR_AT_BAR_HIGH`) | Windows cannot map the register window: any address above 4 GB under VMM, one its page tables do not hold on NT (design record 0271, section 3.1; there `rdcuehci` records it too). The BAR fields hold the address refused: on NT the translated one, also where the window starts below 4 GB and ends above it; under VMM the translated one if it is above 4 GB, otherwise the raw one. |
 | 14 (other) | 9 (`RDCU_SFR_AT_BRIDGE`) | An upstream bridge has Memory Space Enable clear, or Bus Master Enable clear and the driver could not set it and prove it set (design record 0271, section 4.1). Detail2 holds the PCI bus:device:function in its upper word (8:5:3 bits) and the Command register as last read in its lower word. On NT where the bridge cannot be written (more than one processor, or no proof of processor 0 alone), a failed core start that only lost DMA explains is recorded this way too, in place of the core's step (record 0271, section 4.1, "Where the bridge cannot be written"). |
 
 Both details use the version 2 layout. The Tree renders them from the

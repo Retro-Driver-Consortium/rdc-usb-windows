@@ -12,6 +12,7 @@
 | `rdcu_pfw_data.c`, `rdcu_pfw_vmm.h` | The device block, the result and the stamp; the device block points to the mailbox in `rdcu_pfw_mbox.c`. The DDK's layouts and values, cited |
 | `rdcu_pfw_mbox.c`, `rdcu_pfw_mbox.h`, `rdcu_pfw_stubs.h` | The locked mailbox and resident callback forwarding table for the Windows 95 network miniport (record 0267). The table follows the mailbox in the same allocation. Clearing attachment and draining forwarding calls lets the miniport finish Halt when Close has no reply. |
 | `rdcupfw.def` | The link's definition file |
+| `rdcupfw.rc` | The version resource, attached after the link by `scripts\vxd-version.py` |
 
 It takes nothing of rdc-usb-core. `scripts\build-pfw.ps1`, run by `build-vxd.ps1` or alone, builds it with Open Watcom 2 and the Windows 98 SE DDK's `LINK.EXE` 5.12, as xHCI98 does, into `out\vxd\x86\RDCUPFW.VXD`, and the test build's, which writes to port `E9h`, into `out\vxd\x86\qemu\RDCUPFW.VXD`; the checks of the link are in `scripts\pfw`, its services in `scripts\imports\rdcupfw.vxd-x86.allow`.
 

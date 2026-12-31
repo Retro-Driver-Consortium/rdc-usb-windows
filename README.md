@@ -24,7 +24,7 @@ The download also carries class and manufacturers' drivers (storage, UAS, HID, a
 
 For DOS and Windows 1 to 3, use [rdc-usb-dos](https://github.com/Retro-Driver-Consortium/rdc-usb-dos).
 
-**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Important registry settings](#important-registry-settings) - [Windows 95 and Windows NT 3.1 to 4.0](#windows-95-and-windows-nt-31-to-40) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
+**Contents:** [Motivation](#motivation) - [Which Windows and which controllers](#which-windows-and-which-controllers) - [Thunderbolt 3 and USB4](#thunderbolt-3-and-usb4) - [Installation](#installation) - [Important registry settings](#important-registry-settings) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ![A ThinkPad P14s running Windows 98 SE with the RDC USB drivers: RDC USB Tree shows an NVMe drive in an ASMedia USB4 enclosure tunnelled over the laptop's Thunderbolt 3 port, and CrystalDiskMark reads it at about 920 MB/s](images/thinkpad-p14s-usb4-nvme.jpg)
 
@@ -32,7 +32,7 @@ For DOS and Windows 1 to 3, use [rdc-usb-dos](https://github.com/Retro-Driver-Co
 
 ## Motivation
 
-The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/) and [WINUSB](https://github.com/ages2001/WINUSB).
+The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/), [WINUSB](https://github.com/ages2001/WINUSB) and [USBNT](https://github.com/ages2001/USBNT).
 
 ## Which Windows and which controllers
 
@@ -44,7 +44,7 @@ The project started from and succeeds [xHCI98](https://github.com/yeokm1/xhci98/
 | XP SP1 and SP2, XP x64 and Server 2003 before the listed service pack, Vista before SP2, 7 before SP1 | `rdcuxhci.sys`, `rdcucm.sys`; 64-bit Vista and 7 need [test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
 | Vista SP2, 7 SP1 | `rdcuxhci.sys`, `rdcucm.sys`; 64-bit needs [test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
 | 8, 8.1, 10 below build 22000 | `rdcucm.sys`; `rdcuxhci.sys` is offered but not supported, and Windows keeps its own USB 3 driver unless you tick the USB drivers; needs Secure Boot off, and 64-bit needs [test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
-| 95, NT 3.1 to 4.0 | `rdcuxhci.sys`, `rdcuehci.sys` (also UHCI and OHCI), `rdcucm.sys`, on rdc-winwdm; see [below](#windows-95-and-windows-nt-31-to-40) |
+| 95, NT 3.1 to 4.0 | `rdcuxhci.sys`, `rdcuehci.sys` (also UHCI and OHCI), `rdcucm.sys`, on [rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm); see [what each Windows gets](docs/using/install-winwdm.md#what-each-windows-gets) |
 
 - Setup treats Server 2016 to 2022 as Windows 10.
 - Setup offers the USB 2.0 driver on eligible controllers and shows what it will do with each driver before it installs.
@@ -81,7 +81,7 @@ See [the F6 floppy](docs/using/integration.md#the-f6-floppy).
 
 | Windows | What to do first |
 |---|---|
-| 95, NT 3.1 to 4.0 | Install [rdc-winwdm](#windows-95-and-windows-nt-31-to-40) and restart; Setup stops before any change where it is missing. Uninstall WINUSB if present: Setup does not check for it. Windows 95 with the OSR 2.1 USB supplement installed (on OSR 2.5 too) is not supported: Setup stops |
+| 95, NT 3.1 to 4.0 | Download the latest [rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm/releases), run the `SETUP.EXE` at its top and restart; Setup stops before any change where it is missing. Uninstall WINUSB if present: Setup does not check for it. Windows 95 with the OSR 2.1 USB supplement installed (on OSR 2.5 too) is not supported: Setup stops |
 | 98 first edition to 7, 32-bit | Nothing |
 | XP x64, Server 2003 x64 | Nothing |
 | Vista and 7, 64-bit | [Test-signing mode](#64-bit-vista-to-10-test-signing-mode) |
@@ -93,10 +93,12 @@ See [the F6 floppy](docs/using/integration.md#the-f6-floppy).
 1. Do what the table above says for your Windows.
 2. Unzip the whole package.
 3. Double-click `SETUP.EXE` at the top (on 2000 and XP as an administrator, on Vista and later answer Yes when Windows asks).
-4. Choose what to install. Press F1 for help on any page. Nothing changes until you click Install on the Summary page. On Windows 95 the window has [no choices](#windows-95-and-windows-nt-31-to-40).
+4. Choose what to install. Press F1 for help on any page. Nothing changes until you click Install on the Summary page.
 5. Restart when Setup asks. On 8, 8.1 and 10 use Restart, not Shut down.
 
-On Windows 98 and ME, finish every New Hardware wizard and do not cancel it. If Windows asks for its own files: [installation files](docs/using/install.md#windows-installation-files).
+On Windows 98 and ME, finish every New Hardware wizard and do not cancel it. On the first release of Windows 95, answer the [New Hardware Found boxes](docs/using/install-winwdm.md#first-release-the-new-hardware-found-boxes), or no USB device works. On OSR2, choose Next and Finish if a wizard opens.
+
+If Windows asks for its own files: [installation files](docs/using/install.md#windows-installation-files).
 
 Do not run Setup in compatibility mode: it can change the Windows version Setup chooses drivers for. If Setup refuses to start or offers the wrong drivers, clear the compatibility setting on `SETUP.EXE`'s Properties and run it again.
 
@@ -110,6 +112,7 @@ Do not run Setup in compatibility mode: it can change the Windows version Setup 
 - If you set a USB controller's address by hand on Windows 95, 98 SE or ME because of Code 33 or Code 10, tick "Use automatic settings" again after the update and restart.
 - **From xHCI98 3.6.0.0 or earlier:** Setup finds it and asks before replacing it, with one restart. Unattended mode and the script installer need `/upgrade`. [Upgrading from xHCI98](docs/using/upgrade.md)
 - **With rdc-winwdm 1.4 or earlier (Windows 95, NT 3.1 to 4.0):** remove it with its own uninstaller and restart, install the newer one, then run this package's `SETUP.EXE` again.
+- **With rdc-winwdm 1.5 or 1.6 on Windows 95:** this package needs 1.7 or later there. Install the newer rdc-winwdm over it and restart, then run this package's `SETUP.EXE`.
 - **Uninstall:** use Remove in Add/Remove Programs. On Windows 95 and NT 3.1 to 4.0, run `SETUP.EXE /uninstall` from the unzipped package instead. [Uninstalling](docs/using/uninstall.md)
 
 ### 64-bit Vista to 10: test-signing mode
@@ -181,6 +184,7 @@ The most important values:
 | `RdcUsbDmaStaging` | `1` passes every transfer's data through the driver's own memory, so a controller that stops answering lets every request finish, at some cost in speed; `0` gives the controller the programs' memory | `0`, `1` | `0` |
 | `RdcUsbSilentInstall` | Windows 98 SE and ME: `1` installs a device whose class is in the `SilentClasses` list with no wizard. Off unless you set it | `0`, `1` | `0` |
 | `RdcUsbHubMultiTt` | USB 2.0 driver: `1` runs a high-speed hub that has a translator for each port with one for each port; `0` with one for all | `0`, `1` | `0` |
+| `RdcUsbIsoBeforeInterrupt` | USB 2.0 driver: `1` lets a stereo microphone share a USB 2.0 hub with a keyboard and a mouse; with `0` it may be refused there | `0`, `1` | `1` |
 | `RdcUsbDisableControllers` | USB 2.0 driver: controller types left alone, added together (`1` UHCI, `2` OHCI, `4` EHCI, `8` xHCI); on 98 SE to XP only `4` has an effect | `0` to `15` | `0` |
 | `RdcUsbCmMode` | Thunderbolt and USB4: `0` off (the controller is left alone), `1` automatic; `2` and `3` are **at your own risk** | `0` to `3` | `1` |
 | `RdcUsbCmApprove` | Thunderbolt and USB4: `1` approves every device, `0` none | `0`, `1` | `1` |
@@ -188,38 +192,6 @@ The most important values:
 | `RdcUsbCmLogVerbosity` | The connection manager's log level, read by the USB Tree | `0` to `2` | `1` |
 | `RdcUsbCmNet` | `1` turns on Thunderbolt and USB4 networking between two computers (`2`: native-client mode on Windows 95, written by Setup); set by Setup's networking choice | `0`, `1`, `2` | `0` |
 
-
-## Windows 95 and Windows NT 3.1 to 4.0
-
-These systems have no WDM of their own, so this package's drivers run on [rdc-winwdm](https://github.com/Retro-Driver-Consortium/rdc-winwdm), which provides it.
-
-**Install in this order:**
-
-1. Download and unzip the latest rdc-winwdm, run the `SETUP.EXE` at its top, and restart.
-2. Run this package's `SETUP.EXE`.
-   - **NT 3.1 to 4.0:** choose on the Components page. USB audio and MIDI starts unticked.
-   - **Windows 95:** the window shows the plan and installs it, with no choices. For USB sound and MIDI, or for Thunderbolt and USB4, run `INSTALL.BAT /console` from a command prompt instead: it asks.
-   - On Windows 95 OSR2, if the Update Device Driver Wizard opens for the USB controller before Setup, choose Next and Finish.
-3. Restart.
-4. On the first release of Windows 95, answer the [New Hardware Found boxes](docs/using/install-winwdm.md#first-release-the-new-hardware-found-boxes), or no USB device works. On OSR2, choose Next and Finish if the wizard opens for a USB stick or keyboard.
-
-**What works:**
-
-| | Windows 95 | NT 3.1 to 4.0 |
-|---|---|---|
-| UHCI, OHCI, EHCI and xHCI controllers, hubs | Yes | Yes |
-| Keyboards and mice | Yes | Yes |
-| USB sticks, disks, floppy drives and UAS drives ([storage](docs/using/storage.md)) | Yes | Yes |
-| CD and DVD drives | Yes | Yes |
-| Serial adapters as COM ports ([serial ports](docs/using/serial-ports.md)) | Yes | Yes |
-| Printers ([details](docs/using/older-systems.md)) | Yes | Yes |
-| USB audio and MIDI, optional ([limits](docs/using/install-winwdm.md#limits-inherited-from-rdc-winwdm)) | Offered | Offered |
-| [Thunderbolt and USB4](docs/using/thunderbolt-usb4.md) devices | Yes | Yes |
-| [USB4 networking](docs/using/install-winwdm.md#usb4-networking-on-windows-nt) | Not yet | Yes |
-| Game pads, with [RDC WinHID](https://github.com/Retro-Driver-Consortium/rdc-winhid) | Yes | Yes |
-| Webcams, USB network adapters | No | No |
-
-What differs from later Windows: [what each older system carries](docs/using/older-systems.md). NT has no Device Manager entries for these drivers: use the RDC USB Tree.
 
 ## The package
 
@@ -250,10 +222,9 @@ More: [getting the log](docs/using/troubleshooting.md#getting-the-log). Known pr
 ## Known limitations
 
 - Windows 98 and ME: unplugging a USB disk while it is being written to or while a file on it is open can crash Windows and lose data. Wait until copying has finished and close the files, then use Safely Remove in the USB Tree.
-- Windows 95 OSR2 with a USB serial adapter plugged in: Windows can get stuck at the empty desktop while starting. Switch the computer off and on again. If it gets stuck again, start without the adapter and plug it in afterwards.
 - Windows 95 OSR2: a disk on an xHCI controller may not appear as a drive.
-- USB4 networking: it does not work on Windows 95 yet. On Windows 98 first edition, no traffic passes after the adapter is disabled and enabled again. On Windows NT 3.5 to 4.0, restart Windows after stopping the adapter or adding it again.
-- Windows Me with USB4 networking installed: some starts can stop at a blue screen ("Error: 0E"). Switch off and on, then restart from Safe mode.
+- USB4 networking: it does not work on Windows 95 yet. On Windows 98 first edition, networking can stop when the adapter is disabled right after Windows has started; wait a few minutes first. On Windows NT 3.5 to 4.0, restart Windows after stopping the adapter or adding it again.
+- Windows ME: a start can stop at a blue screen ("Error: 0E"), mostly one of the first starts after Setup, with or without USB4 networking. Switch off and on. If Windows then starts in Safe mode, restart it once more.
 - NT 3.51, USB disk at startup: a USB disk attached while Windows starts gets a drive letter, but it can be missing from the list of drives, for example in File Manager. Open it by its letter, for example `dir F:` at a command prompt.
 - 8, 8.1 and 10: the RDC USB 3 driver is offered but not supported; Thunderbolt and USB4 only.
 

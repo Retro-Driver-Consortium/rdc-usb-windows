@@ -45,7 +45,7 @@ Setup installs on Windows 98 first edition, 98 SE and ME, and on Windows 2000, X
 
 On Windows 8, 8.1 and 10, Setup offers the Thunderbolt / USB4 connection manager. The RDC USB drivers start unticked on a new install when Windows' own driver runs the xHCI controllers. On an update, the box starts ticked if Setup can read the xHCI controllers, this package's driver runs one, and no other driver runs or has failed on any of them.
 
-Setup requires rdc-winwdm 1.5 or later on Windows 95 and Windows NT 3.1 to 4.0 ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). If rdc-winwdm is missing, Setup stops before any change and tells you where to find it. Setup does not install on:
+Setup requires rdc-winwdm 1.7 or later on Windows 95 and 1.5 or later on Windows NT 3.1 to 4.0 ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)). If rdc-winwdm is missing, or too old on Windows 95, Setup stops before any change and tells you where to find it. Setup does not install on:
 
 - Windows 95 with the OSR 2.1 USB supplement: Setup stops before any change and leaves the supplement serving every controller.
 - Windows 11 (build 22000 and later): Setup stops before any change, saying the package does not support this Windows.
@@ -236,7 +236,7 @@ Windows 11 reports itself as Windows 10 from build 22000, and it has a USB4 conn
 3. After the restart Windows may open its Add New Hardware wizard for the controller's devices. Click Next, Next, Finish. The wizard copies staged RDC files from the install folder. If the wizard asks where to find an offered driver, use the folder in [Installing by hand](#installing-by-hand). Finish every wizard, even one that finds no driver: a cancelled wizard hides its device until Windows restarts.
 4. If Windows shows **Insert Disk** while installing a USB controller or the RDC webcam driver, follow [When Windows asks for its installation files](#windows-installation-files).
 5. A device the helper cannot install gets the "Steps left for you" page; save the steps and follow them after the restart.
-6. The silent install is off by default: `RdcUsbSilentInstall` on the USB tab. Turned on, it installs hubs, keyboards, mice and Bulk-Only disks without the Add New Hardware wizard, and puts its `SilentClasses` list in place; turned off, it sets the value back to 0 and leaves the list. It takes effect after restart.
+6. The silent install is off by default: `RdcUsbSilentInstall` on the USB tab. A first install turns it on by itself where Windows already installs USB disks without the wizard, as after Windows 9x QuickInstall. A value that is there is kept, and an update never turns it on: on a PC updated from an earlier version, set it to 1 in the USB Tree (**View > Settings > USB**). Turned on by itself, it uses the `SilentClasses` list that is there: after QuickInstall that is hubs, keyboards, mice and Bulk-Only disks. Turned on by you, it also puts its own list in place, for the same devices; turned off, it sets the value back to 0 and leaves the list. It takes effect after restart.
 7. The takeover box is not offered: a USB 3 controller that another manufacturer's driver runs is left to that driver.
 8. After the uninstall's restart, Windows 98 SE and ME find the USB 3 controller again and open their New Hardware wizard; click Next until Finish (Windows then leaves the controller without a driver), then run the uninstall again each time Setup asks for a restart, until it no longer does; a run refuses until that wizard is finished.
 9. If `SYSTEM.INI` has the line `mouse=*vmd`, which WINUSB can leave behind, Setup puts Windows' own line back: `mouse=*vmouse, msmouse.vxd`. With `*vmd`, Windows 98 stops with a blue screen when a USB mouse is used, and on Me the mouse does not move. Setup changes nothing while WINUSB or another maker's mouse driver is in use. Uninstall keeps Windows' own line.
@@ -298,8 +298,6 @@ Have Disk folder for a USB serial adapter is
 `rdcusrpd.vxd` together. If Windows asks for the serial files after Setup
 has staged them, browse to `USBDRV\98-ME` under the install folder.
 See [USB serial ports](serial-ports.md).
-
-On Windows 95, USB serial ports need rdc-winwdm 1.6 or later. With an earlier version, Setup installs the rest and leaves USB serial as it is.
 
 ### Windows 2000 and 32-bit Windows XP
 

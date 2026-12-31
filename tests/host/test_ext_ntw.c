@@ -1,5 +1,6 @@
 /* Record 0083: NT route glue with a file store and registry fixture. */
 #include "rdcu_nodialog.h"
+#define FX_FILE_MAX 64
 #include "ext_route_fixture.h"
 #include "../installer/rdcu_inst_ntw.h"
 #include "../installer/rdcu_inst_stk.h"
@@ -11,6 +12,9 @@
 #define KEY_QUERY_VALUE 1
 #define KEY_READ 0x20019
 #define ERROR_NO_MORE_ITEMS 259
+#ifndef REG_EXPAND_SZ
+#define REG_EXPAND_SZ 2
+#endif
 #define ERROR_ALREADY_EXISTS 183
 #define GENERIC_READ 0x80000000UL
 #define OPEN_EXISTING 3
@@ -21,8 +25,8 @@
 
 typedef struct FX_KEY { char path[1024]; } FX_KEY;
 typedef struct FX_VAL { HKEY key; char name[128]; DWORD type, n; BYTE data[8192]; } FX_VAL;
-static FX_KEY keys[128]; static int keyCount;
-static FX_VAL vals[512]; static int valCount;
+static FX_KEY keys[2048]; static int keyCount;
+static FX_VAL vals[4096]; static int valCount;
 static char recText[16384], savedRec[16384];
 static char recPath[MAX_PATH + 1], recDir[MAX_PATH + 1];
 static int ntwDeferred, hostScm, watchStart, startWrites;
@@ -52,6 +56,7 @@ static int key_delete_tree(HKEY k, const char *p)
 {
     int i; (void)k;
     if (failKeyDelete == 1 && strstr(p, "\\Drivers\\rdcuaud") != NULL) return 0;
+    if (failKeyDelete == 3 && strstr(p, "\\Drivers\\rdcuser") != NULL) return 0;
     if (failKeyDelete == 2 && strstr(p, "\\RdcUsbSerialPorts") != NULL) return 0;
     for (i = 0; i < keyCount; i++) if (strstr(keys[i].path, p)) keys[i].path[0] = 0;
     return 1;
@@ -218,8 +223,10 @@ static int install_file(const char *src, const char *dir, const char *name, cons
     if (!rec_add(kind, p, *n, h) || !rec_save() || failCopy) return 0;
     fx_add(p, badCopy ? "changed" : h)->size = *n; writes++; return 1;
 }
+static const char *fxPrev = "";
+static int fxCarry;
 static void install_dir(const NTW_RUN *r, char *d, size_t n, char *p, size_t m, int *c)
-{ (void)r; inst_copy(d, "C:\\INSTALL", n); inst_copy(p, "", m); *c = 0; }
+{ (void)r; inst_copy(d, "C:\\INSTALL", n); inst_copy(p, fxPrev, m); *c = fxCarry; }
 static UINT fx_system(char *p, UINT n) { inst_copy(p, "C:\\WIN\\SYSTEM32", n); return strlen(p); }
 #define GetSystemDirectoryA fx_system
 static DWORD fx_module(HANDLE h, char *p, DWORD n)
@@ -1667,6 +1674,315 @@ static void hosted_serial_ports_uninstall(void)
 
 #include "test_inst_net_nt.h"
 
+/* The class driver sets' boxes (design record 0057, section 19). */
+#define SETS_KEY NTI_HOST_KEY "\\Drivers\\"
+static const char *const setNames[INST_SETS] = { "rdcumsc", "rdcuser", "rdcuprn" };
+static const char *const setInfs[INST_SETS] = { "rdcumscw.inf", "rdcuserw.inf", "rdcuprnw.inf" };
+
+static void sets_package(void)
+{
+    static char ctlInf[65536], inf[INST_SETS][65536];
+    char name[32];
+    int i;
+
+    plan_inf("rdcuxhcw.inf", ctlInf, sizeof(ctlInf));
+    fx_pkg("rdcuxhci.sys", "fixture image");
+    for (i = 0; i < INST_SETS; i++) {
+        plan_inf(setInfs[i], inf[i], sizeof(inf[i]));
+        sprintf(name, "%s.sys", setNames[i]);
+        fx_pkg(name, "fixture image");
+    }
+    fx_pkg("rdcuprmn.dll", "fixture image");
+}
+
+/* The saved record as the next Setup finds it in a folder. */
+static void sets_seal(const char *folder)
+{
+    static char whole[2][16384];
+    static int slot;
+    char path[NTI_PATH], tail[80];
+    char *text = whole[slot ^= 1], *p;
+    FX_FILE *f;
+    int n = -1;
+
+    strcpy(text, recText);
+    for (p = text; (p = strchr(p, '\n')) != NULL; p++) n++;
+    CHECK(inst_nt_rec_footer(tail, sizeof(tail), n), "seal the record");
+    strcat(text, tail);
+    CHECK_EQ(inst_nt_rec_whole(text, strlen(text)), n, "the record is whole, by the form older Setups read");
+    sprintf(path, "%s\\" NTI_REC_NAME, folder);
+    f = fx_add(path, "record"); f->bytes = text; f->size = strlen(text);
+}
+
+static int firstImage, firstKey; /* the first record saved names rdcuser's */
+
+/* The parts of an install that touch the sets: 1 done, 0 not whole, -1
+ * refused. */
+static int sets_run(int set, int value)
+{
+    char path[NTI_PATH], hash[65];
+    static const char image[] = "ours";
+    HKEY k;
+    int i, ok = 1;
+
+    memset(&plan, 0, sizeof(plan));
+    memset(run.Sets, 0, sizeof(run.Sets));
+    if (set >= 0) run.Sets[set] = value;
+    run.Yes = 1;
+    output[0] = '\0';
+    if (!plan_make(&run, &plan)) { if (!bootKey) CHECK(0, output); plan_free(&plan); return -1; }
+    plan_say(&plan, 1);
+    CHECK(rec_save(), "the choice is saved first");
+    firstImage = strstr(recText, "\\rdcuser.sys|") != NULL;
+    firstKey = strstr(recText, "Drivers\\rdcuser|") != NULL || strstr(recText, "Drivers\\rdcuser\r") != NULL;
+    inst_sha256((const unsigned char *)image, sizeof(image) - 1, hash);
+    for (i = 0; i < INST_SETS; i++) {
+        CHECK_EQ(plan.In[NTW_SETS + i], plan.Set[i], "a set goes in with its box");
+        if (!plan.In[NTW_SETS + i]) continue;
+        sprintf(path, "%s\\%s.sys", plan.Drv, setNames[i]);
+        fx_add(path, hash)->size = sizeof(image) - 1;
+        CHECK(rec_add(NTI_REC_FILE, path, sizeof(image) - 1, hash), "image");
+        sprintf(path, "%s\\%s", plan.Dir, setInfs[i]);
+        fx_add(path, hash)->size = sizeof(image) - 1;
+        CHECK(rec_add(NTI_REC_INF, path, sizeof(image) - 1, hash), "INF");
+        sprintf(path, SETS_KEY "%s", setNames[i]);
+        CHECK(rec_add(NTI_REC_KEY, path, 0, NULL) && rec_save() && write_driver(&run, plan.D[NTW_SETS + i]), "key");
+        CHECK(key_make(HKEY_LOCAL_MACHINE, path, &k), "the key is there");
+    }
+    for (i = 0; ok && i < INST_SETS; i++)
+        if (plan.SetOut[i]) ok = set_out(&run, &plan, i);
+    plan_free(&plan);
+    sets_seal("C:\\INSTALL");
+    return ok;
+}
+
+static int set_state(int set)
+{
+    char path[NTI_PATH];
+    int n;
+
+    sprintf(path, "C:\\WIN\\SYSTEM32\\drivers\\%s.sys", setNames[set]);
+    n = file_state(path) == NTI_PRESENT;
+    sprintf(path, "C:\\INSTALL\\%s", setInfs[set]);
+    n += file_state(path) == NTI_PRESENT;
+    sprintf(path, SETS_KEY "%s", setNames[set]);
+    return n + (key_there(path) == NTI_PRESENT);
+}
+
+static int set_row(int set)
+{
+    char path[NTI_PATH], sha[65];
+    unsigned long size;
+    int kind;
+
+    CHECK(inst_nt_set_key(inst_set_off_name(set), path, sizeof(path)), "the row's name");
+    return inst_nt_rec_text_find(recText, path, &kind, &size, sha) && kind == NTI_REC_SET;
+}
+
+static void sets_start(void)
+{
+    reset();
+    fxPrev = "C:\\INSTALL";
+    sets_package();
+}
+
+static void class_sets(void)
+{
+    char path[NTI_PATH];
+    HKEY k;
+    int set, i;
+
+    for (set = 0; set < INST_SETS; set++) {
+        sets_start();
+        CHECK_EQ(sets_run(set, 1), 1, "a first install without the set");
+        for (i = 0; i < INST_SETS; i++) CHECK_EQ(set_state(i), i == set ? 0 : 3, "only that set is missing");
+        CHECK(set_row(set) && !set_row((set + 1) % 3), "the record says so");
+        CHECK_EQ(sets_run(-1, 0), 1, "an update");
+        CHECK(set_state(set) == 0 && set_row(set), "an update does not bring it back");
+        CHECK(strstr(output, "unticked: left out") != NULL, "the plan says it is left out");
+        CHECK_EQ(sets_run(set, 2), 1, "ticked later");
+        CHECK(set_state(set) == 3 && !set_row(set), "it is installed, the row is gone");
+        if (set == INST_SET_SER) CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+        CHECK_EQ(sets_run(set, 1), 1, "unticked later");
+        CHECK(set_state(set) == 0 && set_row(set), "it is taken away");
+        CHECK(strstr(output, inst_set_away(set)) != NULL && strstr(output, "taken away") != NULL, "the plan said so");
+        CHECK_EQ(key_there(NTW_SERIAL_PORTS), NTI_ABSENT, "the COM numbers go with serial");
+        for (i = 0; i < INST_SETS; i++) if (i != set) CHECK_EQ(set_state(i), 3, "the others stay");
+        CHECK(!set_entry(recText, &ntwDefs[NTW_SETS + set], path, sizeof(path), 0), "the record names none of it");
+        CHECK_EQ(sets_run(-1, 0), 1, "the next run");
+        CHECK(!plan.SetOut[set], "has nothing to take away");
+    }
+    /* A key that is another's now stays and leaves the record; the file of
+     * ours goes. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, SETS_KEY "rdcuser", &k), "open the key");
+    fx_set(k, "ImagePath", 0, REG_SZ, (const BYTE *)"other\\their.sys", 16);
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 1, "serial left out");
+    CHECK(set_state(INST_SET_SER) == 1 && key_there(SETS_KEY "rdcuser") == NTI_PRESENT, "the changed key stays, our files go");
+    CHECK(!firstKey, "the first record saved does not name it either");
+    CHECK(strstr(recText, "Drivers\\rdcuser|") == NULL && strstr(recText, "Drivers\\rdcuser\r") == NULL,
+          "the uninstall no longer names it");
+    /* The COM table cannot be removed: the key stays, the next run ends it. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+    failKeyDelete = 2;
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 0, "a removal that stops is reported");
+    CHECK(set_state(INST_SET_SER) == 2 && key_there(NTW_SERIAL_PORTS) == NTI_PRESENT, "with the driver's key gone, the files not");
+    failKeyDelete = 0;
+    CHECK_EQ(sets_run(-1, 0), 1, "the next run");
+    CHECK(set_state(INST_SET_SER) == 0 && key_there(NTW_SERIAL_PORTS) == NTI_ABSENT, "takes it away without a switch");
+    /* The driver's key cannot be removed: its COM numbers stay with it. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+    failKeyDelete = 3;
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 0, "a key that cannot be removed is reported");
+    CHECK(set_state(INST_SET_SER) == 3 && key_there(NTW_SERIAL_PORTS) == NTI_PRESENT, "the driver and its COM numbers stay");
+    failKeyDelete = 0;
+    /* A changed key that still names our file keeps it. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, SETS_KEY "rdcumsc", &k), "open the key");
+    fx_set(k, "ImagePath", 0, REG_SZ, (const BYTE *)"\\??\\C:\\WIN\\SYSTEM32\\drivers\\rdcumsc.sys", 40);
+    CHECK_EQ(sets_run(INST_SET_STOR, 1), 1, "storage left out");
+    CHECK_EQ(file_state("C:\\WIN\\SYSTEM32\\drivers\\rdcumsc.sys"), NTI_PRESENT, "the image stays for that key");
+    CHECK(!set_entry(recText, &ntwDefs[NTW_SETS + INST_SET_STOR], path, sizeof(path), 1) &&
+          file_state("C:\\INSTALL\\rdcumscw.inf") == NTI_ABSENT, "and is no entry for the uninstall");
+    /* An install stopped before the key named its image. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    key_delete_tree(HKEY_LOCAL_MACHINE, SETS_KEY "rdcuser");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, SETS_KEY "rdcuser", &k), "the bare key");
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 1, "serial left out");
+    CHECK_EQ(set_state(INST_SET_SER), 0, "the key and the files go");
+    /* The key is gone already, its entry and the table are not. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+    key_delete_tree(HKEY_LOCAL_MACHINE, SETS_KEY "rdcuser");
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 1, "serial left out");
+    CHECK(key_there(NTW_SERIAL_PORTS) == NTI_ABSENT && set_state(INST_SET_SER) == 0, "the COM numbers go by the entry");
+    /* More folders than one in the record: every INF of the set goes. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    for (i = 0; i < 70; i++) {
+        sprintf(path, "C:\\F%d\\%s", i, setInfs[INST_SET_PRN]);
+        CHECK(rec_add(NTI_REC_INF, path, 4, "0000000000000000000000000000000000000000000000000000000000000001"), "an INF of an earlier folder");
+    }
+    sets_seal("C:\\INSTALL");
+    CHECK_EQ(sets_run(INST_SET_PRN, 1), 1, "printer left out");
+    CHECK(!set_entry(recText, &ntwDefs[NTW_SETS + INST_SET_PRN], path, sizeof(path), 1), "no entry of it is left");
+    /* An install stopped after its record: only the row is there. */
+    sets_start();
+    strcpy(recText, NTI_REC_HEAD "\r\n");
+    CHECK(inst_nt_set_key(inst_set_off_name(INST_SET_STOR), path, sizeof(path)) &&
+          inst_nt_rec_set_put(recText, sizeof(recText), path, REG_DWORD, 4, (const BYTE *)"\1\0\0", rec_save_cb, NULL) == 1,
+          "the row alone");
+    sets_seal("C:\\INSTALL");
+    run.Yes = 1;
+    CHECK(run_uninstall(&run) != INST_EXIT_FAILED, "the uninstall");
+    CHECK_EQ(file_state("C:\\INSTALL\\" NTI_REC_NAME), NTI_ABSENT, "takes the record away");
+    /* Files put before a stop, no key yet. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed");
+    inst_nt_rec_text_drop(recText, SETS_KEY "rdcumsc");
+    key_delete_tree(HKEY_LOCAL_MACHINE, SETS_KEY "rdcumsc");
+    sets_seal("C:\\INSTALL");
+    CHECK_EQ(sets_run(INST_SET_STOR, 1), 1, "storage left out after a stopped install");
+    CHECK_EQ(set_state(INST_SET_STOR), 0, "its files go as well");
+    /* Two records (/to): the registered folder's row counts. */
+    sets_start();
+    CHECK_EQ(sets_run(INST_SET_STOR, 1), 1, "storage left out in the old folder");
+    fxCarry = 1;
+    fxPrev = "C:\\OTHER";
+    strcpy(recText, NTI_REC_HEAD "\r\n");
+    sets_seal("C:\\OTHER");
+    CHECK_EQ(sets_run(-1, 0), 1, "back into the old folder");
+    CHECK(set_state(INST_SET_STOR) == 3 && !set_row(INST_SET_STOR), "an old folder's row does not count");
+    fxCarry = 0;
+    /* Serial was taken away after a move to another folder, and another
+     * installer's key of that name came: the first folder's old record does
+     * not make it ours. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed in the first folder");
+    fxCarry = 1;
+    fxPrev = "C:\\OTHER";
+    strcpy(recText, NTI_REC_HEAD "\r\n");
+    CHECK(inst_nt_set_key(inst_set_off_name(INST_SET_SER), path, sizeof(path)) &&
+          inst_nt_rec_set_put(recText, sizeof(recText), path, REG_DWORD, 4, (const BYTE *)"\1\0\0", rec_save_cb, NULL) == 1,
+          "the second folder's row");
+    sets_seal("C:\\OTHER");
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "its COM numbers");
+    CHECK_EQ(sets_run(-1, 0), 1, "back into the first folder");
+    CHECK(key_there(SETS_KEY "rdcuser") == NTI_PRESENT && key_there(NTW_SERIAL_PORTS) == NTI_PRESENT &&
+          file_state("C:\\WIN\\SYSTEM32\\drivers\\rdcuser.sys") == NTI_PRESENT, "the other installer's driver stays whole");
+    CHECK(!set_entry(recText, &ntwDefs[NTW_SETS + INST_SET_SER], path, sizeof(path), 0), "and is in no record");
+    /* The same with the second folder's record lost. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed in the first folder");
+    fxCarry = 1;
+    fxPrev = "C:\\LOST";
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 1, "back into the first folder, serial left out");
+    CHECK(key_there(SETS_KEY "rdcuser") == NTI_PRESENT && key_there(NTW_SERIAL_PORTS) == NTI_PRESENT, "a key without proof stays");
+    fxCarry = 0;
+    /* The second folder's install was uninstalled: no folder is registered,
+     * the first one's record is still there. */
+    sets_start();
+    CHECK_EQ(sets_run(-1, 0), 1, "everything installed in the first folder");
+    CHECK_EQ(sets_run(-1, 0), 1, "twice");
+    CHECK(firstImage && firstKey, "the record names the image and the key");
+    fxPrev = "";
+    CHECK(key_make(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS, &k), "COM numbers");
+    CHECK_EQ(sets_run(INST_SET_SER, 1), 1, "back into the first folder, serial left out");
+    CHECK(key_there(SETS_KEY "rdcuser") == NTI_PRESENT && key_there(NTW_SERIAL_PORTS) == NTI_PRESENT &&
+          file_state("C:\\WIN\\SYSTEM32\\drivers\\rdcuser.sys") == NTI_PRESENT, "another installer's driver stays whole");
+    CHECK(firstImage == 0, "the first record saved does not name its image");
+    fxPrev = "C:\\INSTALL";
+    /* Installed from the RDC driver disk. */
+    sets_start();
+    bootKey = 1;
+    CHECK_EQ(sets_run(INST_SET_STOR, 1), -1, "storage cannot be left out where Windows may start through it");
+    CHECK(strstr(output, "RDC USB driver disk") != NULL, "and Setup says why");
+    CHECK_EQ(sets_run(-1, 0), 1, "the install without the switch");
+    CHECK(set_state(INST_SET_STOR) == 3 && strstr(output, "Always installed here") != NULL, "puts it in and says so");
+    fxPrev = "";
+    reset();
+}
+
+/* The page's boxes, each its own switch. */
+static void class_set_boxes(void)
+{
+    int selected[NTW_CHOICES];
+    int set, i;
+
+    for (set = 0; set < INST_SETS; set++) {
+        reset();
+        sets_package();
+        window_begin(0);
+        CHECK_EQ(inst_ntwf_read(&window), -1, "the plan is held");
+        for (i = 0; i < INST_SETS; i++)
+            CHECK(window.Choices.Offered[NTW_C_SETS + i] && window.Choices.On[NTW_C_SETS + i], "a box, ticked");
+        memcpy(selected, window.Choices.On, sizeof(selected));
+        selected[NTW_C_SETS + set] = 0;
+        CHECK_EQ(inst_ntwf_plan(&window, selected), -1, "a box cleared");
+        for (i = 0; i < INST_SETS; i++) CHECK_EQ(window.Choices.On[NTW_C_SETS + i], i != set, "that box alone");
+        CHECK(!window.Run.Audio && !window.Run.NoAudio, "sound is not touched");
+        selected[NTW_C_SETS + set] = 1;
+        CHECK_EQ(inst_ntwf_plan(&window, selected), -1, "and ticked again");
+        CHECK(window.Choices.On[NTW_C_SETS + set], "it is on");
+        inst_ntwf_end(&window);
+    }
+    reset(); bootKey = 1; sets_package(); window_begin(0);
+    CHECK_EQ(inst_ntwf_read(&window), -1, "a system from the driver disk");
+    CHECK(!window.Choices.Offered[NTW_C_SETS + INST_SET_STOR] && window.Choices.On[NTW_C_SETS + INST_SET_STOR],
+          "has no storage box, storage goes in");
+    inst_ntwf_end(&window);
+    reset();
+}
+
 int main(void)
 {
     static NTW_FRONT front = { fx_out, fx_out, ask, NULL, NULL };
@@ -1695,5 +2011,7 @@ int main(void)
     window_install();
     window_uninstall();
     console_routes();
+    class_sets();
+    class_set_boxes();
     printf("test_ext_ntw: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

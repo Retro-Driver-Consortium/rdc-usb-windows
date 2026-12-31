@@ -567,7 +567,8 @@ def evaluate(rec):
 
 TREE_TAB = 'USB 2.0 and 1.1 (rdcuehci)'
 TREE_ROWS = ('RdcUsbForceBulkOnly', 'RdcUsbBulkOnlyOwnId', 'RdcUsbVendorConfig', 'RdcUsbUsb3Hubs',
-             'RdcUsbHubMultiTt', 'RdcUsbDisableControllers', 'RdcUsbOhciOutPackets', 'RdcUsbInterruptMode')
+             'RdcUsbHubMultiTt', 'RdcUsbIsoBeforeInterrupt', 'RdcUsbDisableControllers', 'RdcUsbOhciOutPackets',
+             'RdcUsbInterruptMode')
 # RdcUsbLogVerbosity is the tab's row too, but out of the list (TRS_VIEW_OUT): the Logging level window sets it.
 
 

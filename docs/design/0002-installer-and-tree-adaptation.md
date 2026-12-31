@@ -645,7 +645,7 @@ The three parts are read apart because NUSB's own uninstall removes one and leav
 
 **The rule**, in this order:
 
-1. **Cleanly absent**: every file of the table as 98 SE alone has it, no storage device on NUSB's drivers or on another's, no EHCI controller on `usbehci`, no filter naming a missing file, no failed read. A storage device with no driver does not change it; neither does the clue.
+1. **Cleanly absent**: every file of the table as 98 SE alone has it, no storage device on NUSB's drivers or on another's, no EHCI controller on `usbehci`, no filter naming a missing file, no failed read. A storage device with no driver does not change it; neither does the clue, a device on this project's storage driver by the text of its INF, or a present file that 98 itself has (its four USB 1.1 drivers and `NTMAP.SYS`) in bytes of no profile (issue 0126).
 2. **Supported and coherent**: for one profile, every file of all three parts as that profile has it (for 3.3 the USB 1.1 part as 98 SE has it), no two copies of an INF that differ, no storage device on another driver, none on this project's driver unless its record says so, no filter naming a missing file, no failed read.
 3. **Unknown or inconsistent**: everything else, with a list of items, at most twelve shown and the rest counted: per file what differs from the nearest profile ("not there", "there, and not expected", "another NUSB's or Windows 98's own", "not a file of NUSB 3.3 or 3.6", "its copies differ", "could not be read"), then the bindings, filters and failed reads. The nearest profile is the one whose storage part is whole, else whose USB 2.0 part is, else whose `usbstor.inf` or `usb2.inf` is there.
    - Within it, **what NUSB's own uninstall leaves** is recognised and named as one item instead of five: a profile's storage part whole, every file of its USB 2.0 part gone, its USB 1.1 part as the profile has it. Its outcome stays "unknown or inconsistent" until Q16 is answered.
@@ -2359,6 +2359,9 @@ withdraws the former DevicePath entry and owned pair. RDCUHD.LST
 records Have Disk paths and SHA-256 hashes separately from the staging
 journal. Only matching bytes are owned. An unlisted file, a file whose
 bytes changed, and any incidental PNF alongside a manual INF are kept.
+One exception (issue 0133): a serial INF with the exact bytes of a
+release from 0.1.2.0 to 0.1.9.0 is replaced, listed or not, since an
+update could leave it without a list.
 A name-only entry supplies no byte ownership. During recovery, a staged
 file still present in the work directory proves it was never published.
 NT uses its existing
@@ -2565,7 +2568,8 @@ Every sentence the code of sets 7 and 8 could show when this wording was submitt
 | Storage row, one line, absent | `No USB storage driver found; this package has none yet.` |
 | Storage row, one line, absent, once the driver is carried | `No USB storage driver found; the RDC one will be installed.` |
 | Storage row, one line, after NUSB's uninstall (the fourth outcome, and the same files with a binding out of order) | `NUSB %s's storage left by its uninstall: left as it is.` |
-| Storage row, one line, unknown | `An incomplete or mixed USB storage install: left as it is.` |
+| Storage row, one line, unknown | `Unknown USB storage files found: the RDC one is not installed.` |
+| Storage row and note, this project's driver found and to be updated | `The RDC USB storage driver is here; it will be updated.` |
 | Storage note (Summary, console), coherent | `NUSB %s is installed and complete. Its storage drivers keep serving USB drives; nothing of NUSB is changed.` |
 | Storage note, coherent, once the driver is carried | `NUSB %s is installed and complete. It will be used. Tick to move your USB drives to the RDC storage driver instead.` |
 | Storage note, absent | `No USB storage driver was found. This package has none yet, so USB drives need one from elsewhere.` |
@@ -2573,9 +2577,8 @@ Every sentence the code of sets 7 and 8 could show when this wording was submitt
 | Storage note, left by NUSB's uninstall (roadmap question 68) | `NUSB %s's storage drivers are installed and complete; NUSB's own uninstall removed its USB 2.0 drivers. They keep serving USB drives; nothing of NUSB is changed.` |
 | Storage note, left by NUSB's uninstall, once the driver is carried | `NUSB %s's storage drivers are installed and complete; NUSB's own uninstall removed its USB 2.0 drivers. They will be used. Tick to move your USB drives to the RDC storage driver instead.` |
 | Storage note, left by NUSB's uninstall, the controllers (after either form, where there are any) | ` %d USB 2.0 controller(s) still set to USBEHCI.SYS, which is not there: not working, left as they are.` |
-| Storage note, unknown | `An incomplete or mixed USB storage installation was found. It is left as it is. Found: ` then the items, `; ` between them, then `.` |
+| Storage note, unknown | `Setup cannot tell whose USB storage driver this is. It is left as it is, and the RDC storage driver is not installed. Found: ` then the items, `; ` between them, then `.` |
 | Storage note, unknown, more items than twelve | `; and %d more (see the log)` |
-| Storage note, unknown, once the driver is carried | ` Confirm this list to be offered the RDC storage driver.` |
 | Item, what NUSB's uninstall leaves | `NUSB %s's storage part without its USB 2.0 part, as NUSB's own uninstall leaves it` |
 | Item, the controllers after it | `%d USB 2.0 controller(s) still set to USBEHCI.SYS, which is not there` |
 | Item, a file (the name before the colon) | `%s: not there`; `%s: there, and not expected`; `%s: another NUSB's or Windows 98's own`; `%s: not a file of NUSB 3.3 or 3.6`; `%s: its copies differ`; `%s: could not be read` |

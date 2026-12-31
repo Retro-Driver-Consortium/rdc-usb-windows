@@ -301,13 +301,12 @@ static void cat(char *buf, size_t cap, const char *const *parts)
     buf[n] = '\0';
 }
 
-/* The folder of rdc-winwdm's release archive whose SETUP.EXE serves kind:
- * NT3 on NT 3.1 to 3.51 (Program Manager), DESKTOP on Windows 95 and NT 4.0
- * (Explorer), as rdc-winwdm's README.md names them. */
-static const char *setup_folder(int kind)
-{
-    return kind == WWDM_SYS_NT3 ? "NT3" : "DESKTOP";
-}
+/* Where rdc-winwdm is found. Its release has one SETUP.EXE at the top that
+ * starts the right Setup on every system, from 1.5 on. */
+#define WWDM_FROM " (from the releases of " \
+    "github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of " \
+    "the unzipped folder), restart Windows, then run this Setup again. " \
+    "Nothing has been changed."
 
 void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
                     size_t cap)
@@ -369,18 +368,35 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
         why = " is not there";
         break;
     }
-    parts[0] = "This Windows needs rdc-winwdm, installed first, and it was "
-               "not found: ";
+    parts[0] = kind == WWDM_SYS_95
+               ? "This Windows needs rdc-winwdm " WWDM_95_NEEDED " or later, "
+                 "installed first, and it was not found: "
+               : "This Windows needs rdc-winwdm, installed first, and it was "
+                 "not found: ";
     parts[1] = pre;
     parts[2] = w;
     parts[3] = why;
-    parts[4] = ". Install rdc-winwdm first (from the releases of "
-               "github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE in "
-               "its ";
-    parts[5] = setup_folder(kind);
-    parts[6] = " folder), restart Windows, then run this Setup again. "
-               "Nothing has been changed.";
-    parts[7] = NULL;
+    parts[4] = ". Install rdc-winwdm first" WWDM_FROM;
+    parts[5] = NULL;
+    cat(out, cap, parts);
+}
+
+void inst_wwdm_old_text(const char *text, char *out, size_t cap)
+{
+    const char *parts[7];
+    int read = inst_wwdm_version_from(text, 0UL, 0UL);
+
+    if (cap == 0) {
+        return;
+    }
+    out[0] = '\0';
+    parts[0] = "This Windows needs rdc-winwdm " WWDM_95_NEEDED " or later, ";
+    parts[1] = read ? "and version " : "and the version installed could not "
+                                       "be read";
+    parts[2] = read ? text : "";
+    parts[3] = read ? " is installed" : "";
+    parts[4] = ". Install the newer rdc-winwdm first" WWDM_FROM;
+    parts[5] = NULL;
     cat(out, cap, parts);
 }
 

@@ -87,7 +87,7 @@ On systems that use the NDIS 5 or NDIS 6 miniport (Windows 98 first edition thro
 
 USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0 through its own NDIS. USB4 and Thunderbolt networking does not work on Windows 95.
 
-On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. See the adapter installation and removal steps for [Windows NT 3.1 to 4.0](install-winwdm.md#usb4-networking-on-windows-nt). Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart.
+On Windows NT 3.5 to 4.0, restart Windows after stopping the USB4 network adapter or adding it again. See the adapter installation and removal steps for [Windows NT 3.1 to 4.0](install-winwdm.md#usb4-networking-on-windows-nt). Before you install a newer rdc-winwdm over 1.4 or earlier, remove the old one with its own uninstaller and restart. A newer one installs over 1.5 or later.
 
 Windows 95 uses rdcun95.sys. Windows NT 3.1 uses rdcun31.sys, and
 Windows NT 3.5 to 4.0 uses rdcunet.sys. Windows 98 first edition to 7

@@ -34,6 +34,7 @@
 #   KeReleaseInterruptSpinLock IoForwardIrpSynchronously
 #   IoSetCompletionRoutineEx IoCsqInitialize IoCsqInsertIrp
 #   IoCsqRemoveNextIrp
+# MmGetPhysicalAddress is a row here since design record 0271, section 3.1.
 #
 # MODULE!SYMBOL   FLAVOURS   notes
 
@@ -56,6 +57,7 @@ ntoskrnl.exe!KeInitializeDpc               all      w2k-export; win98-precedent 
 ntoskrnl.exe!KeInsertQueueDpc              all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!KeInsertQueueDpc, hint 7C) (+10 other 98 SE)
 ntoskrnl.exe!IoConnectInterrupt            all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoConnectInterrupt, hint 37) (+6 other 98 SE); ntkern-name
 ntoskrnl.exe!IoDisconnectInterrupt         all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!IoDisconnectInterrupt, hint 40) (+6 other 98 SE); ntkern-name
+ntoskrnl.exe!MmGetPhysicalAddress          all      w2k-export; 98 FE: ntkern.vxd, as rdcuehci.sys's row; the register window's mapping held to its address (rdcumap.h; design record 0271, section 3.1)
 ntoskrnl.exe!MmMapIoSpace                  all      w2k-export; win98-precedent uhcd.sys 4.10.2222 (NTOSKRNL.EXE!MmMapIoSpace, hint 9C) (+7 other 98 SE); ntkern-name
 ntoskrnl.exe!MmUnmapIoSpace                all      w2k-export; win98-precedent acpi.sys 4.10.2222 (NTOSKRNL.EXE!MmUnmapIoSpace, hint A6) (+5 other 98 SE); ntkern-name
 ntoskrnl.exe!READ_REGISTER_ULONG           all      w2k-export; win98-precedent openhci.sys 4.10.2222 (NTOSKRNL.EXE!READ_REGISTER_ULONG, hint C0) (+3 other 98 SE); ntkern-name

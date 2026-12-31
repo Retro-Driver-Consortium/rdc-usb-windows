@@ -979,6 +979,7 @@ int inst_inf_is_ours(const char *text)
 int inst_inf_is_ours_9x_sweep(const char *text)
 {
     return inst_inf_is_ours(text) ||
+           inst_inf_rdc_driver(text, "NTMPDriver", "rdcumsc.sys") ||
            inst_inf_rdc_driver(text, "PortDriver", "rdcuasio.pdr") ||
            inst_inf_rdc_driver(text, "PortDriver", "rdcumsio.pdr");
 }
@@ -3600,12 +3601,23 @@ int inst_value_older_apply(int apply, const INST_ENV *env)
          * (design record 0066, section 11). */
         return env != NULL;
     default:
-        /* The 2000-and-later rows (the message-signalled interrupt rows and
-         * RdcUsbIntelNoRouteIrq), the 98 SE and ME and 2000-and-later
-         * connection-manager rows, and the mark service's: not read on the
-         * older systems. */
+        /* The 2000-and-later rows (RdcUsbIntelNoRouteIrq and, but for
+         * inst_mode4_nt_row's two, the message-signalled interrupt rows),
+         * the 98 SE and ME and 2000-and-later connection-manager rows, and
+         * the mark service's: not read on the older systems. */
         return 0;
     }
+}
+
+/* 1 on NT 3.1 to 4.0 for the two rows beside RdcUsbInterruptMode 4 that the
+ * driver goes by there: where the interrupt comes from and its IRQ. The
+ * sharing row is ignored and the inputs above 23 are not supported there
+ * (design record 0009, section 13; docs/using/settings.md). */
+static int inst_mode4_nt_row(const INST_VALUE *v, const INST_ENV *env)
+{
+    return env != NULL && env->Nt && inst_env_older(env) &&
+           (inst_eq(v->Name, "RdcUsbMsiStrategy") ||
+            inst_eq(v->Name, "RdcUsbMsiIsaIrq"));
 }
 
 const char *inst_value_only(int index)
@@ -3671,6 +3683,19 @@ int inst_psw_propose(int listedNew, int mwState, int scanOk,
 {
     return listedNew && mwState == 0 &&
            inst_keepbot_seed_all(scanOk, all, n);
+}
+
+int inst_silent_disk_entry(const unsigned char *data, size_t bytes)
+{
+    return data != NULL && bytes == 4 && (data[0] & 0x80) != 0 &&
+           data[1] == 0x08 && ((data[0] & 0x01) == 0 || data[2] == 0x06) &&
+           ((data[0] & 0x02) == 0 || data[3] == 0x50);
+}
+
+int inst_silent_propose(int nt, int listDisk, int installed, int mwState,
+                        int keysNone)
+{
+    return !nt && listDisk && !installed && mwState == 0 && keysNone;
 }
 
 int inst_psw_counts_nt(int listed, int ourService, int ok, int pending)
@@ -3754,12 +3779,12 @@ int inst_value_allowed(int index, const INST_ENV *env, INST_U32 v)
         return 0;
     }
     /* Task 19.4 (design record 0057, section 14): on the older systems the
-     * drivers read rdcuxhci's rows (its message-signalled interrupt rows
-     * alone are 2000-and-later in the driver) and, on NT 3.1 to 4.0, the
-     * connection manager's; a value of another part, or a 2000-and-later or
+     * drivers read rdcuxhci's rows (of its message-signalled interrupt rows
+     * two, on NT) and, on NT 3.1 to 4.0, the connection manager's; a value of another part, or a 2000-and-later or
      * 98 SE and ME row, is not read there and /set refuses it. */
     if (inst_env_older(env) &&
-        !inst_value_older_apply(instValues[index].Apply, env)) {
+        !inst_value_older_apply(instValues[index].Apply, env) &&
+        !inst_mode4_nt_row(&instValues[index], env)) {
         return 0;
     }
     if (instValues[index].Kind == INST_VK_TEXT) {
@@ -3812,9 +3837,11 @@ INST_U32 inst_value_hi(int index, const INST_ENV *env)
     if (index < 0 || index >= instValueCount) {
         return 0;
     }
-    if (env != NULL && env->Arch == INST_ARCH_AMD64 &&
-        inst_eq(instValues[index].Name, "RdcUsbMsiIsaIrq")) {
-        return 23UL;    /* the amd64 image offers the ISA IRQs alone */
+    if (env != NULL && inst_eq(instValues[index].Name, "RdcUsbMsiIsaIrq") &&
+        (env->Arch == INST_ARCH_AMD64 ||
+         inst_mode4_nt_row(&instValues[index], env))) {
+        return 23UL;    /* the ISA IRQs alone: the amd64 image, and NT 3.1
+                         * to 4.0, which have no upper input pool */
     }
     return instValues[index].Hi;
 }
@@ -3942,7 +3969,8 @@ INST_U32 inst_def_set_mask(const INST_VALUE *v, const INST_ENV *env)
     if (v->Apply == INST_APPLY_NT_CM && !env->Nt) {
         return 0;   /* read by the driver on 2000 to 10 alone */
     }
-    if ((v->Apply == INST_APPLY_NT5_XHCI && !inst_nt5(env)) ||
+    if ((v->Apply == INST_APPLY_NT5_XHCI && !inst_nt5(env) &&
+         !inst_mode4_nt_row(v, env)) ||
         (v->Apply == INST_APPLY_NT5X86_XHCI && !inst_nt5_x86(env)) ||
         (v->Apply == INST_APPLY_NOROUTE && !inst_nt5(env))) {
         return 0;   /* task 49.38's 2000-and-XP rows */
@@ -3958,8 +3986,8 @@ INST_U32 inst_def_set_mask(const INST_VALUE *v, const INST_ENV *env)
         mask &= ~0x8UL;
     }
     if (inst_eq(v->Name, "RdcUsbInterruptMode") &&
-        !(env->Nt && env->Major == 5)) {
-        mask &= ~0x10UL;    /* mode 4: 2000 to XP x64 alone */
+        !(inst_nt5(env) || (env->Nt && inst_env_older(env)))) {
+        mask &= ~0x10UL;    /* mode 4: NT 3.1 to XP x64 alone */
     }
     if (inst_eq(v->Name, "RdcUsbCmRingInterrupt") && !env->Nt) {
         mask &= ~0x4UL;     /* 2: 2000 and later (98 SE and ME poll) */
@@ -4173,7 +4201,8 @@ int inst_settings_list(const char *find, const INST_ENV *env, INST_MW_READ rd,
         }
         /* Task 19.4: on the older systems the listing holds only the values
          * the drivers read there (design record 0057, section 14). */
-        if (inst_env_older(env) && !inst_value_older_apply(v->Apply, env)) {
+        if (inst_env_older(env) && !inst_value_older_apply(v->Apply, env) &&
+            !inst_mode4_nt_row(v, env)) {
             continue;
         }
         n++;
@@ -4433,6 +4462,79 @@ static int driver_choice(const char *a, INST_OPTS *opts)
     }
     opts->Choice[opts->ChoiceCount++] = c;
     return 1;
+}
+
+static const struct {
+    const char *Label;
+    const char *Switches;
+    const char *Off;
+    const char *Id;
+    const char *Away;
+} instSets[INST_SETS] = {
+    { "USB Mass Storage drivers", "/storage or /nostorage",
+      "RdcUsbNoStorage", "rdcumsc",
+      "Its driver is removed: unplug USB drives first." },
+    { "USB serial ports (rdcuser)", "/drv:rdcuser or /nodrv:rdcuser",
+      "RdcUsbNoSerial", "rdcuser",
+      "Its driver is removed: close programs that use its COM ports first." },
+    { "USB printer (rdcuprn)", "/drv:rdcuprn or /nodrv:rdcuprn",
+      "RdcUsbNoPrinter", "rdcuprn",
+      "Its driver is removed: let printing finish first." }
+};
+
+const char *inst_set_label(int set)
+{
+    return set >= 0 && set < INST_SETS ? instSets[set].Label : "";
+}
+
+const char *inst_set_box(int set)
+{
+    return set == INST_SET_STOR ? inst_page_text(INST_PT_STOR_OLD) :
+                                  inst_set_label(set);
+}
+
+const char *inst_set_switches(int set)
+{
+    return set >= 0 && set < INST_SETS ? instSets[set].Switches : "";
+}
+
+const char *inst_set_off_name(int set)
+{
+    return set >= 0 && set < INST_SETS ? instSets[set].Off : "";
+}
+
+const char *inst_set_away(int set)
+{
+    return set >= 0 && set < INST_SETS ? instSets[set].Away : "";
+}
+
+int inst_set_off_any(const char *name)
+{
+    int i;
+
+    for (i = 0; name != NULL && i < INST_SETS; i++) {
+        if (inst_eq(name, instSets[i].Off)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int inst_set_switch(const INST_OPTS *o, int set)
+{
+    int v = -1;
+    int i;
+
+    for (i = 0; set >= 0 && set < INST_SETS && i < o->ChoiceCount; i++) {
+        const char *id = o->Choice[i].Id;
+
+        if (inst_eq(id, instSets[set].Id)) {
+            v = o->Choice[i].Tick != 0;
+        } else if (id[0] == '-' && inst_eq(id + 1, instSets[set].Id)) {
+            v = 0;              /* /drv:-ID, the other form of /nodrv:ID */
+        }
+    }
+    return v;
 }
 
 const char *const inst_boot_systems[INST_BOOT_SYSTEMS] = {
@@ -8232,6 +8334,22 @@ int inst_uas_unit_id(const char *id)
     return id != NULL && inst_starts(id, "RDCUUAS\\");
 }
 
+int inst_stor_unit_id(const char *id)
+{
+    return id != NULL && inst_starts(id, "RDCUMS\\");
+}
+
+int inst_remove_rank_9x(const char *id, const char *service)
+{
+    if (service != NULL && inst_eq(service, "rdcumsc")) {
+        return 0;
+    }
+    if (service != NULL && inst_eq(service, "rdcuser")) {
+        return 1;
+    }
+    return inst_remove_rank(id, service, 0);
+}
+
 /* ======================================================================== */
 /* The console (owner)                                                       */
 /* ======================================================================== */
@@ -9879,6 +9997,8 @@ const INST_PAGE_TEXT instPageTexts[] = {
       272, 16 },
     { INST_PT_STOR, "USB Mass Storage drivers",
       284, 10 },
+    { INST_PT_STOR_OLD, "USB Mass Storage drivers (including UAS)",
+      284, 10 },
     { INST_PT_STOR_T,
       "NUSB storage found. Setup keeps it. Tick to also install RDC's.",
       272, 16 },
@@ -10031,8 +10151,9 @@ const INST_PAGE_TEXT instPageTexts[] = {
       "alternative connections like PS/2 before you continue.",
       284, 50 },
     { INST_PT_UN_AGREE,
-      "I have a keyboard/mouse that does not use this driver, or accept "
-      "that USB ones will stop working.",
+      /* One line: a check box of NT 3.51 does not wrap (issue 0119) */
+      "I have a keyboard/mouse not on this driver, or accept that USB ones "
+      "will stop.",
       270, 20 },
     { INST_PT_UN_SUMMARY,
       "Nothing has been changed yet. Click Remove to remove all of this "
@@ -10180,7 +10301,8 @@ static const char *const instPrnmonShipped[] = {
     "2e69584739b7172e8bfe337c35a9b159a0395b2cfa3dda9772e9bd6fe626ab04",
     "fe9caf6d3e7079aee94c417c4857997bbc30072d8d70aa3386ba594cf4a294a1",
     "56a86186d86d68f678bbc8e4c4483d23deba6b422cc533d9bada8d3edcfb2a76",
-    "8b23718fbbd26f4cde3f0257cfc9b240e497a154a8646ec2970e7e2d8a07c166"
+    "8b23718fbbd26f4cde3f0257cfc9b240e497a154a8646ec2970e7e2d8a07c166",
+    "8e23637e9269a762263ce282b55d34504b6857d68c04db9c4ad00edc77078595"
 };
 
 int inst_prnmon_shipped(const char *hash)

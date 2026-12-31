@@ -301,6 +301,10 @@ typedef struct NUSB_DEVIN {
                                device is asked for; Id is kept to the end */
 } NUSB_DEVIN;
 
+/* The driver file this project's INF sets for a device of the role: the USB
+ * device's NTMPDriver or the unit's PortDriver; NULL for another role. */
+const char *inst_nusb_rdc_file(int role);
+
 /* What the engine gives the reading: its device list and its readers, each
  * answering NUSB_RD_*. Nothing here calls Windows. */
 #define NUSB_VALUE_CHARS    260
@@ -319,8 +323,9 @@ typedef struct NUSB_REG {
                   size_t cap, size_t *bytes);
     /* The id of the devnode's parent, 1, or 0 when it cannot be read. */
     int (*Parent)(void *ctx, const char *id, char *buf, size_t cap);
-    /* Read a renamed UAS INF and verify its provider and driver entry. */
-    int (*UasInf)(void *ctx, const char *name, int role);
+    /* 1 when the INF of that file name in INF or INF\OTHER is this
+     * project's for the role (inst_nusb_rdc_file), by its text. */
+    int (*RdcInf)(void *ctx, const char *name, int role);
     void *(*Alloc)(size_t n);   /* zeroed memory, NULL none            */
     void (*Free)(void *p);
     void (*Log)(void *ctx, const char *line);
@@ -369,6 +374,7 @@ typedef struct NUSB_RESULT {
     int EhciLeft;           /* with Uninstalled: the EHCI controllers
                                still set to USBEHCI.SYS, which is not
                                there (said, never repaired)             */
+    int Ours;               /* a drive here is on this project's driver */
     int StorByNusb;         /* NUSB's storage drivers serve a device    */
     int ItemCount;          /* the unexplained items, for the list the
                                user confirms                            */

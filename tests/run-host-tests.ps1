@@ -357,7 +357,7 @@ $suites = @(
     @{ Name = "test_trdiag"; Src = "test_trdiag.c ..\tree\rdcu_tr_diag.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_trrst"; Src = "test_trrst.c ..\tree\rdcu_tr_rst.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_pci.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_query.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_trlog"; Src = "test_trlog.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_query.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_trlgx"; Src = "test_trlgx.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_trlgx"; Src = "/I..\wdm test_trlgx.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_trpci"; Src = "test_trpci.c ..\tree\rdcu_tr_pci.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qpci.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_tracpi"; Src = "/I..\include test_tracpi.c ..\tree\rdcu_tr_acpi.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qacpi.c ..\wdm\rdcu_acpi.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_trnet"; Src = "test_trnet.c ..\tree\rdcu_tr_net.c ..\tree\rdcu_tr_core.c ..\include\cm\rdcu_cm_qnet.c ..\installer\rdcu_inst_core.c ..\wdm\rdcu_mark_core.c" },
@@ -410,7 +410,7 @@ $suites = @(
     @{ Name = "test_fnj"; Src = "/Ifakewin test_fnj.c" },
     @{ Name = "test_fnplan"; Src = "test_fnplan.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_cls"; Src = "test_cls.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
+    @{ Name = "test_ext_eng"; Src = "test_ext_eng.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_upg.c ..\installer\rdcu_inst_x98.c ..\installer\rdcu_inst_parts.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nusb.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_una.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_jrn.c ..\installer\rdcu_inst_vid.c ..\installer\rdcu_inst_pdr.c" },
     @{ Name = "test_ext_cut"; Src = "test_ext_cut.c ..\installer\rdcu_inst_cls.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c"; WindowsHeaders = $true },
     @{ Name = "test_ext_ntw"; Src = "test_ext_ntw.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_ext_w95w"; Src = "test_ext_w95w.c ..\installer\rdcu_inst_wwdm.c ..\installer\rdcu_inst_ext.c ..\installer\rdcu_inst_nt.c ..\installer\rdcu_inst_w95.c ..\installer\rdcu_inst_stk.c ..\installer\rdcu_inst_core.c" },
@@ -429,6 +429,7 @@ $suites = @(
     @{ Name = "test_plat"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_plat.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platp"; Src = "/DRDCU_PLAT_HOST /I..\wdm test_platp.c ..\wdm\rdcuplat.c"; Amd64 = $true },
     @{ Name = "test_platctl"; Src = "test_platctl.c" },
+    @{ Name = "test_map"; Src = "/I..\wdm test_map.c"; Amd64 = $true },
     @{ Name = "test_hcdmap"; Src = "/I..\include test_hcdmap.c ..\wdm\rdcu_wsvc_pure.c" },
     @{ Name = "test_hcddrain"; Src = "/I..\coreinc /I..\include test_hcddrain.c" },
     @{ Name = "test_platxhci"; Src = "test_platxhci.c" },
@@ -436,8 +437,8 @@ $suites = @(
     @{ Name = "test_xhci_imod"; Src = "test_xhci_imod.c" },
     @{ Name = "test_xhci_keepbot"; Src = "/I..\coreinc /I..\corebot test_xhci_keepbot.c ..\corebot\xhci_bot.c" },
     @{ Name = "test_xhci_suspbridge"; Src = "/I. /I..\include test_xhci_suspbridge.c ..\include\xhci_susp.c ..\include\xhci_func.c"; Amd64 = $true },
-    @{ Name = "test_xhci_start"; Src = "/I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
-    @{ Name = "test_xhci_start_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_xhci_start"; Src = "/I..\wdm /I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\wdm\rdcu_s5hb.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
+    @{ Name = "test_xhci_start_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /I..\wdm /I..\coreinc /I..\include /I..\tree test_xhci_start.c ..\wdm\rdcu_s5hb.c ..\tree\rdcu_tr_lgx.c ..\tree\rdcu_tr_log.c ..\tree\rdcu_tr_core.c ..\installer\rdcu_inst_core.c" },
     @{ Name = "test_xhci_work"; Src = "/DTEST_BOUNCE_LIFECYCLE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64 = $true },
     @{ Name = "test_xhci_work_free"; Src = "/DXHCI_WORK_FREE /DTEST_BOUNCE_LIFECYCLE /I. /I..\wdm /I..\coreinc /I..\include test_xhci_work.c ..\wdm\rdcu_wsvc_pure.c"; Amd64Only = $true },
     @{ Name = "test_xhci_fdo_work"; Src = "/I. /I..\coreinc test_xhci_fdo_work.c"; Amd64 = $true },
@@ -460,6 +461,7 @@ $suites = @(
     @{ Name = "test_n5_vmm"; WindowsHeaders = $true; Optimize = $true; Src = "/Oy- /Inative test_n5_vmm.c" },
     @{ Name = "test_n5_open"; Src = "/DXHCI_FLAVOUR_RELEASE /DNDIS50_MINIPORT /UXHCI_HOST_TEST /I.\fakentddk /I..\include test_n5_open.c ..\wdm\net\rdcu_net_upq.c ..\include\cm\net_frame.c" },
     @{ Name = "test_n5_open_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /DNDIS50_MINIPORT /UXHCI_HOST_TEST /I.\fakentddk /I..\include test_n5_open.c ..\wdm\net\rdcu_net_upq.c ..\include\cm\net_frame.c" },
+    @{ Name = "test_n5_fepnp"; Src = "/DXHCI_FLAVOUR_RELEASE /DNDIS50_MINIPORT /UXHCI_HOST_TEST /I.\fakentddk /I..\include test_n5_fepnp.c" },
     @{ Name = "test_cmif"; Src = "/UXHCI_HOST_TEST /DNDIS50_MINIPORT /DXHCI_FLAVOUR_RELEASE /I.\fakentddk /I..\include test_cmif.c ..\wdm\net\rdcu_net_cmif.c" },
     @{ Name = "test_cmif_qemu"; Src = "/UXHCI_HOST_TEST /DNDIS50_MINIPORT /DXHCI_FLAVOUR_QEMU /I.\fakentddk /I..\include test_cmif.c ..\wdm\net\rdcu_net_cmif.c" },
     @{ Name = "test_n31mac"; Src = "/I..\include /I..\include\cm /I..\wdm /I..\wdm\net\ndisn test_n31mac.c ..\wdm\net\ndisn\rdcu_31_image.c" },
@@ -467,6 +469,7 @@ $suites = @(
     @{ Name = "test_rdcu_nt_edge"; Src = "/I..\include /I..\include\cm /I..\wdm\net\ndisn test_rdcu_nt_edge.c ..\wdm\net\ndisn\rdcu_nc.c ..\wdm\net\ndisn\rdcu_nc_oid.c ..\include\cm\net_frame.c" },
     @{ Name = "test_rdcu_nt_edge_qemu"; Src = "/DXHCI_FLAVOUR_QEMU /I..\include /I..\include\cm /I..\wdm\net\ndisn test_rdcu_nt_edge.c ..\wdm\net\ndisn\rdcu_nc.c ..\wdm\net\ndisn\rdcu_nc_oid.c ..\include\cm\net_frame.c" },
     @{ Name = "test_rdcu_nc_lookup_nt"; Src = "/UXHCI_HOST_TEST /I.\fakentddk /I..\include /I..\wdm\net\ndisn test_rdcu_nc_lookup_nt.c ..\wdm\net\ndisn\rdcu_nc_lookup_nt.c" },
+    @{ Name = "test_rdcu_nc_lookup_nt_mini"; Src = "/DNDIS30_MINIPORT=1 /UXHCI_HOST_TEST /I.\fakentddk /I..\include /I..\wdm\net\ndisn test_rdcu_nc_lookup_nt.c ..\wdm\net\ndisn\rdcu_nc_lookup_nt.c" },
     @{ Name = "test_nc_core"; Src = "/I..\include /I..\include\cm /I..\wdm\net\ndisn test_nc_core.c ..\wdm\net\ndisn\rdcu_nc.c ..\wdm\net\ndisn\rdcu_nc_oid.c ..\include\cm\net_frame.c" },
     @{ Name = "test_door_desc"; Src = "/I..\include /I..\coreinc /I..\corecom test_door_desc.c"; Amd64 = $true },
     @{ Name = "test_ehci"; Src = "/I..\ehciinc /I..\include /I..\coreinc /I..\corecom ..\corecom\rdcuclock.c ..\corecom\rdcuhcwin.c test_ehci.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c"; Amd64 = $true },
@@ -474,6 +477,7 @@ $suites = @(
     @{ Name = "test_injgate"; Src = "test_injgate.c"; Amd64 = $true },
     @{ Name = "test_m4gate"; Src = "/I..\include test_m4gate.c ..\wdm\rdcu_m4gate.c" },
     @{ Name = "test_s5hb"; Src = "/I..\include test_s5hb.c ..\wdm\rdcu_s5hb.c" },
+    @{ Name = "test_s5dev"; Src = "/I..\ehciinc /I..\include /I..\coreinc /I..\corecom ..\corecom\rdcuhcwin.c test_s5dev.c ..\wdm\rdcu_s5hb.c ..\ehci\rdcu_ehci_pure.c ..\include\xhci_func.c ..\include\xhci_xport.c" },
     @{ Name = "test_coex"; Src = "test_coex.c ..\wdm\rdcu_coex.c" },
     @{ Name = "test_cm_hpp"; Src = "/I..\coreinc test_cm_hpp.c ..\include\cm\rdcu_cm_hpp.c"; Amd64 = $true },
     @{ Name = "test_inst_scope_full"; Src = "test_inst_scope.c ..\installer\rdcu_inst_core.c ..\installer\rdcu_inst_una.c ..\installer\di\rdcu_di_core.c"; WindowsHeaders = $true },
@@ -561,6 +565,8 @@ if ($LASTEXITCODE -ne 0) { throw "installer route staging failed" }
 if ($LASTEXITCODE -ne 0) { throw "a setting the USB Tree's table is held to could not be read" }
 & python (Join-Path $Root "tests\host\stage_ehci_routes.py") $Root $testDir $CoreDir
 if ($LASTEXITCODE -ne 0) { throw "EHCI and wizard upgrade route staging failed" }
+& $python -B (Join-Path $Root "tests\host\stage_s5dev.py") $Root $testDir
+if ($LASTEXITCODE -ne 0) { throw "shutdown device request staging failed" }
 if ($suites.Name -contains "test_xhci_start" -or $suites.Name -contains "test_xhci_start_qemu") {
     & $python -B (Join-Path $Root "tests\host\run-xhci-start.py") --stage-only --work $testDir
     if ($LASTEXITCODE -ne 0) { throw "xHCI start route staging failed" }
@@ -617,7 +623,9 @@ foreach ($m in @("rdcu_sext.c", "rdcu_sext.h")) {
 # src\wdm\rdcu_acpi.c, which test_tracpi links, staged in wdm, and its
 # contract services, src\wdm\rdcu_hcd_csvc.c, which test_csvc links, and
 # DriverEntry's call of the platform answer, src\wdm\rdcuplatp.h, which
-# test_platp includes (design record 0025, section 9.2).
+# test_platp includes (design record 0025, section 9.2), and the register
+# window's mapping, src\wdm\rdcumap.h, which test_map, test_xhci_start and
+# test_trlgx include (design record 0271, section 3.1).
 $cmTo = Join-Path $stage "include\cm"
 $cmSeen = @{}
 foreach ($f in @(Get-ChildItem -LiteralPath $cmTo -File)) { $cmSeen[$f.Name.ToLowerInvariant()] = "src\wdm\cm" }
@@ -640,7 +648,7 @@ Copy-Item -LiteralPath (Join-Path $stage "include\rdcutypes.h") -Destination $cm
 foreach ($m in @("rdcuplat.h", "rdcu_cmnet.h")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "include")
 }
-foreach ($m in @("rdcu_acpi.c", "rdcu_acpib.h", "rdcu_hcd_csvc.c", "rdcu_hcd_enum.c", "rdcu_hcd_injgate.h", "rdcuplatp.h", "rdcu_wsvc_pure.c", "rdcu_wsvc_pure.h", "rdcu_hcd_cfgpure.c", "rdcu_hcd_cfgpure.h")) {
+foreach ($m in @("rdcu_acpi.c", "rdcu_acpib.h", "rdcu_hcd_csvc.c", "rdcu_hcd_enum.c", "rdcu_hcd_injgate.h", "rdcuplatp.h", "rdcumap.h", "rdcu_wsvc_pure.c", "rdcu_wsvc_pure.h", "rdcu_hcd_cfgpure.c", "rdcu_hcd_cfgpure.h")) {
     Copy-Item -LiteralPath (Join-Path $Root "src\wdm\$m") -Destination (Join-Path $stage "wdm")
 }
 # The query answer builder's, the controller name bitmap's and Windows 8's
@@ -757,12 +765,14 @@ foreach ($p in @("net\rdcu_net_upq.c", "net\rdcu_net_upq.h", "net\rdcu_net_cmif.
     $from = Join-Path $Root "src\wdm\$p"
     if (Test-Path -LiteralPath $from -PathType Leaf) { Copy-Item -LiteralPath $from -Destination (Join-Path $stage "wdm\$p") }
 }
-if ($suites.Name -contains "test_n5_open" -or $suites.Name -contains "test_n5_open_qemu") {
+if ($suites.Name -contains "test_n5_open" -or $suites.Name -contains "test_n5_open_qemu" -or
+    $suites.Name -contains "test_n5_fepnp") {
     $n5Source = Join-Path $Root "src\wdm\net\ndis5"
     $n5Stage = Join-Path $netStage "ndis5"
     [void](New-Item -ItemType Directory -Path $n5Stage -Force)
     Copy-Item -LiteralPath (Join-Path $n5Source "rdcunet.h"),
         (Join-Path $n5Source "rdcu_n5_trace.h"),
+        (Join-Path $n5Source "rdcu_n5_fepnp.c"),
         (Join-Path $n5Source "rdcu_n5_fe.h") -Destination $n5Stage
     Copy-Item -LiteralPath (Join-Path $cmTo "net_frame.h") -Destination $netStage
 }
@@ -951,6 +961,9 @@ Set-Content -LiteralPath (Join-Path $testDir "xhci_work_iso.h") -Value @(
     '    hcdUxDrop(u);', '}'
 ) -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $testDir "xhci_work_bodies.h") -Value $uxBodies -Encoding Ascii
+$client = [regex]::Matches($uxSource, '(?ms)^PHCD_URB_XFER HcdIoUxOfClient\([^;{}]*\)\s*\{.*?^\}')
+if ($client.Count -ne 1) { throw "xHCI transfer work fixture: client" }
+Set-Content -LiteralPath (Join-Path $testDir "xhci_work_client.inc") -Value $client[0].Value -Encoding Ascii
 
 $dmaSource = Get-Content -LiteralPath (Join-Path $Root "src\wdm\rdcu_hcd_dma.c") -Raw
 # Compile the performance slices with the kernel fakes.

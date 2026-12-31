@@ -527,8 +527,8 @@ IRPs that reach `rdcucm`'s own dispatch.
    after Initialize, the filter drops directed frames to any other address, and
    an NDIS 3.0 miniport cannot change the address later (a zero address at
    registration led to failing traffic on a guest). Initialize opens the lookup
-   unlimited (`RdcuNtLookupOpen`, whose work item runs on CriticalWorkQueue
-   for the lifetime of the miniport), and drives
+   unlimited (`RdcuNtLookupStart`, whose own system thread runs for the
+   lifetime of the adapter, section 6.2), and drives
    `RdcuNcAttachStep` itself at PASSIVE_LEVEL for at most
    `RdcUsbNetWaitSeconds` seconds (maintainer-approved: the default is 10, 0
    also means 10, and the wait is capped at 60 seconds whatever the setting
@@ -539,7 +539,7 @@ IRPs that reach `rdcucm`'s own dispatch.
    same default and cap). The address Initialize attached with is kept: the
    permanent and current address OIDs and the vendor id answer from it. A later
    re-attach that reports another MAC logs once, and the adapter stays down
-   until its next start. The lookup's `ExQueueWorkItem` poll runs
+   until its next start. The lookup's thread, once a second, runs
    `IoGetDeviceObjectPointer`, then the internal
    IOCTL `XHCI_CM_NET_IOCTL_INTERFACE`, then the table is ready for the attach
    step. After the adapter is up, the edge's timer drives later attach and detach
@@ -574,9 +574,9 @@ IRPs that reach `rdcucm`'s own dispatch.
    for those kicks. A failed Initialize joins any queued KickDpc without
    depending on NDIS to run a serialized timer during Initialize. A revoked
    Open can require the core to drain link work before retrying. Initialize
-   drains it directly with receive indications disabled. Even a lookup poll
-   queued before Halt runs on CriticalWorkQueue, so Halt can join it when
-   every delayed worker is occupied. The host fixtures exercise that case.
+   drains it directly with receive indications disabled. The lookup's
+   thread takes no system worker, so Halt can join it when every worker is
+   occupied.
    An armed timer keeps its pending flag until cancellation succeeds or its
    callback starts. The callback then holds an active
    count until its last adapter access. KickDpc keeps its queued flag
@@ -911,6 +911,46 @@ and the result is taken from EAX before they are restored. A new dynalink in
 compiled code saves the general registers across the call, and a wrapper that
 returns a service output in a register goes into the check's list of reviewed
 calls.
+
+#### 4.2.4 The adapter's node when the bus is enumerated again
+
+Whenever Windows 98 First Edition enumerated the bus of the network PDO a
+second time (a refresh in Device Manager, or the enumeration after a disable
+and enable), it removed the adapter: NDIS halted the miniport and the device
+node was gone from the tree, with TCP/IP and the network client below it.
+Network programs could then stop responding. A restart brought it back.
+
+Cause, read in a memory image of the emulator guest taken at that halt
+(u4-fe-7), with the call stack of the halt:
+
+- For each child in the parent's relations NTKERN.VXD sends QUERY_CAPABILITIES
+  and QUERY_ID to the top of the child's stack. When one fails, it looks for
+  the child's node and calls CONFIGMG's Remove_SubTree on it.
+- The top is the device object NDIS.VXD made. In its driver object every entry
+  NDIS does not serve, IRP_MJ_PNP among them, is NTKERN's default routine,
+  which completes with STATUS_INVALID_DEVICE_REQUEST. The PDO, which answers
+  both, is never asked. The first enumeration passes because NDIS has not
+  attached yet.
+
+So on first edition the miniport passes these two requests from NDIS's object
+to the PDO (`rdcu_n5_fepnp.c`). The handler goes into the driver object as
+soon as Initialize knows both objects, since the bus can be enumerated while
+the start waits for the MAC, and only where the entry still equals the one of
+IRP_MJ_CREATE_NAMED_PIPE, which no network driver serves. It comes out when
+the last adapter is freed, at the end of Halt or of a failed start. Requests on
+their way down are counted, and the adapter is freed only when its own are
+back, so the PDO is not used after that.
+
+No request for the adapter overlaps its Initialize or Halt on first edition,
+a system for one processor. CONFIGMG.VXD runs enumerations, starts and removals
+from one queue, one entry after another: in the call stacks read, the halt of a
+disable and the halt of a removal after an enumeration both came out of that
+queue. So the time before Initialize knows the objects, and the time between
+the adapter's free and NDIS's detach, are not seen by an enumeration, and the
+image is not unloaded while one is asking. All other PnP requests keep the default's answer, as before.
+98 SE, ME and the NT systems are not touched: there NDIS has a PnP handler. On
+a 4.10 system whose build could not be read the same test of the entry decides,
+so first edition is served there too.
 
 ### 4.3 95 (and the 98 FE fallback): the `RDCUPFW.VXD` mailbox
 
@@ -1284,16 +1324,36 @@ The import gates check both images against their retail export catalogs.
 
 ### 6.2 Rundown, image lifetime and installer rollback
 
-The NT 3.5 through 4.0 miniport keeps one reference to its driver object
-from the first lookup attempt until reboot. The NT 3.50 exports recorded in
-docs/gap-analysis/usbnt-exports.csv include ObReferenceObjectByPointer.
-The object reference keeps the image resident through the return from
-lookup work and raw kick DPCs. The existing rundown still joins their
-last use of adapter and lookup storage. A callback can publish that
-state before returning, so a timeout cannot establish image safety.
-Pin acquisition precedes asynchronous dispatch and failure to acquire
-the reference fails initialization. The NT 3.1 MAC already retains its
-relocated image when its callbacks can outlive rundown.
+On NT 3.5 through 4.0 the miniport's image can leave memory after the last Halt,
+and the driver can then be started again without a restart of Windows. NT 4.0
+refuses the stop while TCP/IP is bound to the adapter (NT 3.5 and 3.51: not
+read), and the image stays until the restart when its code may still be in use (below). Up to 0.2.3.0 the driver held a reference to its own driver object
+until the restart, because two kinds of its code could still be on their
+way out of the image after their last access to the adapter: the lookup's
+work item, in a system worker nobody can wait for, and the raw kick DPC.
+On NT 4.0 with TCP/IP disabled, 2 of 2 pairs of emulated computers with that
+driver hung at the first stop on the computer that stops second. Why is not
+known, nor whether the image that stays has a part in it. With the changes
+below, 48 of 48 stops and starts passed. With TCP/IP bound, NT itself refuses
+to stop the adapter's driver, before and after.
+
+- **The lookup** runs in a system thread of its own (`RdcuNtLookupStart`,
+  `PsCreateSystemThread`), once a second as before, and Join wakes it. Join
+  waits for the thread object, which is signaled only when the thread has
+  left the image, however long that takes.
+- **The DPCs** (the kick DPC and the two NDIS timers) are joined by their
+  flags as before. The lookup's thread then runs on each processor in turn
+  before it ends (`ZwSetInformationThread`, `ThreadAffinityMask`). A
+  processor runs no thread before the DPC it was running has returned, so
+  after the last processor none of them is in the image.
+- **When that is not certain** the driver object is referenced as before and
+  the image stays until the restart: a processor that could not be visited, or
+  a lookup request that was answered as pending, since a driver above
+  `rdcucm.sys` may then complete it on a thread of its own.
+
+NT 3.50 exports every routine this uses (docs/gap-analysis). NT 3.1 does not
+export `ZwSetInformationThread`, and its full MAC keeps the work item: it already retains its relocated image when its callbacks can
+outlive rundown, and its original image is not needed once the copy runs.
 
 On Windows 95 the lookup is polled by the serialized NDIS miniport
 timer and has no independent worker. NDIS.VXD can unload the PE image

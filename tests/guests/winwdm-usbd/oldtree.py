@@ -44,7 +44,7 @@ LIMIT_VALUES = ("(not reported)", "not read on this version of Windows.")
 TAB_HEADINGS = ("USB (rdcuxhci)", "Thunderbolt / USB4 (rdcucm)", "USB 2.0 and 1.1 (rdcuehci)")
 EHCI_TAB = "USB 2.0 and 1.1 (rdcuehci)"
 EHCI_ROWS = ("RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig", "RdcUsbUsb3Hubs",
-             "RdcUsbHubMultiTt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets", "RdcUsbInterruptMode")
+             "RdcUsbHubMultiTt", "RdcUsbIsoBeforeInterrupt", "RdcUsbDisableControllers", "RdcUsbOhciOutPackets", "RdcUsbInterruptMode")
 # a row's key as the Tree prints it (trs_row_key): a row whose name the USB
 # tab has too goes by "ehci:" or "cm:" on its own tab
 # a row's start; the Tree wraps a long row after its colon, the space gone

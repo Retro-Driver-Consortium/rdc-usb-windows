@@ -76,7 +76,7 @@ static int ww_file_fn(void *ctx, const char *path)
     return ww_file(path);
 }
 
-int inst_wwdm_serial_95(char *text, size_t cap)
+int inst_wwdm_version_95(char *text, size_t cap)
 {
     HKEY k;
     LONG e;
@@ -94,7 +94,7 @@ int inst_wwdm_serial_95(char *text, size_t cap)
         text[0] = '\0';
         return 0;
     }
-    return inst_wwdm_version_from(text, WWDM_SERIAL_MAJOR, WWDM_SERIAL_MINOR);
+    return inst_wwdm_version_from(text, WWDM_95_MAJOR, WWDM_95_MINOR);
 }
 
 static int ww_check(int kind, char *msg, size_t mcap, char *log, size_t lcap,

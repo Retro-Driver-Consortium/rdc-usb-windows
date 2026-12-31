@@ -122,15 +122,15 @@ const char *inst_w95_switches(const INST_OPTS *o)
 {
     if (o->Restage || o->Leftovers || o->Upgrade ||
         o->CmOnly || o->NoTray || o->NoUas || o->AllClass || o->Takeover ||
-        o->Storage ||
-        o->NoStorage || o->Faster || o->NoFaster ||
+        o->Faster || o->NoFaster ||
         o->Devices ||
         o->Eject || o->To[0] != '\0' ||
         o->From[0] != '\0') {
         return "Cannot continue: on Windows 95 Setup takes only /uninstall, "
                "/list, /yes,\n/thunderbolt, /tbnet, /notbnet, /defaults, /force, /nopause, /log, /set, /rdcupfw, /nordcupfw and "
                "the controller switches /uhci,\n/ohci, /ehci and /xhci (and "
-               "their /no forms), and /audio and /noaudio.\n";
+               "their /no forms), /audio and /noaudio, /storage and /nostorage, and\n"
+               "/drv: and /nodrv: with rdcumsc, rdcuser or rdcuprn.\n";
     }
     return NULL;
 }
@@ -576,6 +576,7 @@ int inst_w95_plan(W95_CTL *c, int n, const int tick[STK_TYPES],
     STK_CTRL ctrl[W95_MAX_CTLS];
     int count = 0;
     int f3[3];
+    int asked[STK_TYPES];
     int one = 0;
     int tickAny = 0;
     int untickAny = 0;
@@ -608,6 +609,8 @@ int inst_w95_plan(W95_CTL *c, int n, const int tick[STK_TYPES],
         int tk = t < 3 ? tickAny : tick[t];
         int ut = t < 3 ? untickAny : untick[t];
         int sw = tk ? STK_SW_TICK : ut ? STK_SW_UNTICK : STK_SW_NONE;
+
+        asked[t] = ut != 0;
         if (*refusal == NULL) {
             *refusal = inst_stk_switch(t, tk, ut,
                                        inst_w95_inf(t) != NULL ? 1 : 0,
@@ -619,7 +622,12 @@ int inst_w95_plan(W95_CTL *c, int n, const int tick[STK_TYPES],
     for (i = 0; i < n; i++) {
         c[i].Install = 0;
         t = c[i].Ctrl.Type;
-        if (t < 0 || t >= STK_TYPES || !first[t] ||
+        /* A controller this project's driver runs is updated under a box
+         * that another one's driver leaves unticked: the file is one for
+         * all of them, and an older one would stay in use. An untick that
+         * was asked for gives it back instead (inst_w95_gb). */
+        if (t < 0 || t >= STK_TYPES ||
+            (!first[t] && (asked[t] || c[i].Ctrl.Owner != STK_O_OURS)) ||
             c[i].Ctrl.State == STK_S_ABSENT ||
             c[i].Ctrl.State == STK_S_UNREAD || disabled_left(&c[i]) ||
             (c[i].Model != 1 && c[i].Model != 2)) {
@@ -918,6 +926,12 @@ int inst_w95_class_triplet(int inf, int img, int extra)
 
 /* A monitor registration may only be touched beside our installed DLL.
  * An absent key can always be left absent during uninstall. */
+int inst_w95_refused(int driver, int hasClass, const char *cls)
+{
+    return driver == 0 &&
+           (hasClass == 0 || (hasClass == 1 && eq_nocase(cls, "Unknown")));
+}
+
 int inst_w95_prn_owned(int key, int driver, int file, int owned, int intent)
 {
     if (key == 0) return file == 0 || (file == 1 && owned);

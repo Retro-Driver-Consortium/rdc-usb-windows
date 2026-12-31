@@ -277,11 +277,14 @@ static void TestSettings(void)
     queue->Value = 1;
     queue->State = RDCU_SET_FOUND;
     RdcuMsBhSettings(rows);
-    CHECK(RDCU_SET_COUNT == 12 && RDCU_SET_TABLE_VERSION == 6);
+    CHECK(RDCU_SET_COUNT == 13 && RDCU_SET_TABLE_VERSION == 7);
     CHECK(ete->Id == 8 && ete->State == RDCU_SET_ABSENT && ete->Value == 0);
     CHECK(queue->Id == 9 && queue->State == RDCU_SET_ABSENT && queue->Value == 0);
     CHECK(align->Id == 10 && align->State == RDCU_SET_ABSENT && align->Value == 1);
     CHECK(readback->Id == 11 && readback->State == RDCU_SET_ABSENT && readback->Value == 1);
+    CHECK(rows[RDCU_SET_ISO_BEFORE_INTERRUPT].Id == 12 &&
+          rows[RDCU_SET_ISO_BEFORE_INTERRUPT].State == RDCU_SET_ABSENT &&
+          rows[RDCU_SET_ISO_BEFORE_INTERRUPT].Value == 1);
 }
 
 int main(void)

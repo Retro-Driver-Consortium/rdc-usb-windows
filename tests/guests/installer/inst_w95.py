@@ -1,7 +1,7 @@
 """The installer on Windows 95 under rdc-winwdm: one reading (one leg) of
 design record 0057, step 6, on QEMU.
 
-  inst_w95.py leg LEG --base IMG --boot IMG --pkg DIR [--winwdm FILE] [--prev-pkg DIR]
+  inst_w95.py leg LEG --base IMG --boot IMG --pkg DIR [--winwdm FILE --winwdm-version V] [--prev-pkg DIR]
                   --run DIR [--qemu EXE] [--port N] [--seconds S] [--hash-base]
   inst_w95.py check LEG DIR     the checks again over a run folder
   inst_w95.py selftest --pkg DIR --boot IMG --work DIR [--prev-pkg DIR]
@@ -69,6 +69,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -310,15 +311,19 @@ def go_bat(leg):
     return "\n".join(lines) + "\n"
 
 
-def setup_reg(winwdm, mode4=False):
+def setup_reg(winwdm, mode4=False, version=None):
     lines = ["REGEDIT4", "",
              "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]",
              "\"RdcInstW95\"=\"C:\\\\WINDOWS\\\\COMMAND.COM /c C:\\\\RDC\\\\GO.BAT\"", ""]
     if winwdm:
         # As rdc-winwdm's installer registers WINWDM.386 (its src/installer/
-        # desktop.nsi), and as tests/guests/winwdm-usbd registers it.
+        # desktop.nsi), and as tests/guests/winwdm-usbd registers it. The
+        # version is the given kit's own: Setup asks for one of 1.7 or later
+        # (design record 0054, section 9), and the rig does not guess it.
         lines += ["[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT]",
-                  "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"", ""]
+                  "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"", "",
+                  "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion"
+                  "\\Uninstall\\WdmKit]", "\"DisplayVersion\"=\"%s\"" % version, ""]
     if mode4:
         # Leg m2: the 4 (docs/using's RdcUsbInterruptMode) and the log ring
         # to the debugger, which WINWDM.386 writes to port 0xE9
@@ -436,6 +441,8 @@ def stage_package(pkg, pkgdst, subs, hashes, prefix="", window=False):
 def media(a, leg, run):
     """The medium folder (D: in the set-up start) and the boot floppy copy.
     Returns (medium, floppy, {name: sha256})."""
+    if LEGS[leg]["winwdm"] and not re.fullmatch(r"[0-9]+(\.[0-9]+)+", a.winwdm_version or ""):
+        raise SystemExit("leg %s needs --winwdm-version, the version of the kit --winwdm comes from" % leg)
     m = os.path.join(run, "medium")
     rdc = os.path.join(m, "RDC")
     os.makedirs(rdc)
@@ -466,7 +473,7 @@ def media(a, leg, run):
     mode4 = bool(LEGS[leg].get("mode4"))
     for name, text in (("GO.BAT", go_bat(leg)), ("COLLECT.BAT", collect_bat(leg)), ("SEND.BAT", send_bat()),
                        ("CAUTO.BAT", c_autoexec(mode4)),
-                       ("SETUP.REG", setup_reg(LEGS[leg]["winwdm"], mode4))):
+                       ("SETUP.REG", setup_reg(LEGS[leg]["winwdm"], mode4, a.winwdm_version))):
         with open(os.path.join(rdc, name), "wb") as f:
             f.write(crlf(text))
     if LEGS[leg]["winwdm"]:
@@ -978,6 +985,12 @@ def text_of(b, n, step):
     return "\n".join(t for t in (b.get("%d-%s-text" % (n, step)), b.get("%d-%s-log" % (n, step))) if t)
 
 
+def flat(t):
+    """The text with each run of spaces and line ends made one space: the
+    installer wraps a message at 79 columns."""
+    return " ".join(t.split())
+
+
 def ctl_line(vendev, kind, model):
     """The route's controller line of the log (rdcu_inst_w95w.c,
     types_read) for a controller of those PCI ids, its type and model."""
@@ -1213,7 +1226,7 @@ def checks(leg, run):
     if leg == "r1":
         c += [("/list exit 1", exit_of(allser, 1, "list") == 1),
               ("record 0054's message: rdc-winwdm installed first",
-               _has(text_of(b, 1, "list"), r"needs rdc-winwdm"))] + nothing
+               _has(flat(text_of(b, 1, "list")), r"needs rdc-winwdm 1\.7 or later, installed first, and it was not found"))] + nothing
     elif leg in ("r2", "r11"):
         c += [("/list exit 0", exit_of(allser, 1, "list") == 0),
               ("the usbd.sys line", _has(text_of(b, 1, "list"), r"usbd\.sys")),
@@ -1339,13 +1352,13 @@ def checks(leg, run):
         c += [("the window step reached", "RD WINDOW 1" in serial.get(1, "")),
               ("the window's screen kept", os.path.exists(os.path.join(run, "start1-end.png")))] + nothing
     elif leg == "w1":
-        t = text_of(b, 1, "install")
+        t = flat(text_of(b, 1, "install"))
         c += [("OSR2: VER says 4.00.1111", _has(b.get("1-ver"), r"4\.00\.1111")),
               ("install exit 1", exit_of(allser, 1, "install") == 1),
               ("record 0054's message: rdc-winwdm not found, Services\\VxD\\WDMKIT not in the registry",
-               _has(t, r"needs rdc-winwdm, installed first, and it was not found: "
+               _has(t, r"needs rdc-winwdm 1\.7 or later, installed first, and it was not found: "
                        r"\S*Services\\VxD\\WDMKIT is not in the registry")),
-              ("the message names rdc-winwdm's DESKTOP folder", _has(t, r"SETUP\.EXE in its DESKTOP folder")),
+              ("the message names rdc-winwdm's SETUP.EXE", _has(t, r"SETUP\.EXE at the top of the unzipped folder")),
               ("the message says nothing has been changed", _has(t, r"Nothing has been changed\.")),
               ("the log's line: winwdm: no key (95; ...); stopped before any change",
                _has(t, r"winwdm: no key \(95; [^)\r\n]*\); stopped before any change")),
@@ -1738,25 +1751,28 @@ def selftest(a):
         ok("a PPM header cut short: refused", True)
     os.remove(ppm)
     c, _, _ = ev("r1", good.replace("RD EXIT 1 list 0", "RD EXIT 1 list 1").replace(
-        "xHCI Install usbd.sys", "This Windows needs rdc-winwdm, installed first"))
+        "xHCI Install usbd.sys", "This Windows needs rdc-winwdm 1.7 or later, installed first, "
+        "and it was not\r\nfound"))
     ok("r1 made-up logs: every check passes", all(p for _, p in c))
     # w1 and m2 over made-up logs, each required line taken away or turned
     # in turn
     ver = blk("1-ver", "Windows 95. [Version 4.00.1111]")
-    msg = ("This Windows needs rdc-winwdm, installed first, and it was not found: "
+    msg = ("This Windows needs rdc-winwdm 1.7 or later, installed first, and it was not found: "
            "HKLM\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT is not in the registry. Install rdc-winwdm first "
-           "(from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE in its DESKTOP folder), restart Windows, then run this Setup "
+           "(from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup "
            "again. Nothing has been changed.")
     wlog = "[02:08:20.220] winwdm: no key (95; HKLM\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT); " \
            "stopped before any change"
     w1 = ser(*((imp[0], "RD START 1 begin w1", ver, "RD STEP 1 install", "RD EXIT 1 install 1",
                 blk("1-install-text", msg), blk("1-install-log", wlog)) + rest +
                ("RD LOG-MISSING 1-vxd C:\\RDC\\OUT\\1VXD.REG", "RD START 1 end w1")))
-    c, _, _ = ev("w1", w1)
-    ok("w1 made-up logs: every check passes", all(p for _, p in c))
+    ok("w1's made-up message holds the installer's text once", w1.count(msg) == 1)
+    for name, log in (("", w1), (", wrapped at 79 columns", w1.replace(msg, "\r\n".join(textwrap.wrap(msg, 79))))):
+        c, _, _ = ev("w1", log)
+        ok("w1 made-up logs%s: every check passes" % name, all(p for _, p in c))
     for old, new, what in (("RD EXIT 1 install 1", "RD EXIT 1 install 3", "install exit 3"),
                            (" is not in the registry", " is not there", "another verdict"),
-                           ("DESKTOP folder", "NT3 folder", "the NT3 folder named"),
+                           ("the top of the unzipped folder", "its NT3 folder", "the NT3 folder named"),
                            ("winwdm: no key (95;", "winwdm: found (95;", "the log's verdict found"),
                            ("RD LOG-MISSING 1-vxd C:\\RDC\\OUT\\1VXD.REG",
                             blk("1-vxd", "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\""),
@@ -1829,12 +1845,15 @@ def main():
         s.add_argument("--pkg", required=True)
         s.add_argument("--prev-pkg", help="unpacked earlier release with binaries (required for u1)")
         s.add_argument("--winwdm")
+        s.add_argument("--winwdm-version", help="that kit's version, as its Setup registers it (1.9)")
         s.add_argument("--install-bat", default=os.path.join(HERE, "..", "..", "..", "src", "installer",
                                                              "INSTALL.BAT"))
     s = sub.add_parser("check")
     s.add_argument("leg", choices=sorted(LEGS))
     s.add_argument("run")
     a = ap.parse_args()
+    if getattr(a, "winwdm", None) and not re.fullmatch(r"[0-9]+(\.[0-9]+)+", a.winwdm_version or ""):
+        ap.error("--winwdm needs --winwdm-version, the version of the kit it comes from")
     if a.cmd == "selftest":
         if not a.winwdm:
             raise SystemExit("selftest needs --winwdm")

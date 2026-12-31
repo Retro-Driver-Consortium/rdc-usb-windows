@@ -88,7 +88,7 @@ For the initial F6 and floppy-selection prompts on either architecture, use a ke
 
 Before starting Setup on XP x64 or Server 2003 x64, have a PS/2 keyboard or equivalent virtual machine input available for graphical Setup, including product-key entry and unsigned-driver questions.
 
-1. Download the image for the Windows being installed from the release page: `rdc-usb-f6-2kxp-x86-<version>.img` or `rdc-usb-f6-xp-x64-<version>.img` (`rdc-usb-f6-2kxp-x64-<version>.img` up to 0.2.0.0). Its SHA-256 is in the `.sha256` file beside it.
+1. Download the image for the Windows being installed from the release page: `rdc-usb-f6-2kxp-x86-<version>.img` or `rdc-usb-f6-xp-x64-<version>.img`. Its SHA-256 is in the `.sha256` file beside it.
 2. Write the image to a 1.44 MB floppy with a disk image writer, or give the image to the virtual machine as its floppy drive A:.
 3. For 32-bit Windows 2000, XP and Server 2003 only: copy `USBD.SY_`, `HIDCLASS.SY_`, `HIDPARSE.SY_` and `USBSTOR.SY_` from the `I386` folder of the Windows CD you are installing to the root of the floppy, with no folder. For a virtual machine's image, add them to the image's root with a floppy image tool. The download does not carry these four files, which are Windows' own; the image leaves room for them. The default choice in step 6 needs them.
 4. Start Setup from the Windows CD with the floppy in drive A:. When the bottom line reads "Press F6 if you need to install a third party SCSI or RAID driver", press F6.

@@ -418,6 +418,13 @@ static void IsoEnd(UD_REQ *r, USBD_STATUS U, PLIST_ENTRY Done)
         r->IsoStatus = U;
     }
     if (r->IsoActive == 0) {
+        /* Every packet failed: the request itself failed (usb.h, record
+           0294). Windows XP's usbaudio.sys, told of success, takes its
+           lock twice for such a request and stops the system. */
+        if (r->IsoStatus == USBD_STATUS_SUCCESS && r->IsoCount != 0 &&
+            r->Urb->UrbIsochronousTransfer.ErrorCount == r->IsoCount) {
+            r->IsoStatus = USBD_STATUS_ISOCH_REQUEST_FAILED;
+        }
         Finish(r, r->IsoStatus, Done);
     }
 }
@@ -1324,14 +1331,21 @@ static int SelectAlt(RDCU_EHCI_DEV *Dev, UCHAR If, UCHAR Alt, BOOLEAN Always)
 /* A pipe closed and opened again from its endpoint descriptor: the host's
    data toggle back to DATA0 with nothing sent to the device, as the seam's
    UsbResetPipeToggle reset it, which the contract has no entry for
-   (question 1358). IRQL: PASSIVE_LEVEL (the worker); the core's mutex
-   held. */
+   (question 1358). An isochronous pipe has no toggle, every packet being
+   DATA0, and its transfers are ended before this: it stays open, and so
+   keeps its place on its hub's translator, which another pipe opened
+   between the close and the open could take. usbaudio.sys resets a stream's
+   pipes after every request. IRQL: PASSIVE_LEVEL (the worker); the core's
+   mutex held. */
 static int PipeReopen(UD_PIPE *P)
 {
     RDCU_EHCI_DEV *dev = P->F->Dev;
 
     if (P->P == NULL || dev == NULL || !dev->Live) {
         return USB_ERR_NODEV;
+    }
+    if (P->Type == USB_EP_ISOCH) {
+        return USB_OK;
     }
     PipeClose(P->F, P);
     return (PipeOpenAgain(dev, P) == USB_OK) ? USB_OK : USB_ERR_IO;

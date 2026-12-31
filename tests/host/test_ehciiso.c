@@ -249,6 +249,9 @@ RDCU_U32 RdcuXferCancelRequest(RDCU_PIPE *p)
     return p->CancelRemaining;
 }
 
+static BOOLEAN failAll;     /* each packet but failGood fails in a transfer that ran */
+static ULONG failGood;
+
 static void ReturnPiece(RDCU_PIPE *p, ULONG first, BOOLEAN partial)
 {
     RDCU_XFER *x = p->Loan[0];
@@ -268,7 +271,7 @@ static void ReturnPiece(RDCU_PIPE *p, ULONG first, BOOLEAN partial)
         ULONG index = first + i;
         ULONG actual = packet->Length;
         packet->Status = x->Status;
-        if (x->Status != USB_OK || (partial && index == 42)) {
+        if (x->Status != USB_OK || (partial && index == 42) || (failAll && index != failGood)) {
             actual = 0;
             if (x->Status == USB_OK) packet->Status = USB_ERR_IO;
         } else if (partial && index == 21) {
@@ -296,15 +299,23 @@ RDCU_STATUS RdcuXferCancel(RDCU_PIPE *p)
 static UD_FUNC *Funcs;
 static RDCU_EHCI_DEV *ResetDev;
 static RDCU_STATUS openStatus, selectStatus, hookStatus;
-static int opens, selects;
+static int opens, closes, selects;
+static RDCU_PIPE *opened;
 
 RDCU_STATUS RdcuPipeOpen(RDCU_DEV *d, const RDCU_U8 *ep, RDCU_PIPE **pipe)
 {
     (void)d;
     (void)ep;
-    (void)pipe;
+    *pipe = opened;
     opens++;
     return openStatus;
+}
+
+RDCU_STATUS RdcuPipeClose(RDCU_PIPE *pipe)
+{
+    (void)pipe;
+    closes++;
+    return RDCU_OK;
 }
 
 RDCU_STATUS RdcuPipeIsoInfo(RDCU_PIPE *pipe, RDCU_ISO_INFO *info)
@@ -609,6 +620,30 @@ static void Write(void)
     Clean();
 }
 
+/* Each packet failed, in transfers that ran to their end: one, and three. */
+static void FailPackets(ULONG count, ULONG good)
+{
+    struct _URB_ISOCH_TRANSFER *t = &urb[0].UrbIsochronousTransfer;
+    ULONG i;
+
+    Setup(3, 192);
+    CHECK_EQ(Submit(0, count, 192, 0), STATUS_PENDING, "queue a URB whose packets fail");
+    Worker();
+    failAll = TRUE;
+    failGood = good;
+    (void)Drain(FALSE);
+    failAll = FALSE;
+    CHECK_EQ(irp[0].Completed, 1, "one completion");
+    CHECK_EQ(t->ErrorCount, good < count ? count - 1 : count, "each failed packet counted");
+    for (i = 0; i < count; i++) {
+        CHECK_EQ(t->IsoPacket[i].Status, i == good ? USBD_STATUS_SUCCESS : USBD_STATUS_XACT_ERROR, "packet status");
+    }
+    CHECK_EQ(urb[0].UrbHeader.Status, good < count ? USBD_STATUS_SUCCESS : USBD_STATUS_ISOCH_REQUEST_FAILED,
+             "the URB fails when each packet failed, and only then");
+    CHECK_EQ(irp[0].IoStatus.Status, good < count ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL, "and the IRP with it");
+    Clean();
+}
+
 static void FailPiece(void)
 {
     struct _URB_ISOCH_TRANSFER *t = &urb[0].UrbIsochronousTransfer;
@@ -744,9 +779,41 @@ static void ResetRestore(void)
     ResetDev = NULL;
 }
 
+/* A pipe's reset: an isochronous one stays open, with its place on its hub;
+   any other is closed and opened again for its toggle. */
+static void ResetKeepsPlace(void)
+{
+    UD_PIPE *p = &func.Pipe[0];
+    RDCU_PIPE again;
+
+    Setup(128, 3060);
+    CHECK(p->P == &core && p->Type == USB_EP_ISOCH, "an isochronous pipe open");
+    opens = closes = 0;
+    openStatus = RDCU_E_NOBW;           /* its place would be gone */
+    CHECK_EQ(PipeReopen(p), USB_OK, "its reset succeeds");
+    CHECK(opens == 0 && closes == 0 && p->P == &core, "neither closed nor opened");
+
+    memset(&again, 0, sizeof(again));
+    p->Type = 3;                        /* interrupt */
+    openStatus = RDCU_OK;
+    opened = &again;
+    CHECK_EQ(PipeReopen(p), USB_OK, "an interrupt pipe's reset succeeds");
+    CHECK(opens == 1 && closes == 1 && p->P == &again, "closed and opened again");
+    opened = NULL;
+
+    p->Type = USB_EP_ISOCH;
+    dev.Live = 0;
+    CHECK_EQ(PipeReopen(p), USB_ERR_NODEV, "not on a device that is gone");
+    dev.Live = 1;
+    p->P = NULL;
+    CHECK_EQ(PipeReopen(p), USB_ERR_NODEV, "nor a pipe that is not open");
+    openStatus = RDCU_OK;
+}
+
 int main(void)
 {
     ResetRestore();
+    ResetKeepsPlace();
     Read(128, 3060, UD_ISO_INFLIGHT, 0, FALSE);
     Read(256, 3072, UD_ISO_INFLIGHT, 13, TRUE);
     Read(1024, 3072, 3, 13, FALSE);
@@ -757,6 +824,11 @@ int main(void)
     Cancel(TRUE);
     RetryIdleBusy();
     Write();
+    FailPackets(10, ~0UL);
+    FailPackets(10, 9);
+    FailPackets(10, 0);
+    FailPackets(256, ~0UL);
+    FailPackets(256, 200);
     FailPiece();
     SharedWindow(FALSE);
     SharedWindow(TRUE);

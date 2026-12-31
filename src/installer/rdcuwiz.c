@@ -1155,6 +1155,14 @@ static int page_help_variant(HWND dlg, int page)
     if (page == P_PROGRESS) {
         return is_9x() ? INST_PV_9X : INST_PV_NT;
     }
+#ifndef RDCU_SCOPE_98UP
+    if (page == P_COMP && inst_eng_w95_window()) {
+        return INST_CV_95;
+    }
+    if (page == P_COMP && inst_eng_ntw_window()) {
+        return INST_CV_NT;
+    }
+#endif
     return INST_FV_RESTART;
 }
 
@@ -2185,8 +2193,12 @@ static void comp_dirline(HWND dlg)
 }
 
 #ifndef RDCU_SCOPE_98UP
+/* The boxes one under the other, without a gap for one not offered. */
+static int ntwSlot[NTW_CHOICES];
+
 static void ntw_comp_fill(HWND dlg)
 {
+    int slot = 0;
     NTW_CHOICES_STATE c;
     HWND child;
     int i;
@@ -2194,22 +2206,23 @@ static void ntw_comp_fill(HWND dlg)
     inst_eng_ntw_choices(&c);
     for (child = GetWindow(dlg, GW_CHILD); child != NULL;
          child = GetWindow(child, GW_HWNDNEXT)) {
-        int id = GetDlgCtrlID(child);
-
-        if (id < IDC_NTW_FIRST || id > IDC_NTW_LAST) {
-            ShowWindow(child, SW_HIDE);
-        }
+        ShowWindow(child, SW_HIDE);
     }
     for (i = 0; i < NTW_CHOICES; i++) {
-        int id = IDC_NTW_FIRST + i;
+        int id = IDC_NTW_FIRST + slot;
         const char *label = i < NTI_TYPES ? inst_nt_type_name(i) :
                             i == NTW_C_TB ? inst_page_text(INST_PT_TB) :
                             i == NTW_C_NET ? "Thunderbolt networking" :
+                            i >= NTW_C_SETS ? inst_set_box(i - NTW_C_SETS) :
                             "USB audio and MIDI";
 
-        SetDlgItemTextA(dlg, id, label);
-        ShowWindow(GetDlgItem(dlg, id), c.Offered[i] ? SW_SHOW : SW_HIDE);
-        CheckDlgButton(dlg, id, c.On[i] ? BST_CHECKED : BST_UNCHECKED);
+        ntwSlot[i] = c.Offered[i] ? id : 0;
+        if (c.Offered[i]) {
+            SetDlgItemTextA(dlg, id, label);
+            CheckDlgButton(dlg, id, c.On[i] ? BST_CHECKED : BST_UNCHECKED);
+            ShowWindow(GetDlgItem(dlg, id), SW_SHOW);
+            slot++;
+        }
     }
 }
 
@@ -2222,7 +2235,9 @@ static void ntw_comp_take(HWND dlg)
 
     inst_eng_ntw_choices(&c);
     for (i = 0; i < NTW_CHOICES; i++) {
-        selected[i] = IsDlgButtonChecked(dlg, IDC_NTW_FIRST + i) == BST_CHECKED;
+        selected[i] = ntwSlot[i] != 0 ?
+                      IsDlgButtonChecked(dlg, ntwSlot[i]) == BST_CHECKED :
+                      c.On[i];
     }
     for (i = 0; i < NTW_CHOICES; i++) {
         edit |= c.Offered[i] && selected[i] != c.On[i];
@@ -2234,6 +2249,76 @@ static void ntw_comp_take(HWND dlg)
         sink = &planText;
         planCode = inst_eng_ntw_choose(selected);
         sink = prev;
+    }
+}
+
+/* Windows 95's boxes, in the same controls, one under the other without a
+ * gap for one that is not offered. */
+static int w95Slot[W95_CHOICES];
+
+static void w95_comp_fill(HWND dlg)
+{
+    int offered[W95_CHOICES];
+    int on[W95_CHOICES];
+    HWND child;
+    int slot = 0;
+    int i;
+
+    inst_w95_boxes(offered, on);
+    for (child = GetWindow(dlg, GW_CHILD); child != NULL;
+         child = GetWindow(child, GW_HWNDNEXT)) {
+        ShowWindow(child, SW_HIDE);
+    }
+    for (i = 0; i < W95_CHOICES; i++) {
+        const char *label = i == W95_C_OLD ?
+                            "USB 1.1 and 2.0 controllers (UHCI, OHCI, EHCI)" :
+                            i == W95_C_XHCI ? "USB 3 controllers (xHCI)" :
+                            i == W95_C_TB ? inst_page_text(INST_PT_TB) :
+                            i >= W95_C_SETS ? inst_set_box(i - W95_C_SETS) :
+                            "USB audio and MIDI";
+        int id = IDC_NTW_FIRST + slot;
+
+        w95Slot[i] = offered[i] ? id : 0;
+        if (offered[i]) {
+            SetDlgItemTextA(dlg, id, label);
+            CheckDlgButton(dlg, id, on[i] ? BST_CHECKED : BST_UNCHECKED);
+            ShowWindow(GetDlgItem(dlg, id), SW_SHOW);
+            slot++;
+        }
+    }
+}
+
+static void w95_comp_take(HWND dlg)
+{
+    int offered[W95_CHOICES];
+    int on[W95_CHOICES];
+    int edit = 0;
+    int none = 1;               /* the plan then says that there is no work */
+    int i;
+
+    inst_w95_boxes(offered, on);
+    for (i = 0; i < W95_CHOICES; i++) {
+        int now = w95Slot[i] != 0 &&
+                  IsDlgButtonChecked(dlg, w95Slot[i]) == BST_CHECKED;
+
+        edit |= w95Slot[i] != 0 && now != on[i];
+        none &= !now || i >= W95_C_SETS;    /* no work without the others */
+        on[i] = now;
+    }
+    /* The first plan leaves /rdcupfw's need of the Thunderbolt box to the page. */
+    if (edit || none || planCode >= 0 || opts->Pfw) {
+        TEXTBUF *prev = sink;
+
+        tb_clear(&planText);
+        sink = &planText;
+        planCode = inst_eng_w95_choose(on);
+        if (planCode == INST_EXIT_DONE) {
+            /* No list of files that are not going to be put anywhere. */
+            tb_clear(&planText);
+            tb_add(&planText, W95_NO_WORK "\n");
+        }
+        sink = prev;
+        inst_w95_plan_choices(&tbChoice, &w95AudioChoice, &netChoice);
     }
 }
 #endif
@@ -3616,6 +3701,11 @@ static int combo_read(HWND combo, const INST_ROW *r, INST_U32 *v)
     }
     data = (INST_U32)(size_t)SendMessageA(combo, CB_GETITEMDATA, sel, 0);
     *v = data;
+    if (r->Value == inst_value_find("RdcUsbSilentInstall") && data == 1UL &&
+        choiceSet[r->Value] && choiceVal[r->Value] == 1UL) {
+        return 1;   /* asked for before: Setup's own 1 leaves the list as it
+                     * is, the user's puts the package's in place too */
+    }
     return choice_writes(r, data == 0xFFFFFFFFUL, data);
 }
 
@@ -5125,6 +5215,12 @@ static void summary_fill(HWND dlg)
                 any = 1;
             }
         }
+        i = inst_value_find("RdcUsbSilentInstall");
+        if (!toolsOnly && i >= 0 && !choiceSet[i] && inst_eng_silent_auto()) {
+            tb_add(&t, "- RdcUsbSilentInstall = 1: this Windows already "
+                       "installs USB disks without the wizard.\n");
+            any = 1;
+        }
         if (!any) {
             tb_add(&t, "- none changed.\n");
         }
@@ -5521,7 +5617,8 @@ static int page_skipped(int page)
 #ifndef RDCU_SCOPE_98UP
     if (inst_eng_w95_window()) {
         return page != P_WELCOME && page != P_SUMMARY &&
-               page != P_PROGRESS && page != P_FINISH;
+               page != P_PROGRESS && page != P_FINISH &&
+               (page != P_COMP || uninstallMode);
     }
     if (inst_eng_ntw_window() && (page == P_UPGRADE || page == P_BOOT ||
                                  page == P_TBT || choice_tier(page))) return 1;
@@ -5590,6 +5687,10 @@ static int part_step(HWND dlg, int page, int step)
 static int page_back(HWND dlg, int page)
 {
 #ifndef RDCU_SCOPE_98UP
+    if (inst_eng_w95_window() && page == P_COMP) {
+        w95_comp_take(dlg);
+        return 1;
+    }
     if (inst_eng_ntw_window() && page == P_COMP) {
         ntw_comp_take(dlg);
         return 1;
@@ -5745,7 +5846,9 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 break;
             case P_COMP:
 #ifndef RDCU_SCOPE_98UP
-                if (inst_eng_ntw_window()) {
+                if (inst_eng_w95_window()) {
+                    w95_comp_fill(dlg);
+                } else if (inst_eng_ntw_window()) {
                     ntw_comp_fill(dlg);
                 } else
 #endif
@@ -5864,8 +5967,13 @@ static WIZ_DLGRET CALLBACK page_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
 #ifndef RDCU_SCOPE_98UP
-            if (inst_eng_ntw_window() && page == P_COMP) {
-                ntw_comp_take(dlg);
+            if (page == P_COMP &&
+                (inst_eng_w95_window() || inst_eng_ntw_window())) {
+                if (inst_eng_w95_window()) {
+                    w95_comp_take(dlg);
+                } else {
+                    ntw_comp_take(dlg);
+                }
                 navBack = 0;
                 SET_RESULT(dlg, 0);
                 return TRUE;
@@ -8295,11 +8403,11 @@ static int selftest(void)
     static const int fTexts[] = { INST_PT_DIR, INST_PT_DIR_9X };
     static const int cIds[] = {
         IDC_C_DRIVERS, IDC_C_DRIVERS_T, IDC_C_TB, IDC_C_TB_T, IDC_C_TRAY,
-        IDC_C_FAST, IDC_C_STOR
+        IDC_C_FAST, IDC_C_STOR, IDC_C_STOR
     };
     static const int cTexts[] = {
         INST_PT_DRIVERS, INST_PT_DRIVERS_T, INST_PT_TB, INST_PT_TB_T,
-        INST_PT_TRAY, INST_PT_FAST, INST_PT_STOR
+        INST_PT_TRAY, INST_PT_FAST, INST_PT_STOR, INST_PT_STOR_OLD
     };
     /* Record 26 section 5.3.5 (task 45.60): the Thunderbolt and USB4
      * page. */

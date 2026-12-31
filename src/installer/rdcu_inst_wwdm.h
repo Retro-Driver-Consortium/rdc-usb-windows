@@ -108,16 +108,14 @@ void inst_wwdm_text(int kind, int verdict, const char *Where, char *out,
 void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
                         size_t cap);
 
-/* Windows 95 USB serial ports need this rdc-winwdm version or later (design
- * record 0280): earlier ones do not set up the Ports child of a serial
- * channel. The general dependency is not this one. */
-#define WWDM_SERIAL_MAJOR 1
-#define WWDM_SERIAL_MINOR 6
+/* Windows 95 needs this rdc-winwdm version or later (design record 0054,
+ * section 9): with an earlier one a start can stop where a USB serial
+ * adapter is plugged in (docs/issues/0115). NT has no such rule. */
+#define WWDM_95_MAJOR 1
+#define WWDM_95_MINOR 7
 #define WWDM_TEXT_OF(n) #n
 #define WWDM_TEXT(n) WWDM_TEXT_OF(n)
-#define INST_SERIAL_WINWDM "USB serial ports on Windows 95 need rdc-winwdm " \
-    WWDM_TEXT(WWDM_SERIAL_MAJOR) "." WWDM_TEXT(WWDM_SERIAL_MINOR) \
-    " or later: the serial driver is not installed or updated\n"
+#define WWDM_95_NEEDED WWDM_TEXT(WWDM_95_MAJOR) "." WWDM_TEXT(WWDM_95_MINOR)
 
 /* rdc-winwdm's installed version: DisplayVersion of its uninstall key, which
  * its Setup writes on every install and update. */
@@ -129,6 +127,12 @@ void inst_wwdm_log_line(int kind, int verdict, const char *Where, char *out,
  * form. */
 int inst_wwdm_version_from(const char *text, unsigned long major,
                            unsigned long minor);
+
+/* The message for the user where rdc-winwdm is found on Windows 95 and its
+ * version is not WWDM_95_NEEDED or later: the version found (text; "" or
+ * another form says that it could not be read), the version needed, what to
+ * do, and that nothing has been changed. */
+void inst_wwdm_old_text(const char *text, char *out, size_t cap);
 
 /* The system by release (design record 0227). inst_wwdm_kind says whether
  * rdc-winwdm is needed; this says which release of those systems it is,

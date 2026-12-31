@@ -24,6 +24,8 @@ typedef XHCI_CM_NET_INFO NET_CM_INFO, *PNET_CM_INFO;
 
 #define NET_TAG                 'tNdR'
 
+#define NET_LIVE_MAX            8       /* adapters at once              */
+
 /* Receive packets of the miniport's own pool (record 35 section 7.5),
  * each with one buffer of the adapter's maximum frame. */
 #define NET_RX_PACKETS_SMALL    64UL    /* a maximum up to 16 KiB        */
@@ -77,6 +79,9 @@ typedef XHCI_CM_NET_INFO NET_CM_INFO, *PNET_CM_INFO;
 typedef struct _NET_ADAPTER {
     NDIS_HANDLE Handle;
     PDEVICE_OBJECT Lower;
+#if defined(_M_IX86)
+    PDEVICE_OBJECT FeFdo;   /* 98 FE: NDIS's object above Lower, else NULL */
+#endif
 
     /* The connection manager's interface (n5_cm.c). */
     XHCI_CM_NET_INTERFACE Cm;
@@ -215,6 +220,13 @@ VOID NetCmLog(PNET_ADAPTER a, const char *label, ULONG value);
 ULONG NetTxErrorTotal(PNET_ADAPTER a);            /* any */
 ULONG NetRxErrorTotal(PNET_ADAPTER a);            /* any */
 VOID NTAPI NetCbStats(PVOID ctx, PXHCI_CM_NET_STATS s);      /* PASSIVE */
+
+#if defined(_M_IX86)
+/* rdcu_n5_fepnp.c - PnP questions on Windows 98 First Edition. */
+VOID NetFePnpInit(VOID);                          /* PASSIVE */
+VOID NetFePnpHook(PDEVICE_OBJECT fdo, PDEVICE_OBJECT lower); /* PASSIVE */
+VOID NetFePnpUnhook(PDEVICE_OBJECT fdo);          /* PASSIVE */
+#endif
 
 /* n5_data.c - the data path. */
 VOID NetSendPackets(NDIS_HANDLE ctx, PPNDIS_PACKET packets, UINT count);

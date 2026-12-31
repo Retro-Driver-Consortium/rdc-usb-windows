@@ -602,7 +602,7 @@ try {
     $after = @($rows | Where-Object { $_.N -gt $pk[0].N })
     Report "the checks of what was built wait for the packages alone" ($after.Count -ge 5 -and @($after | Where-Object { $_.Kind -ne "P" -or $_.Deps -ne "$($pk[0].N)" }).Count -eq 0)
     $names = @($rows | ForEach-Object { $_.Name })
-    Report "the import, names, native NDIS, path and key checks follow the packages" ((@($after | ForEach-Object { $_.Name }) -join "|") -eq "import check, flavour release|import check, flavour qemu|names check|native NDIS check|path check|key check")
+    Report "the maker, import, names, native NDIS, path and key checks follow the packages" ((@($after | ForEach-Object { $_.Name }) -join "|") -eq "maker check over the download|import check, flavour release|import check, flavour qemu|names check|native NDIS check|path check|key check")
     Report "no step is named twice" (@($names | Select-Object -Unique).Count -eq $names.Count)
     # A folder the plan does not know stays serial, whatever its name begins with.
     $dir = New-Case "unknown"

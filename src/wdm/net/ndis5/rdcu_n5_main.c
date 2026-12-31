@@ -101,7 +101,6 @@ static const NDIS_OID netOids[] = {
  * ordering the usb-wdm-free cdcnet record reports for an
  * NDIS 5 WDM miniport there).
  */
-#define NET_LIVE_MAX 8
 static PNET_ADAPTER netLive[NET_LIVE_MAX];
 static NDIS_SPIN_LOCK netLiveLock;
 
@@ -688,6 +687,9 @@ static VOID netStopWorker(PNET_ADAPTER a)
  * no lock held, the adapter's own spin locks are freed here. */
 static VOID netFreeAdapter(PNET_ADAPTER a)
 {
+#if defined(_M_IX86)
+    NetFePnpUnhook(a->FeFdo);
+#endif
     NetRxFree(a);
     NetCmRelease(a);
 #if NET_DEFER
@@ -872,6 +874,13 @@ static NDIS_STATUS netInitialize(PNDIS_STATUS openError, PUINT medium,
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
     a->Lower = lower;
+#if defined(_M_IX86)
+    if (RdcuN5CopyReceives(serial, vmmVersion, version.Build)) {
+        /* An unread 4.10 build too: SE's NDIS has a handler, which stays. */
+        a->FeFdo = fdo;
+        NetFePnpHook(fdo, lower);
+    }
+#endif
 
     status = NetCmAcquire(a);
     if (status != NDIS_STATUS_SUCCESS) {
@@ -1280,6 +1289,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         return STATUS_UNSUCCESSFUL;
     }
     NdisAllocateSpinLock(&netLiveLock);
+#if defined(_M_IX86)
+    NetFePnpInit();
+#endif
     NdisMInitializeWrapper(&netWrapper, driver, path, NULL);
     NetZero(&chars, sizeof(chars));
     chars.MajorNdisVersion = NET_NDIS_MAJOR;

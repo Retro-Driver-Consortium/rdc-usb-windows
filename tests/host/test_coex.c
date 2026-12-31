@@ -594,6 +594,20 @@ static void test_ascii(void)
     }
 }
 
+static void test_hub_opens(void)
+{
+    unsigned int m;
+    unsigned int want;
+
+    for (m = 0; m <= 0x1B; m++) {
+        want = m == 0 || m == 2 || m == 0x12;
+        CHECK(RdcuCoexHubOpens(1, 1, m) == want,
+              "a hub's PDO on NT 3.1 to 4.0: an open, a close, a cleanup and nothing else");
+        CHECK(RdcuCoexHubOpens(0, 1, m) == 0, "every other system: as before");
+        CHECK(RdcuCoexHubOpens(1, 0, m) == 0, "a device that is no hub: as before");
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -609,6 +623,7 @@ int main(void)
     test_verdict();
     test_takes();
     test_ascii();
+    test_hub_opens();
     printf("test_coex: %d checks, %d failures\n", checks, failures);
     return failures;
     }

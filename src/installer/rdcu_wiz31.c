@@ -11,6 +11,9 @@ typedef struct {
     SIZE size;
 } PAGE31;
 
+static HWND keySheet;           /* the sheet key_filter serves */
+static HHOOK keyHook;
+
 typedef struct {
     const PROPSHEETHEADERA *header;
     HWND category;
@@ -344,6 +347,7 @@ static BOOL CALLBACK sheet_proc(HWND sheet, UINT msg, WPARAM wp, LPARAM lp)
         s = (SHEET31 *)lp;
         SetWindowLongA(sheet, GWL_USERDATA, (LONG)s);
         s->category = GetDlgItem(sheet, IDC_CATEGORY31);
+        keySheet = sheet;
         SetWindowTextA(sheet, s->header->pszCaption);
         if (!sheet_layout(sheet, s)) {
             EndDialog(sheet, -1);
@@ -395,9 +399,189 @@ static BOOL CALLBACK sheet_proc(HWND sheet, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+/* NT 3.1 and 3.5 know no WS_EX_CONTROLPARENT: their dialog manager moves the
+ * focus among the sheet's own controls and never into the page. */
+#define TABS31 96
+typedef struct {
+    HWND item[TABS31];
+    int count;
+} TABS31LIST;
+
+static void tab_items(HWND parent, HWND page, TABS31LIST *t)
+{
+    HWND w;
+
+    for (w = GetWindow(parent, GW_CHILD); w != NULL;
+         w = GetWindow(w, GW_HWNDNEXT)) {
+        LONG style = GetWindowLongA(w, GWL_STYLE);
+
+        if (!(style & WS_VISIBLE) || (style & WS_DISABLED)) {
+            continue;
+        }
+        if (w == page) {
+            tab_items(w, NULL, t);
+        } else if ((style & WS_TABSTOP) && t->count < TABS31) {
+            t->item[t->count++] = w;
+        }
+    }
+}
+
+/* The control Tab goes to from `from`, or before it; NULL where none. */
+static HWND tab_target(HWND sheet, HWND page, HWND from, BOOL back)
+{
+    TABS31LIST t;
+    int i;
+
+    t.count = 0;
+    tab_items(sheet, page, &t);
+    for (i = 0; i < t.count; ++i) {
+        if (t.item[i] == from || IsChild(t.item[i], from)) {
+            return t.item[(i + (back ? t.count - 1 : 1)) % t.count];
+        }
+    }
+    return NULL;
+}
+
+static BOOL is_radio(HWND w)
+{
+    char name[16];
+
+    return w != NULL && GetClassNameA(w, name, sizeof(name)) != 0 &&
+           lstrcmpiA(name, "Button") == 0 &&
+           (GetWindowLongA(w, GWL_STYLE) & 0xFL) == BS_AUTORADIOBUTTON;
+}
+
+/* An arrow key in the page: the next choice of the group, chosen. */
+static HWND radio_target(HWND page, HWND from, BOOL back)
+{
+    HWND to;
+
+    if (page == NULL || !is_radio(from) || GetParent(from) != page) {
+        return NULL;
+    }
+    to = GetNextDlgGroupItem(page, from, back);
+    return to != from && is_radio(to) ? to : NULL;
+}
+
+static void radio_choose(HWND page, HWND from, HWND to)
+{
+    /* One tab stop for the group, at the choice, as later systems keep it. */
+    SetWindowLongA(from, GWL_STYLE,
+                   GetWindowLongA(from, GWL_STYLE) & ~WS_TABSTOP);
+    SetWindowLongA(to, GWL_STYLE, GetWindowLongA(to, GWL_STYLE) | WS_TABSTOP);
+    SendMessageA(from, BM_SETCHECK, BST_UNCHECKED, 0);
+    SendMessageA(to, BM_SETCHECK, BST_CHECKED, 0);
+    SetFocus(to);
+    SendMessageA(page, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(to), BN_CLICKED),
+                 (LPARAM)to);
+}
+
+/* 1 the label underlines c: "&c", where "&&" is an ampersand. */
+static BOOL has_mnemonic(HWND w, char c)
+{
+    char text[96];
+    const char *at;
+
+    if (GetWindowTextA(w, text, sizeof(text)) == 0) {
+        return FALSE;
+    }
+    for (at = text; *at != '\0'; ++at) {
+        if (*at == '&' && *++at != '&') {
+            char have[2], want[2];
+
+            have[0] = *at;
+            want[0] = c;
+            have[1] = want[1] = '\0';
+            return *at != '\0' && lstrcmpiA(have, want) == 0;
+        }
+        if (*at == '\0') {
+            break;
+        }
+    }
+    return FALSE;
+}
+
+/* Alt and a letter in the page, whose labels the old dialog manager does
+ * not read either: the button is pressed, a text's control gets the focus.
+ * The page's and the sheet's own letters differ. */
+static BOOL alt_key(HWND page, char c)
+{
+    HWND w;
+    char name[16];
+
+    for (w = page != NULL ? GetWindow(page, GW_CHILD) : NULL; w != NULL;
+         w = GetWindow(w, GW_HWNDNEXT)) {
+        LONG style = GetWindowLongA(w, GWL_STYLE);
+
+        if (!(style & WS_VISIBLE) || (style & WS_DISABLED) ||
+            GetClassNameA(w, name, sizeof(name)) == 0) {
+            continue;
+        }
+        if (lstrcmpiA(name, "Button") == 0 &&
+            ((style & 0xFL) == BS_PUSHBUTTON ||
+             (style & 0xFL) == BS_DEFPUSHBUTTON) && has_mnemonic(w, c)) {
+            SetFocus(w);
+            PostMessageA(page, WM_COMMAND,
+                         MAKEWPARAM(GetDlgCtrlID(w), BN_CLICKED), (LPARAM)w);
+            return TRUE;
+        }
+        if (lstrcmpiA(name, "Static") == 0 && !(style & SS_NOPREFIX) &&
+            has_mnemonic(w, c)) {
+            HWND to = GetNextDlgTabItem(page, w, FALSE);
+
+            if (to != NULL) {
+                SetFocus(to);
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+static LRESULT CALLBACK key_filter(int code, WPARAM wp, LPARAM lp)
+{
+    const MSG *m = (const MSG *)lp;
+
+    if (code == MSGF_DIALOGBOX &&
+        (m->message == WM_KEYDOWN || m->message == WM_SYSCHAR) &&
+        keySheet != NULL && IsChild(keySheet, m->hwnd)) {
+        SHEET31 *s = (SHEET31 *)GetWindowLongA(keySheet, GWL_USERDATA);
+        HWND page = s != NULL ? current_page(s) : NULL;
+        HWND from = GetFocus();
+        HWND to;
+
+        if (m->message == WM_SYSCHAR) {
+            if (alt_key(page, (char)m->wParam)) {
+                return 1;
+            }
+        } else if (m->wParam == VK_TAB && GetKeyState(VK_CONTROL) >= 0) {
+            to = tab_target(keySheet, page, from, GetKeyState(VK_SHIFT) < 0);
+            if (to != NULL) {
+                if (GetParent(to) == keySheet) {
+                    SendMessageA(keySheet, WM_NEXTDLGCTL, (WPARAM)to, TRUE);
+                } else {
+                    SetFocus(to);
+                }
+                return 1;
+            }
+        } else if (m->wParam == VK_DOWN || m->wParam == VK_RIGHT ||
+                   m->wParam == VK_UP || m->wParam == VK_LEFT) {
+            to = radio_target(page, from,
+                              m->wParam == VK_UP || m->wParam == VK_LEFT);
+            if (to != NULL) {
+                radio_choose(page, from, to);
+                return 1;
+            }
+        }
+    }
+    return CallNextHookEx(keyHook, code, wp, lp);
+}
+
 int rdcu31_PropertySheetA(const PROPSHEETHEADERA *header)
 {
     SHEET31 s;
+    HWND sheetBefore = keySheet;
+    HHOOK hookBefore = keyHook;
     int outcome = -1;
     UINT i;
 
@@ -406,9 +590,21 @@ int rdcu31_PropertySheetA(const PROPSHEETHEADERA *header)
     s.current = -1;
     s.wizard = (header->dwFlags & PSH_WIZARD) != 0;
     if (header->nPages != 0 && rdcu31_register_bar(header->hInstance)) {
+        /* 3.51 and later have the style. One hook serves a sheet opened from
+         * a sheet. */
+        if (hookBefore == NULL && LOWORD(GetVersion()) != 0x3303 &&
+            LOBYTE(GetVersion()) < 4) {
+            keyHook = SetWindowsHookExA(WH_MSGFILTER, key_filter, NULL,
+                                        GetCurrentThreadId());
+        }
         outcome = (int)DialogBoxParamA(header->hInstance,
                       MAKEINTRESOURCEA(s.wizard ? IDD_SHEET31 : IDD_SETSHEET31),
                       header->hwndParent, sheet_proc, (LPARAM)&s);
+        if (hookBefore == NULL && keyHook != NULL) {
+            UnhookWindowsHookEx(keyHook);
+        }
+        keyHook = hookBefore;
+        keySheet = sheetBefore;
     }
     /* DialogBox has destroyed its child windows before the page copies go. */
     for (i = 0; i < header->nPages; ++i) {
@@ -843,6 +1039,15 @@ static void test_wizard_step(HWND sheet, int step)
         test31->check(test_key(sheet, help, VK_TAB) &&
                       GetParent(GetFocus()) == PropSheet_GetCurrentPageHwnd(sheet),
                       "early wizard: Tab crosses from sheet into page");
+        {
+            HWND page = PropSheet_GetCurrentPageHwnd(sheet);
+            HWND first = tab_target(sheet, page, help, FALSE);
+
+            test31->check(first != NULL && GetParent(first) == page &&
+                          tab_target(sheet, page, first, TRUE) == help,
+                          "early wizard: the systems without the style go into "
+                          "the page and back");
+        }
         test_press(sheet, PSBTN_NEXT);
         test31->check(test_current(sheet) == 0, "early wizard: Next veto");
         break;

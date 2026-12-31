@@ -6,7 +6,8 @@ What it is for
 
 To install or update, double-click SETUP.EXE at the top of the package: it
 opens the Setup window. To uninstall, use Remove in Add/Remove Programs
-(or SETUP /uninstall). INSTALL.BAT, beside it, is for the command line and
+(or SETUP /uninstall); Windows 95 and NT 3.1 to 4.0 have no entry there,
+so run SETUP /uninstall from the unzipped package. INSTALL.BAT, beside it, is for the command line and
 scripts (INSTALL /console ...); run with no arguments it opens the same
 window.
 
@@ -65,8 +66,10 @@ until the root hub's box is answered.
 
 USB4 and Thunderbolt networking is offered on Windows NT 3.1 to 4.0
 through its own NDIS.
-Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its
-own uninstaller and restart. Run Setup with /thunderbolt /tbnet. Add the
+Windows 95 needs rdc-winwdm 1.7 or later, Windows NT 3.1 to 4.0 need 1.5
+or later. Before you install a newer rdc-winwdm over 1.4 or earlier,
+remove the old one with its own uninstaller and restart. A newer one
+installs over 1.5 or later. Run Setup with /thunderbolt /tbnet. Add the
 adapter in the Network applet on NT. On Windows 95 and NT 3.1 to 4.0,
 /tbnet without /thunderbolt requires an installed connection manager.
 Setup updates it from the package. Windows 95 binds the adapter through
@@ -696,8 +699,8 @@ default. Only the settings you change are saved, for all controllers
 (HKLM\System\CurrentControlSet\Services\RdcUsb), which every controller's
 driver reads first; both places are shown where they differ. They are
 RdcUsbIntelPortSwitch (only with an Intel 7-, 8- or 9-series controller),
-RdcUsbSilentInstall (Windows 98 SE and ME only, off by default: on does what
-tools\silent\rdcuson.bat does), RdcUsbCmMode, RdcUsbCmApprove and
+RdcUsbSilentInstall (Windows 98 SE and ME only, off by default: on installs
+new USB devices of common kinds without the wizard), RdcUsbCmMode, RdcUsbCmApprove and
 RdcUsbCmSafeEject (with the Thunderbolt support), and
 RdcUsbCmAsm4242Structural (98 SE and ME, with an ASMedia ASM4242 whose
 firmware Setup does not know as a known build). SETTINGS.TXT, at the root
@@ -814,7 +817,8 @@ Add/Remove Programs (Control Panel) lists the package as "RDC USB 3
 drivers" with its version ("RDC USB Thunderbolt 3 / USB4 connection
 manager" when that is all it installed); Remove there runs Setup's
 uninstall (INSTALL /uninstall does the same, and INSTALL /console
-/uninstall in the console). It first warns that if xHCI is your only USB
+/uninstall in the console). Windows 95 and NT 3.1 to 4.0 have no entry
+there: run SETUP.EXE /uninstall from the unzipped package. Setup first warns that if xHCI is your only USB
 controller, USB keyboards and mice will stop working until another driver
 is installed, and continues only when you tick that you have another
 keyboard/mouse or accept it (the console: when you type REMOVE). It

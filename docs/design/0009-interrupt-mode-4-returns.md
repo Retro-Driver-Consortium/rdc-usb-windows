@@ -490,3 +490,66 @@ records. Run the platform and MSI host suites and build xHCI and the
 connection manager on x86 and amd64 with import checks. Record the
 results in `docs/testing/msi4nt-final-header.md`. Controller guest
 readings remain under 25.3-R.
+
+### 13.10 The released msi4nt 1.1.1 header
+
+The mirror takes `src/include/msi4nt.h` from msi4nt's release 1.1.1,
+commit `52e02bc038ea14e01b257165e5d8d5011c54decf` on `main`: Git
+blob `24b0ca2f9e0f8d378604f2a941b1aad6fc563a10`, copied byte for byte in
+CRLF checkout form. The commit of section 13.9 was the same version before
+its release; msi4nt's repository no longer holds it. The LF and CRLF
+SHA-256 values of both are in `docs/legal-provenance.md`.
+
+The release adds the forms Open Watcom and MinGW-w64 need: their inline
+assembly, their offsets as constants, the import of `KeNumberProcessors`
+and the read of the current processor's number. What Visual C++ compiles
+is meant to be unchanged. The callers here, their platform answers and the
+rules of sections 13.4 and 13.8 are unchanged.
+
+The images settle it, not the diff: every driver built with either header
+is compared byte for byte. Where only build stamps differ, the readings of
+Mode 4 made with the earlier header stand, and one reading on XP with the
+new image is enough. The results are in
+`docs/testing/msi4nt-final-header.md`.
+
+### 13.11 The msi4nt 1.1.2 header
+
+The mirror takes `src/include/msi4nt.h` of msi4nt 1.1.2, tag `v1.1.2`, commit
+`f7643a89c69e0505fec7b9307c9ae0fc3065a545`: Git blob
+`22ffd07f845b2f323c9436ac1713e1774f36970b`, copied byte for byte in CRLF
+checkout form. The LF and CRLF SHA-256 values are in
+`docs/legal-provenance.md`.
+
+1.1.2 looks again at the function and at its MSI-X table before a re-arm or
+a disable, checks the version of a caller's parameters first, and guards a
+table address at the 4 GB border. The interface is that of 1.1.1, so no
+caller here changes. Four answers are new, and both callers already take
+them as failures of the call:
+
+- A disconnect returns `MSGIRQ_STATUS_CONFIG_ACCESS` when the other
+  mechanism, MSI beside MSI-X or the reverse, does not switch off.
+- In PIC mode a re-arm returns `MSGIRQ_STATUS_HAL_UNSUPPORTED` when the local
+  APIC is off or has changed since the connection.
+- On x86 without PAE, with no usable RSDT and the ACPI tables above 4 GB, an
+  ISA claim returns `MSGIRQ_STATUS_NO_MEMORY`.
+- An MSI-X table above 4 GB that this kernel cannot map returns
+  `MSGIRQ_STATUS_NO_MSI_CAP`. The library asks the kernel where the new
+  mapping leads (`MmGetPhysicalAddress`), and refuses it as well where it does
+  not find that routine. It asks through the `Resolve` routine each caller
+  gives it, and both find every name of the kernel.
+
+On NT 3.1 to 4.0 an ISA claim also reads the resource map
+(`ZwEnumerateValueKey`, through the same `Resolve` routine) and passes over
+the lines other drivers hold, so that the reporter writes no conflict entry
+to the System log for them. If no other line remains, it asks for the held
+ones after all. Without the routine the claim works as before.
+
+Unlike in section 13.10, code changes. `rdcuxhci.sys` and `rdcucm.sys` hold
+the library, and each is one 32-bit image for Windows 95 to 10 and NT 3.1 to
+4.0. Their objects are therefore compared one by one: only the object that
+compiles the header may differ. On Windows 95, 98 SE and ME neither driver
+calls the library (`RdcuM4SystemClass`), and elsewhere only with
+`RdcUsbInterruptMode` 4 or `RdcUsbCmRingInterrupt` 2. The readings are those
+of these two settings, with standby, and one start or load reading at the
+default settings for each group of systems. The results are in
+`docs/testing/msi4nt-final-header.md`.

@@ -1,0 +1,5 @@
+# The programs of the package that name no maker (scripts\check-maker.py):
+#     <file name> | <reason>
+# A line goes when its file names Retro Driver Consortium: the check fails
+# until it does.
+RDCUQUAL.EXE | rdc-usb-core's DOS program: a DOS extender image has no version resource

@@ -4,7 +4,7 @@
     {
       "set": "xhci-start-refusals",
       "where": "src/tree/rdcu_tr_lgx.c tr_sfr_text",
-      "text": "This Windows cannot reach registers above 4 GB. Turn off Above 4G Decoding in firmware setup."
+      "text": "This Windows cannot reach the address of this controller's registers. Turn off Above 4G Decoding in firmware setup."
     },
     {
       "set": "xhci-start-refusals",

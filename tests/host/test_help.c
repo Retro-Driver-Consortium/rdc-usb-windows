@@ -77,6 +77,17 @@ int main(void)
               "Components Help covers the NUSB override and existing bindings");
     }
 
+    for (topic = INST_HELP_COMP_95; topic <= INST_HELP_COMP_NT;
+         topic += INST_HELP_COMP_NT - INST_HELP_COMP_95) {
+        CHECK(strstr(inst_help_text(topic),
+                     "USB Mass Storage drivers: USB sticks, disks, floppy "
+                     "drives and CD or DVD drives, also UAS drives and those "
+                     "in USB4 enclosures that connect over USB.") != NULL,
+              "the storage drivers' help names UAS");
+    }
+    CHECK(strstr(inst_help_text(INST_HELP_COMP), "also UAS drives") == NULL,
+          "98 and later have a UAS box of their own");
+
     CHECK(INST_HELP_COUNT > 0, "some pages");
 
     for (topic = 0; topic < INST_HELP_COUNT; topic++) {
@@ -160,7 +171,7 @@ int main(void)
     memset(seen, 0, sizeof(seen));
     for (kind = 0; kind < INST_HK_COUNT; kind++) {
         for (uninstall = 0; uninstall < 2; uninstall++) {
-            for (variant = 0; variant < 3; variant++) {
+            for (variant = 0; variant <= INST_CV_NT; variant++) {
                 topic = inst_help_topic(kind, uninstall, variant);
                 CHECK(topic >= 0 && topic < INST_HELP_COUNT,
                       "a route stays on the table");
@@ -181,6 +192,18 @@ int main(void)
         CHECK_EQ(inst_help_topic(INST_HK_COMP, 0, variant), INST_HELP_COMP,
                  "a page that has no variant");
     }
+
+    CHECK(inst_help_topic(INST_HK_COMP, 0, INST_CV_95) == INST_HELP_COMP_95 &&
+          strstr(inst_help_text(INST_HELP_COMP_95), "(UHCI, OHCI, EHCI)") != NULL &&
+          strstr(inst_help_text(INST_HELP_COMP_95), "98 SE") == NULL,
+          "Windows 95's Components page has its own help");
+    CHECK(inst_help_topic(INST_HK_COMP, 0, INST_CV_NT) == INST_HELP_COMP_NT &&
+          strstr(inst_help_text(INST_HELP_COMP_NT), "act as one") != NULL &&
+          strstr(inst_help_text(INST_HELP_COMP_NT), "98 SE") == NULL,
+          "and so has that of NT 3.1 to 4.0");
+    CHECK(strstr(inst_help_text(INST_HELP_COMP_95), "These three start ticked") != NULL &&
+          strstr(inst_help_text(INST_HELP_COMP_NT), "These three start ticked") != NULL,
+          "both explain the class driver boxes");
 
     CHECK(strstr(inst_help_text(INST_HELP_CLASS), "Setup remembers earlier selections") &&
           strstr(inst_help_text(INST_HELP_CLASS), "Other manufacturer drivers") &&

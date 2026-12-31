@@ -21,6 +21,7 @@
  */
 
 #include "rdcu_hcd.h"
+#include "rdcu_coex.h"
 #include "rdcu_version.h"
 #include "rdcuplatp.h"
 
@@ -428,6 +429,15 @@ static NTSTATUS NTAPI hcdDispatchOther(PDEVICE_OBJECT DeviceObject, PIRP Irp)
          common->Kind == HCD_KIND_HUB_FDO) &&
         (major == IRP_MJ_CREATE || major == IRP_MJ_CLOSE ||
          major == IRP_MJ_CLEANUP)) {
+        return HcdDoorCreateClose(Irp);
+    }
+    /* NT 3.1 to 4.0: a hub's name is its PDO's, and an open that asks for
+     * no access comes here and not to the FDO above (issue 0123). */
+    if (RdcuCoexHubOpens(HcdPoolLegacyNt() ? 1U : 0U,
+                         (common->Kind == HCD_KIND_ROOTHUB_PDO ||
+                          (common->Kind == HCD_KIND_DEVICE_PDO &&
+                           ((PHCD_DEVICE_PDO)common)->Hub)) ? 1U : 0U,
+                         major)) {
         return HcdDoorCreateClose(Irp);
     }
     /* WMI: no FDO of this driver is a WMI provider, so its FDOs pass

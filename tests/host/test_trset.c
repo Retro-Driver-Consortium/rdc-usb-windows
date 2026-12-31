@@ -272,7 +272,7 @@ static void test_ehci_tab(void)
     static const char *const want[] = {
         "RdcUsbForceBulkOnly", "RdcUsbBulkOnlyOwnId", "RdcUsbVendorConfig",
         "RdcUsbUsb3Hubs", "RdcUsbHubMultiTt", "RdcUsbDisableControllers",
-        "RdcUsbOhciOutPackets", "RdcUsbInterruptMode"
+        "RdcUsbOhciOutPackets", "RdcUsbInterruptMode", "RdcUsbIsoBeforeInterrupt"
     };
     TRS_ENV e;
     TRS_ENV none;
@@ -311,7 +311,7 @@ static void test_ehci_tab(void)
         CHECK(r != NULL && r->Cycle == 1, "taken at the controller's start: a cycle applies it too");
         shown += r != NULL && trs_state(r, &e) == TRS_SHOW;
     }
-    CHECK_EQ(shown, 8, "eight rdcuehci rows");
+    CHECK_EQ(shown, 9, "nine rdcuehci rows");
     r = trs_row_find(TRS_EHCI_PREFIX "RdcUsbInterruptMode");
     if (r != NULL) {
         static const char *const labels[] = {
@@ -416,6 +416,11 @@ static void test_ehci_tab(void)
         r = trs_row_find("RdcUsbUsb3Hubs");
         v = trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how);
         CHECK_EQ(v, 1UL, "Usb3Hubs absent is 1");
+        r = trs_row_find("RdcUsbIsoBeforeInterrupt");
+        v = trs_effective(r, 0, 0UL, TRS_NO_HOLD, &how);
+        CHECK_EQ(v, 1UL, "IsoBeforeInterrupt absent is 1");
+        v = trs_effective(r, 1, 0UL, TRS_NO_HOLD, &how);
+        CHECK_EQ(v, 0UL, "IsoBeforeInterrupt 0 is off");
     }
     r = trs_row_find("RdcUsbOhciOutPackets");
     CHECK(trs_parse(r, &e, "0", canon, sizeof(canon), &why), "OhciOutPackets 0 (no limit) taken");
@@ -1626,6 +1631,35 @@ static void test_keepbot_defaults(void)
           "Setup preserves an existing zero on a disconnected controller");
 }
 
+/* Setup turns the silent install on by itself where Windows' list has USB
+ * disks already, and never over a value found. */
+static void test_silent_proposal(void)
+{
+    static const unsigned char disk[4] = { 0xC3, 0x08, 0x06, 0x50 };
+    static const unsigned char single[4] = { 0x83, 0x08, 0x06, 0x50 };
+    static const unsigned char any[4] = { 0x80, 0x08, 0x00, 0x00 };
+    static const unsigned char parts[4] = { 0x43, 0x08, 0x06, 0x50 };
+    static const unsigned char uas[4] = { 0xC3, 0x08, 0x06, 0x62 };
+    static const unsigned char floppy[4] = { 0xC3, 0x08, 0x04, 0x00 };
+    static const unsigned char hub[4] = { 0x80, 0x09, 0x00, 0x00 };
+    static const unsigned char mouse[4] = { 0x43, 0x03, 0x01, 0x02 };
+
+    CHECK(inst_silent_disk_entry(disk, 4) && inst_silent_disk_entry(single, 4) &&
+          inst_silent_disk_entry(any, 4), "entries a flash drive matches");
+    CHECK(!inst_silent_disk_entry(parts, 4) && !inst_silent_disk_entry(uas, 4) &&
+          !inst_silent_disk_entry(floppy, 4) && !inst_silent_disk_entry(hub, 4) &&
+          !inst_silent_disk_entry(mouse, 4) && !inst_silent_disk_entry(disk, 3) &&
+          !inst_silent_disk_entry(NULL, 0), "entries it does not match");
+    CHECK(inst_silent_propose(0, 1, 0, 0, 1), "on at a first install with the list");
+    CHECK(!inst_silent_propose(0, 0, 0, 0, 1), "off without the entry");
+    CHECK(!inst_silent_propose(1, 1, 0, 0, 1), "never on NT");
+    CHECK(!inst_silent_propose(0, 1, 1, 0, 1), "never at an update");
+    CHECK(!inst_silent_propose(0, 1, 0, 1, 1) &&
+          !inst_silent_propose(0, 1, 0, -1, 1),
+          "a machine-wide value, 0 too, or one not read is kept");
+    CHECK(!inst_silent_propose(0, 1, 0, 0, 0), "a controller's own value is kept");
+}
+
 static void test_xhci_start_settings(void)
 {
     static const char *const names[] = {
@@ -2149,6 +2183,11 @@ static void test_legacy_nt_routes(void)
         CHECK_EQ(trs_state(irq, &e), TRS_SHOW, "legacy NT CM input, no NHI");
         CHECK(trs_parse(irq, &e, "1", canon, sizeof(canon), &why),
               "legacy NT CM input takes 1 with no NHI");
+        CHECK(trs_parse(trs_row_find("RdcUsbInterruptMode"), &e, "2", canon,
+                        sizeof(canon), &why) &&
+                  !trs_parse(trs_row_find("RdcUsbInterruptMode"), &e, "4",
+                             canon, sizeof(canon), &why),
+              "interrupt mode 4 there is Setup's alone");
         CHECK_EQ(trs_state(approve, &e), TRS_SHOW, "legacy NT CM row read there");
         CHECK_EQ(trs_state(dma, &e), TRS_SHOW, "legacy NT xHCI row read there");
         CHECK_EQ(trs_state(reads, &e), TRS_HIDE, "2000-and-later CM row, no NHI");
@@ -2423,6 +2462,7 @@ int main(void)
     test_req();
     test_texts();
     test_keepbot_defaults();
+    test_silent_proposal();
     test_xhci_start_settings();
     test_usb2_flap_settings();
     test_keepbot_inf("..\\wdm\\rdcuxhci.inf", "Xhci.Dev", 0UL);

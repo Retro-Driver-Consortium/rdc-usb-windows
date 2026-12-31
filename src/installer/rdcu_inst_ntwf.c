@@ -102,6 +102,8 @@ int inst_ntwf_plan(NTW_WINDOW *w, const int *selected)
         } else if (i == NTW_C_NET) {
             w->Run.TbNet = selected[i];
             w->Run.NoTbNet = !selected[i];
+        } else if (i >= NTW_C_SETS) {
+            w->Run.Sets[i - NTW_C_SETS] = selected[i] ? 2 : 1;
         } else {
             w->Run.Audio = selected[i];
             w->Run.NoAudio = !selected[i];

@@ -16,24 +16,6 @@ typedef char RdcuNtCharsSize[(sizeof(NDIS_MINIPORT_CHARACTERISTICS) == 0x3c) ? 1
 #endif
 
 static PDRIVER_OBJECT ntDriverObject;
-static KEVENT ntImageGate;
-static BOOLEAN ntImagePinned;
-
-/* PASSIVE_LEVEL. Caller holds no driver lock. The lookup worker and raw
- * kick DPC can still be returning after their last storage access. NT 3.50
- * has no image-holding work item, so keep one reference until reboot. */
-static NTSTATUS ntPinImage(void)
-{
-    NTSTATUS status = 0;
-
-    (void)KeWaitForSingleObject(&ntImageGate, Executive, KernelMode, FALSE, NULL);
-    if (!ntImagePinned) {
-        status = ObReferenceObjectByPointer(ntDriverObject, 0, NULL, KernelMode);
-        ntImagePinned = (BOOLEAN)NT_SUCCESS(status);
-    }
-    KeSetEvent(&ntImageGate, IO_NO_INCREMENT, FALSE);
-    return status;
-}
 
 /* PASSIVE_LEVEL. Caller holds no driver lock. */
 static ULONG ntReadWaitSeconds(NDIS_HANDLE config)
@@ -320,7 +302,10 @@ static VOID ntRundown(RDCU_NT *adapter, BOOLEAN shutdownRegistered)
             }
         }
         if (result == RDCU_NC_OK) {
-            RdcuNtLookupJoin(adapter->Lookup);
+            if (!RdcuNtLookupJoin(adapter->Lookup)) {
+                /* The image stays until Windows is restarted. */
+                (void)ObReferenceObjectByPointer(ntDriverObject, 0, NULL, KernelMode);
+            }
             RdcuNcDestroy(adapter->Core);
             ntFreeAdapter(adapter);
             return;
@@ -386,8 +371,8 @@ static BOOLEAN ntAttachWait(RDCU_NT *adapter, RDCU_U32 waitMs
  * waits until the core has attached and read the MAC, bounded by
  * RdcUsbNetWaitSeconds (default and 0: 10 s; at most 60 s whatever the
  * setting). The wait runs at PASSIVE_LEVEL in the
- * thread that starts the adapter, not at raised IRQL; the lookup's own work
- * item runs in a system worker thread and needs nothing from this one.
+ * thread that starts the adapter, not at raised IRQL; the lookup runs in a
+ * thread of its own and needs nothing from this one.
  * Without the interface the adapter does not start. */
 static NDIS_STATUS ntInitialize(PNDIS_STATUS openError, PUINT selected,
                                PNDIS_MEDIUM media, UINT count,
@@ -431,12 +416,8 @@ static NDIS_STATUS ntInitialize(PNDIS_STATUS openError, PUINT selected,
     result = RdcuNcCreate(&host, &adapter->Core);
     if (result == RDCU_NC_OK) {
         /* The background search is unlimited; the setting bounds only the
-         * wait below. Use the critical queue for the lookup's lifetime:
-         * Initialize or Halt can wait while running on a delayed worker. */
-        NTSTATUS pinStatus = ntPinImage();
-
-        result = NT_SUCCESS(pinStatus) ? RdcuNtLookupOpen(0, 0, TRUE, &adapter->Lookup)
-                                       : (RDCU_U32)pinStatus;
+         * wait below. */
+        result = RdcuNtLookupStart(0, &adapter->Lookup);
         if (result != RDCU_NC_OK) {
             RdcuNcDestroy(adapter->Core);
         }
@@ -564,7 +545,6 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     NDIS_STATUS status;
 
     ntDriverObject = driver;
-    KeInitializeEvent(&ntImageGate, SynchronizationEvent, TRUE);
 #if defined(XHCI_FLAVOUR_QEMU)
     KeInitializeEvent(&initRecordGate, SynchronizationEvent, TRUE);
     ntWriteServiceDword(L"RdcUsbQemuDrvEntryCount", ++driverEntryCount);

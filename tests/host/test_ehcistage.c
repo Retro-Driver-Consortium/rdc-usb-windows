@@ -348,6 +348,7 @@ static void pdr_install(void)
 static int controllerRecoveryBlocked;
 static int recover_controller_inf_9x(void) { return !controllerRecoveryBlocked; }
 static void refresh_controller_inf_9x(void) {}
+static int recover_storage_infs_9x(void) { return 1; }
 static int recover_uas_inf_9x(void) { return 1; }
 static int upgBegun, uasLateReady, uasFinish, staleReads, uasReadyAtRepair;
 
@@ -400,6 +401,8 @@ static int inst_nt_drv_filter(int *driver, const int *boxes)
 }
 static int inst_nt_drv_in(const int *driver) { return *driver; }
 static int first[4], gbInf[2], cmInclude, mscThere;
+static int nCtl;
+static struct { struct { int Type; } Ctrl; int Install; } ctls[1];
 static const char *winDir = "WINDOWS";
 static const char *infName[] = { "rdcuxhcw.inf", "rdcuehcw.inf", "rdcucmw.inf" };
 static const char *infSrc[] = { "xhci", "ehci", "cm" };
@@ -407,6 +410,11 @@ static const int clsInfThere[] = { 1, 1 };
 static const char *clsInfName[] = { "rdcuhdu.inf", "rdcuserw.inf" };
 static const char *clsInfSrc[] = { "hid", "serial" };
 static const char *mscInfName[2], *mscInfSrc[2];
+static int cls_in(int i) { return clsInfThere[i]; }
+#ifndef INST_SET_STOR
+#define INST_SET_STOR 0
+#endif
+static int set_in(int s) { return s == INST_SET_STOR && mscThere; }
 static struct { int InfCount; char InfPath[W95_INF_MAX][40]; } rec;
 
 static int pkg_path(const NTW_PLAN *p, const char *inf, char *path, size_t cap)
@@ -811,6 +819,12 @@ static void check_old(int nt, int mixed, int serialStage)
                inst_eq(staged[mixed + 2], "rdcuhdu.inf") &&
                (!serialStage || inst_eq(staged[mixed + 3], "rdcuserw.inf")),
                name, "controller or class INF selection incorrect");
+        if (!mixed) {           /* an xHCI controller updated under its unticked box */
+            ctls[0].Ctrl.Type = STK_T_XHCI;
+            ctls[0].Install = nCtl = 1;
+            expect(!w95_skip_xhci_inf(), name, "the updated controller's INF was left out");
+            nCtl = 0;
+        }
     }
 }
 

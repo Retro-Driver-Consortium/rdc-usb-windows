@@ -1850,6 +1850,11 @@ static void test_s5_held(void)
     CHECK_EQ(RdcuEhciNodeSysAction(0, RDCU_EHCI_MN_SET, RDCU_EHCI_S_SLEEP3), RDCU_EHCI_NODE_PASS, "node, not started: S3 passed, no D3 requested");
     CHECK_EQ(RdcuEhciNodeSysAction(0, RDCU_EHCI_MN_SET, RDCU_EHCI_S_WORKING), RDCU_EHCI_NODE_PASS, "node, not started: S0 passed, no D0 requested");
     /* the stop's kind (question 415) */
+    CHECK_EQ(RdcuEhciShutNoDevice(1, RDCU_EHCI_S_SHUTDOWN), 1, "Windows 95, 98, ME: S5 asks for no device request");
+    CHECK_EQ(RdcuEhciShutNoDevice(0, RDCU_EHCI_S_SHUTDOWN), 0, "NT: S5 asks for it as before");
+    CHECK_EQ(RdcuEhciShutNoDevice(1, RDCU_EHCI_S_SLEEP1), 0, "VMM, S1: asked for");
+    CHECK_EQ(RdcuEhciShutNoDevice(1, RDCU_EHCI_S_HIBERNATE), 0, "VMM, S4: asked for");
+    CHECK_EQ(RdcuEhciShutNoDevice(1, RDCU_EHCI_S_WORKING), 0, "VMM, S0: asked for");
     CHECK_EQ(RdcuEhciStopGone(0, RDCU_EHCI_D0), 0, "in D0: the ordinary stop");
     CHECK_EQ(RdcuEhciStopGone(1, RDCU_EHCI_D0), 1, "gone: as gone");
     CHECK_EQ(RdcuEhciStopGone(0, RDCU_EHCI_D3), 1, "in D3: as gone, no register reached");
@@ -4209,6 +4214,7 @@ static void test_contract_host(void)
     CHECK_EQ(out[RDCU_EHCI_SET_VENDOR], 1UL, "RdcUsbVendorConfig: 1");
     CHECK_EQ(out[RDCU_EHCI_SET_SMBUS], 0xFFFFFFFFUL, "RdcUsbAmdSmbusRev unknown: all ones");
     CHECK_EQ(out[RDCU_EHCI_SET_MAX_BUS], 255UL, "RdcUsbMaxPciBus: 255");
+    CHECK_EQ(out[RDCU_EHCI_SET_ISO_BEFORE_INTERRUPT], 1UL, "RdcUsbIsoBeforeInterrupt: 1");
     for (i = 0; i < RDCU_EHCI_SET_COUNT; i++) {
         if (i != RDCU_EHCI_SET_DEBUG) {
             CHECK_EQ(st[i], RDCU_EHCI_SET_ABSENT, "nothing read: every other entry absent");
@@ -4223,8 +4229,8 @@ static void test_contract_host(void)
     out[RDCU_EHCI_SET_ISO_QUEUE_MS] = 0xA5A5A5A5UL;
     st[RDCU_EHCI_SET_ISO_QUEUE_MS] = RDCU_EHCI_SET_FOUND;
     RdcuEhciStartSettings(values, present, 0x13UL, out, st);
-    CHECK_EQ(RDCU_EHCI_SET_COUNT, 12, "twelve contract settings");
-    CHECK_EQ(RDCU_EHCI_SET_VERSION, 6, "contract table version");
+    CHECK_EQ(RDCU_EHCI_SET_COUNT, 13, "thirteen contract settings");
+    CHECK_EQ(RDCU_EHCI_SET_VERSION, 7, "contract table version");
     CHECK_EQ(RDCU_EHCI_SET_ISO_QUEUE_MS, 9, "isochronous queue row index");
     CHECK_EQ(out[RDCU_EHCI_SET_ISO_QUEUE_MS], 0, "isochronous queue default");
     CHECK_EQ(st[RDCU_EHCI_SET_ISO_QUEUE_MS], RDCU_EHCI_SET_ABSENT, "isochronous queue absent");
@@ -4234,6 +4240,9 @@ static void test_contract_host(void)
     CHECK_EQ(out[RDCU_EHCI_SET_MTT], 100UL + test_setting_row("RdcUsbHubMultiTt"), "RdcUsbHubMultiTt's row");
     CHECK_EQ(out[RDCU_EHCI_SET_OHCI_OUT], 100UL + test_setting_row("RdcUsbOhciOutPackets"),
              "RdcUsbOhciOutPackets's row");
+    CHECK_EQ(out[RDCU_EHCI_SET_ISO_BEFORE_INTERRUPT], 100UL + test_setting_row("RdcUsbIsoBeforeInterrupt"),
+             "RdcUsbIsoBeforeInterrupt's row");
+    CHECK_EQ(st[RDCU_EHCI_SET_ISO_BEFORE_INTERRUPT], RDCU_EHCI_SET_FOUND, "its row read: found");
     CHECK_EQ(st[RDCU_EHCI_SET_DEBUG], RDCU_EHCI_SET_FOUND, "a row read: found");
     CHECK_EQ(st[RDCU_EHCI_SET_OHCI_OUT], RDCU_EHCI_SET_FOUND, "the OHCI row read: found");
     CHECK_EQ(out[RDCU_EHCI_SET_XHCI_TIMEOUT], 5000UL, "no row: its default however much is read");
@@ -5424,7 +5433,7 @@ static void test_xport_flags(void)
     CHECK_EQ(RdcuEhciXportFlags(0, 1), XHCI_XPORT_F_BOT_OWN_ID, "own id only");
     CHECK_EQ(RdcuEhciXportFlags(5, 7), XHCI_XPORT_F_FORCE_BOT | XHCI_XPORT_F_BOT_OWN_ID,
              "any nonzero values turn the flags on");
-    CHECK_EQ(RDCU_EHCI_SETTING_COUNT, 9, "nine EHCI settings");
+    CHECK_EQ(RDCU_EHCI_SETTING_COUNT, 10, "ten EHCI settings");
     CHECK_EQ(test_setting_row("RdcUsbForceBulkOnly"), 6, "force is row 6");
     CHECK_EQ(test_setting_row("RdcUsbBulkOnlyOwnId"), 7, "own id is row 7");
     memset(values, 0, sizeof(values));

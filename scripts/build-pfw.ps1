@@ -5,6 +5,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-pfw.ps1
 #       [-Root <tree>] [-Watcom <dir>] [-W98Ddk <dir>]
+#       [-W2kDdk <dir>]
 #
 # Run by scripts\build-vxd.ps1, and on its own: it takes nothing of
 # rdc-usb-core.
@@ -22,7 +23,14 @@
 #       (docs\build-and-test.md): its cabinets extracted with flattened names
 #       (all\BINS_DDK\BIN_LINK.EXE), or its files placed by the kit's INFs
 #       (bin\LINK.EXE); the same files, held to the same SHA-256 either way
+#   -W2kDdk, else RDCU_W2KDDK, else tools\ntddk: the Windows 2000 DDK, whose
+#       bin\rc.exe compiles the version resource
 #   Python 3 on PATH.
+#
+# The version resource (src\vxd\pfw\rdcupfw.rc) is attached after the link by
+# scripts\vxd-version.py, which writes what the 98 DDK's ADRC2VXD.EXE writes:
+# the record after the last page, and its place in two fields of the LE
+# header. The image as linked stays in the flavour's folder as rdcupfw.le.
 #
 # Output: out\vxd\x86\RDCUPFW.VXD, and out\vxd\x86\qemu\RDCUPFW.VXD, the test
 # build's, which writes to port 0E9h; each flavour's stage, objects, map and
@@ -38,6 +46,7 @@ param(
     [string]$Root = "",
     [string]$Watcom = "",
     [string]$W98Ddk = "",
+    [string]$W2kDdk = "",
     [switch]$Shipped
 )
 
@@ -51,6 +60,9 @@ if ($W98Ddk -eq "") {
     $W98Ddk = if ($env:RDCU_W98DDK) { $env:RDCU_W98DDK } else { Join-Path $Root "tools\win98ddk-extracted" }
     if (-not $env:RDCU_W98DDK -and -not (Test-Path -LiteralPath $W98Ddk -PathType Container)) { $W98Ddk = Join-Path $Root "tools\win98ddk" }
 }
+
+if ($W2kDdk -eq "") { $W2kDdk = if ($env:RDCU_W2KDDK) { $env:RDCU_W2KDDK } else { Join-Path $Root "tools\ntddk" } }
+$rc = Join-Path $W2kDdk "bin\rc.exe"
 
 # The images of an earlier run go first: whatever fails below, none is left.
 $bin = Join-Path $Root "out\vxd\x86"
@@ -77,6 +89,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $wbin "wdis.exe"))) {
 $py = (Get-Command python -ErrorAction SilentlyContinue)
 if (-not $py) { Write-Err "no Python 3 on PATH (scripts\pfw's link checks)"; exit 1 }
 $py = $py.Source
+if (-not (Test-Path -LiteralPath $rc -PathType Leaf)) {
+    Write-Err "no bin\rc.exe under '$W2kDdk' (the Windows 2000 DDK; -W2kDdk, RDCU_W2KDDK or tools\ntddk)"
+    exit 1
+}
 
 # Whatever stops the build below, neither the kit's linker, no output, nor an
 # image that has not passed its checks is left under out\: the import check
@@ -162,7 +178,7 @@ function Build-Flavour {
     $stage = Join-Path $o "pfw"
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item -LiteralPath (Join-Path $Root "src\include\rdcu_version.h") -Destination $o
-    foreach ($f in (Get-ChildItem -LiteralPath $pfw -File | Where-Object { @(".c", ".h", ".def") -contains $_.Extension })) {
+    foreach ($f in (Get-ChildItem -LiteralPath $pfw -File | Where-Object { @(".c", ".h", ".def", ".rc") -contains $_.Extension })) {
         Copy-Item -LiteralPath $f.FullName -Destination $stage
     }
     # -zp1: packed records, the layouts rdcu_pfw_scan.h gives byte for byte.
@@ -184,9 +200,15 @@ function Build-Flavour {
     Run (Join-Path $tools "link.exe") (@("/VXD", "/NOD", "/NOLOGO", "/SECTION:LDATA_vxdpn,ERW",
         "/OUT:$new", "/MAP:$map", "/DEF:$(Join-Path $stage 'rdcupfw.def')") + $objs)
     if (-not (Test-Path -LiteralPath $new -PathType Leaf)) { Write-Err "link.exe made no image; see $log"; exit 1 }
+    $linked = Join-Path $o "rdcupfw.le"
+    Copy-Item -LiteralPath $new -Destination $linked
     & (Join-Path $PSScriptRoot "check-build-warnings.ps1") -Log $log -IncludeLinker
     if ($LASTEXITCODE -ne 0) { Write-Err "RDCUPFW.VXD ${Flavour}: the build must be warning-free (above)"; exit 1 }
-    Run $py (@("-I", (Join-Path $checks "callcheck.py"), "--mailbox", $new, $map) + $objs)
+    Run $py (@("-I", (Join-Path $checks "callcheck.py"), "--mailbox", $linked, $map) + $objs)
+    $res = Join-Path $o "rdcupfw.res"
+    Run $rc @("/fo$res", (Join-Path $stage "rdcupfw.rc"))
+    Run $py @("-I", (Join-Path $PSScriptRoot "vxd-version.py"), $linked, $res, $new)
+    Run $py @("-I", (Join-Path $PSScriptRoot "check-maker.py"), $new)
 
     # Every object is disassembled. In the release image no port instruction
     # may be outside rdcu_pfw_io.obj (the test build's debug-console writes

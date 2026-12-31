@@ -88,9 +88,8 @@ static const TRS_ROW trsRows[] = {
     { "RdcUsbSilentInstall", TRS_TAB_USB, C, TRS_AP_BOOT, 0,
       TRS_EFF_ONE, 0, 0UL, 0UL,
       "1 also puts the list of device classes that may install without "
-      "the wizard in place first (tools\\silent\\RDCUSIL.REG's list, as "
-      "Setup and rdcuson.bat do); 0 turns the switch off and leaves the "
-      "list. Restart Windows after changing it." },
+      "the wizard in place first, as Setup does; 0 turns the switch off "
+      "and leaves the list. Restart Windows after changing it." },
     { "RdcUsbSelectiveSuspend", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
       TRS_EFF_ONE, 0, 0UL, 0UL, NULL },
     { "RdcUsbLinkKeep", TRS_TAB_USB, A, TRS_AP_CTRL, 0,
@@ -336,6 +335,8 @@ static const TRS_ROW trsRows[] = {
       TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
     { "RdcUsbHubMultiTt", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
       TRS_EFF_ONE, 0, 0UL, 0UL, NULL },
+    { "RdcUsbIsoBeforeInterrupt", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
+      TRS_EFF_NONZERO, 0, 1UL, 1UL, NULL },
     { "RdcUsbDisableControllers", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
       TRS_EFF_BITS, 0, 0UL, 0UL, NULL },
     { "RdcUsbOhciOutPackets", TRS_TAB_EHCI, A, TRS_AP_CTRL, 1,
@@ -591,6 +592,13 @@ static const INST_VALUE trsEhciValues[] = {
       "with a translator for each port", NULL, 0,
       { "one translator for all its ports", "a translator for each port",
         NULL, NULL, NULL } },
+    { "RdcUsbIsoBeforeInterrupt", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL,
+      0x3UL,
+      "let a stereo USB microphone share a USB 2.0 hub with a keyboard and a "
+      "mouse",
+      "applies at the controller's next start. Turn it off if the keyboard or "
+      "the mouse misbehaves while such a microphone records.", 0,
+      { "no: such a microphone may be refused", "yes", NULL, NULL, NULL } },
     { "RdcUsbDisableControllers", INST_INF_XHCI, INST_APPLY_ANY_XHCI, 0x0UL,
       0x0UL,
       "controller types this driver leaves alone, added together: 1 UHCI, "
@@ -1051,6 +1059,12 @@ static INST_U32 trs_mask(const TRS_ROW *r, const TRS_ENV *e)
     }
     if (trs_loc(r) == TRS_LOC_BOOT || trs_drive_row(r)) {
         return v->Settable;
+    }
+    if (e->Inst.Nt && inst_env_older(&e->Inst) &&
+        inst_eq(r->Name, "RdcUsbInterruptMode")) {
+        /* Mode 4 on NT 3.1 to 4.0 is Setup's /set alone: the rows it goes
+         * with are not in this window there. */
+        return inst_def_set_mask(v, &e->Inst) & ~0x10UL;
     }
     return inst_def_set_mask(v, &e->Inst);
 }
@@ -1787,6 +1801,7 @@ static const char *const trsBinaryRows[] = {
     "RdcUsbVendorConfig",
     "RdcUsbUsb3Hubs",
     "RdcUsbHubMultiTt",
+    "RdcUsbIsoBeforeInterrupt",
     "RdcUsbDisableControllers",
     "RdcUsbOhciOutPackets",
 };

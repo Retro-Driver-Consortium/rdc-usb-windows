@@ -163,6 +163,16 @@ unsigned int RdcuCoexPageVersion(unsigned int nt, unsigned int oldNt,
                                  const volatile unsigned long *minorField,
                                  unsigned long *major, unsigned long *minor);
 
+/* Whether the PDO of a hub completes the request of IRP code `major` with
+ * success, as the hub's FDO does (issue 0123): an open, a close or a
+ * cleanup, on NT 3.1 to 4.0 alone. There an open that asks for no access is
+ * given to the device object that has the name and not to the top of its
+ * stack, and the requests on the handle go to the top. `oldNt` as for
+ * RdcuCoexPageVersion; `hub` 1 for the root hub's PDO and an external
+ * hub's. Pure. Any IRQL; no lock needed, any may be held. */
+unsigned int RdcuCoexHubOpens(unsigned int oldNt, unsigned int hub,
+                              unsigned int major);
+
 /* RDCU_COEX_OPEN_*: the answer of one open by name, from its NTSTATUS.
  * Pure. Any IRQL; no lock needed, any may be held. */
 unsigned int RdcuCoexOpen(unsigned long status);

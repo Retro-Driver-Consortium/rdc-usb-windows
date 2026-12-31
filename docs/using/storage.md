@@ -1,6 +1,6 @@
 # USB storage
 
-The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm, 1.7 or later on Windows 95 and 1.5 or later on Windows NT, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
 `rdcumsc.sys`, rdc-usb-function-drivers' storage front end, gives USB mass storage devices (USB sticks, card reader slots, USB floppy drives and CD or DVD drives) as drives on Windows 95 and Windows NT 3.1 to 4.0, where rdc-winwdm loads it (`WINWDM.386` on Windows 95, `WDMHOST.SYS` on NT). It serves devices that use Bulk-Only, CBI or UAS.
 

@@ -65,8 +65,9 @@ const char *inst_w95_ours(int type);
 
 /* The switches the Windows 95 route takes (question 1331): /uninstall,
  * /list, /yes, /defaults, /force, /nopause, /log, /dir (read, not used:
- * the route reads 95\), the console's word and the four boxes'
- * switches (with /usb, which /xhci sets). NULL when every switch given is
+ * the route reads 95\), the console's word, the four boxes'
+ * switches (with /usb, which /xhci sets), and those of the class driver sets
+ * (inst_set_switch). NULL when every switch given is
  * one of these, else the refusal's text. */
 const char *inst_w95_switches(const INST_OPTS *o);
 
@@ -308,6 +309,10 @@ int inst_w95_own_name(const char *name);
  * stops the run before any change. */
 int inst_w95_class_pair(int inf, int img);
 int inst_w95_class_triplet(int inf, int img, int mon);
+/* 1 where a device entry's Driver and Class values (each 1 read, 0 absent,
+ * -1 unreadable) are those Windows leaves for a device without a driver. */
+int inst_w95_refused(int driver, int hasClass, const char *cls);
+
 int inst_w95_prn_owned(int key, int driver, int file, int owned, int intent);
 /* A command for the warm registration. shortDll is the absolute short
  * path returned by Windows. 0 if it cannot be used as an unquoted token

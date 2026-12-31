@@ -160,26 +160,26 @@ function New-InstallerTable {
         @(@{ File = "rdcu_inst_board.c"; Flags = "$w3 $mt /DXHCI_HOST_TEST /DCM_OSCP_RELEASE" })
     # The script installer: the console's units and flags, its own front end, the console's manifest.
     $scrUnits = @(@{ File = "rdcuscr.c"; Flags = "$w3 $mt" }) + @($conUnits | Select-Object -Skip 1)
-    # The finishing program: the console's units and flags, its own WinMain, no resource.
+    # The finishing program: the console's units and flags, its own WinMain, its version resource.
     $finUnits = @(@{ File = "rdcufin.c"; Flags = "$w3 $mt" }) + @($conUnits | Select-Object -Skip 1)
     $winUnits = @(@{ File = "rdcuwiz.c"; Flags = "$w3 /MT" }, @{ File = "rdcu_wiz_lay.c"; Flags = "$w3 /MT" }, @{ File = "rdcu_inst_help.c"; Flags = "$w3 /MT" }) +
         @($common + $rt + $rtI | ForEach-Object { @{ File = $_; Flags = "$w3 /MT" } })
     $preWin = @($pre | ForEach-Object { @{ Command = ($_.Command -replace "^cl $([regex]::Escape($w3)) $([regex]::Escape($mt))", "cl $w3 /MT"); Reads = $_.Reads } })
     $t = @(
         @{ Name = $con; Tool = $tool; Dir = "installer"; Output = $con; Held = $held; Units = $conUnits
-           Steps = @(@{ Command = "rc $rcI/fo rdcuin$sfx.res rdcuinst.rc"; Reads = @("rdcuinst.rc", "rdcuinst.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "..\include\rdcu_version.h") }) + $pre + @(
+           Steps = @(@{ Command = "rc $rcI/fo rdcuin$sfx.res rdcuinst.rc"; Reads = @("rdcuinst.rc", "rdcuinst.manifest", "rdcu_inst_btm.h", "rdcusil.reg", "..\wdm\txtsetup.oem", "..\include\rdcu_version.h") }) + $pre + @(
                @{ Command = "cl $w3 $mt /Fe$con rdcuinst.c $($common -join ' ') $objs $rtLink $rtILink rdcuin$sfx.res advapi32.lib /link /SUBSYSTEM:$subC"
                   Reads = @("rdcuinst.c") + $common + $rt + $rtI + $cmHeaders }) },
         @{ Name = $scr; Tool = $tool; Dir = "installer"; Output = $scr; Held = $held; Units = $scrUnits
-           Steps = @(@{ Command = "rc $rcI/fo rdcusc$sfx.res rdcuinst.rc"; Reads = @("rdcuinst.rc", "rdcuinst.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "..\include\rdcu_version.h") }) + $pre + @(
+           Steps = @(@{ Command = "rc $rcI/fo rdcusc$sfx.res rdcuinst.rc"; Reads = @("rdcuinst.rc", "rdcuinst.manifest", "rdcu_inst_btm.h", "rdcusil.reg", "..\wdm\txtsetup.oem", "..\include\rdcu_version.h") }) + $pre + @(
                @{ Command = "cl $w3 $mt /Fe$scr rdcuscr.c $($common -join ' ') $objs $rtLink $rtILink rdcusc$sfx.res advapi32.lib /link /SUBSYSTEM:$subC"
                   Reads = @("rdcuscr.c") + $common + $rt + $rtI + $cmHeaders }) },
         @{ Name = $fin; Tool = $tool; Dir = "installer"; Output = $fin; Held = $held; Units = $finUnits
-           Steps = $pre + @(
-               @{ Command = "cl $w3 $mt /Fe$fin rdcufin.c $($common -join ' ') $objs advapi32.lib user32.lib /link /SUBSYSTEM:WINDOWS,$sub"
+           Steps = @(@{ Command = "rc $rcI/fo rdcufn$sfx.res rdcufin.rc"; Reads = @("rdcufin.rc", "..\include\rdcu_version.h") }) + $pre + @(
+               @{ Command = "cl $w3 $mt /Fe$fin rdcufin.c $($common -join ' ') $objs rdcufn$sfx.res advapi32.lib user32.lib /link /SUBSYSTEM:WINDOWS,$sub"
                   Reads = @("rdcufin.c") + $common + $cmHeaders }) },
         @{ Name = $win; Tool = $tool; Dir = "installer"; Output = $win; Held = $held; Units = $winUnits
-           Steps = @(@{ Command = "rc $rcI$rcScope/fo rdcuwz$sfx.res rdcuwiz.rc"; Reads = @("rdcuwiz.rc", "rdcuwiz.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
+           Steps = @(@{ Command = "rc $rcI$rcScope/fo rdcuwz$sfx.res rdcuwiz.rc"; Reads = @("rdcuwiz.rc", "rdcuwiz.manifest", "rdcu_inst_btm.h", "rdcusil.reg", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
                @{ Command = "cl $w3 /MT /Fe$win rdcuwiz.c rdcu_wiz_lay.c $($common -join ' ') rdcu_inst_help.c $objs $rtLink $rtILink rdcuwz$sfx.res $wlibs /link /SUBSYSTEM:WINDOWS,$sub"
                   Reads = @("rdcuwiz.c", "rdcu_wiz_lay.c", "rdcu_inst_help.c") + $common + $rt + $rtI + $cmHeaders }) }
     )
@@ -188,7 +188,7 @@ function New-InstallerTable {
         $earlyUnits = @(@{ File = "rdcuwiz.c"; Flags = $earlyFlags }, @{ File = "rdcu_wiz31.c"; Flags = "$w3 /MT" }) +
             @($winUnits | Select-Object -Skip 1)
         $t += @{ Name = "RDCUWZ31.EXE"; Tool = $tool; Dir = "installer"; Output = "RDCUWZ31.EXE"; Held = $held; Units = $earlyUnits
-                 Steps = @(@{ Command = "rc /fo rdcuwz31.res rdcuwz31.rc"; Reads = @("rdcuwz31.rc", "rdcuwiz.rc", "rdcu_wiz31.h", "rdcuwiz.manifest", "rdcu_inst_btm.h", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
+                 Steps = @(@{ Command = "rc /fo rdcuwz31.res rdcuwz31.rc"; Reads = @("rdcuwz31.rc", "rdcuwiz.rc", "rdcu_wiz31.h", "rdcuwiz.manifest", "rdcu_inst_btm.h", "rdcusil.reg", "..\wdm\txtsetup.oem", "rdcuwiz_res.h", "..\tree\rdcutree.ico", "..\include\rdcu_version.h") }) + $preWin + @(
                      @{ Command = "cl $earlyFlags /c /Fordcuwz31.obj rdcuwiz.c"; Reads = @("rdcuwiz.c", "rdcu_wiz31.h") },
                      @{ Command = "cl $w3 /MT /FeRDCUWZ31.EXE rdcuwz31.obj rdcu_wiz31.c rdcu_wiz_lay.c $($common -join ' ') rdcu_inst_help.c $objs $rtLink $rtILink rdcuwz31.res $wlibs /link /SUBSYSTEM:WINDOWS,3.10 /OSVERSION:3.10"
                         Reads = @("rdcu_wiz31.c", "rdcu_wiz31.h", "rdcu_wiz_lay.c", "rdcu_inst_help.c") + $common + $rt + $rtI + $cmHeaders }) }
@@ -242,7 +242,8 @@ $diTable = @{
         @{ Command = "wcc $diFlags rdcudi.c"; Reads = @("rdcudi.c", "rdcu_di_sys.h", "rdcu_di_core.h", "..\..\include\rdcu_version.h", "obj\inc\setupx.h", "obj\inc\windows.h") },
         @{ Command = "wcc $diFlags rdcu_di_sys.c"; Reads = @("rdcu_di_sys.c") },
         @{ Command = "wcc $diFlags rdcu_di_core.c"; Reads = @("rdcu_di_core.c") },
-        @{ Command = "wlink system windows option quiet option map=rdcudi.map option stack=16k name rdcudi.exe file { rdcudi.obj rdcu_di_sys.obj rdcu_di_core.obj } library obj\setupx.lib"; Reads = @("obj\setupx.lib") })
+        @{ Command = "wlink system windows option quiet option map=rdcudi.map option stack=16k name rdcudi.exe file { rdcudi.obj rdcu_di_sys.obj rdcu_di_core.obj } library obj\setupx.lib"; Reads = @("obj\setupx.lib") },
+        @{ Command = "wrc -q -bt=windows rdcudi.rc rdcudi.exe"; Reads = @("rdcudi.rc", "rdcudi.ver") })
 }
 
 $failed = 0
@@ -280,6 +281,7 @@ foreach ($a in $Arch) {
         if ($Programs.Count -gt 0 -and $Programs -notcontains "RDCUDI.EXE") { continue }
         $why = Test-ToolKit $kits "watcom"
         if ($null -eq $why) { $why = Copy-Ddk98 (Join-Path $stage "installer\di") }
+        if ($null -eq $why) { $why = New-Win16Version $kits (Join-Path $stage "installer\di") "rdcudi" }
         if ($null -ne $why) { Write-Err "RDCUDI.EXE: not built: $why"; $failed = 1; continue }
         $tables = @($diTable)
     } else {

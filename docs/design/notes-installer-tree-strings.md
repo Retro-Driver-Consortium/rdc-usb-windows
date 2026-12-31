@@ -790,6 +790,7 @@ Approved as it stands (roadmap question 30): the 497 register rows at commit aa0
 | fdcode | `src/installer/rdcu_inst_eng.c inst_eng_fn_line` |  | `not selected` |
 | fdcode | `src/installer/rdcu_inst_eng.c inst_eng_fn_line` |  | `copied only: Windows' own driver serves this` |
 | fdcode | `src/installer/rdcu_inst_eng.c inst_eng_fn_line` |  | `copied only: service could not be read` |
+| 0126 | `src/installer/rdcu_inst_eng.c fn_unread_text` (the storage row, an unknown storage installation) |  | `copied only: unknown USB storage files found / left out: unknown USB storage files found` |
 | fdcode | `src/installer/rdcu_inst_eng.c inst_eng_fn_line` |  | `selected for installation` |
 | fdcode | `src/installer/rdcu_inst_eng.c inst_eng_fn_line` |  | `copied only: NUSB's storage serves this` |
 | fdcode | `src/installer/rdcu_inst_eng.c fn_install_row` |  | `%s: completed.` |

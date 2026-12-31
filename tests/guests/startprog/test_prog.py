@@ -161,7 +161,11 @@ class Media(unittest.TestCase):
         self.assertIn("COPY B:\\WINWDM.386 C:\\WINDOWS\\WINWDM\\WINWDM.386", a)
         self.assertLess(a.index("COPY B:"), a.index("REGEDIT"))
         self.assertNotIn("WINWDM", R.w95_setup_autoexec())
-        self.assertIn("\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"", R.W95_WW_REG)
+        self.assertIn("\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"", R.w95_ww_reg("1.10"))
+        self.assertIn("Uninstall\\WdmKit]\n\"DisplayVersion\"=\"1.10\"\n", R.w95_ww_reg("1.10"))
+        for bad in ("", None, "1", "1.7 beta", "1.7\n"):
+            with self.assertRaises(SystemExit):
+                R.w95_ww_reg(bad)
 
     def test_post_lines_and_the_registration_check(self):
         post = "copy c:\\x.log a:\\x.txt"

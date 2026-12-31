@@ -421,7 +421,7 @@ moved from the USB 2.0 controller to rdcuxhci), RdcUsbIntelIrqRoute and
 RdcUsbIntelNoRouteIrq (the Intel interrupt repairs; the second on Windows
 2000 and XP), RdcUsbInterruptMode, RdcUsbForceBulkOnly and RdcUsbSilentInstall
 (Windows 98 SE and ME: turning it on also puts the list of device classes
-in place, as Setup and rdcuson.bat do). Logging level... opens the
+in place, as Setup does). Logging level... opens the
 logging level window (above). On the Thunderbolt / USB4 tab they are
 RdcUsbCmMode, RdcUsbCmApprove and RdcUsbCmSafeEject. SETTINGS.TXT, at the root
 of the download, says what each does.

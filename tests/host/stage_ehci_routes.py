@@ -420,6 +420,14 @@ start_routes += [function(pnp, name) for name in (
 (stage / 'ehci_start_failure.h').write_bytes(
     ('\n\n'.join(start_routes) + '\n').replace('\n', '\r\n').encode('ascii'))
 
+# The connection manager's lines around its register window's mapping (test_map).
+nhi = (root / 'src/wdm/cm/rdcu_cm_nhi.c').read_text(encoding='ascii')
+cm_map = between(function(nhi, 'CmNhiStartWork'), '    nhi->StartStatus = RdcuMapWindow(',
+                 "    /* The platform's USB4 handover").replace('return;', 'return 0;')
+(stage / 'cm_map_route.h').write_bytes(
+    ('static int cmMapRoute(PCM_NHI nhi)\n{\n    PVOID window;\n\n' + cm_map +
+     '    return 1;\n}\n').replace('\n', '\r\n').encode('ascii'))
+
 # Read the live controller door's early completion before the IOCTL handlers.
 hcd_door = (root / 'src/wdm/rdcu_hcd_door.c').read_text(encoding='ascii')
 gate = between(function(hcd_door, 'HcdDoorControllerIoctl'),
@@ -468,6 +476,16 @@ n5_modes = between(n5_init, '    ULONG attributes =', '    netEarlyTrace("net.in
 n5_modes += between(n5_init, '#if defined(_M_IX86)\n    vmmVersion =',
                     '    NdisMSetAttributesEx(')
 n5_open += ['static void testInitializeModes(PNET_ADAPTER a)\n{\n' + n5_modes + '}']
+# Where Initialize puts in and the free takes out first edition's PnP handler.
+n5_fepnp = [function(n5main, 'netFreeAdapter'),
+            'static void testInitializeObjects(PNET_ADAPTER a, PDEVICE_OBJECT fdo,\n'
+            '                                  PDEVICE_OBJECT lower, ULONG vmmVersion,\n'
+            '                                  RDCU_N5_VERSION version)\n{\n'
+            '    int serial = RdcuPlatIs98Fe(version.Major, version.Minor,\n'
+            '                                version.Build, vmmVersion);\n\n' +
+            between(n5_init, '    a->Lower = lower;\n', '    status = NetCmAcquire(a);') + '}']
+(stage / 'test_n5_fepnp.inc').write_bytes(
+    ('\n\n'.join(n5_fepnp) + '\n').replace('\n', '\r\n').encode('ascii'))
 (stage / 'test_n5_open.inc').write_bytes(
     ('\n\n'.join(n5_open) + '\n').replace('\n', '\r\n').encode('ascii'))
 
@@ -475,7 +493,8 @@ n5_open += ['static void testInitializeModes(PNET_ADAPTER a)\n{\n' + n5_modes + 
 # A device reset's restore with the alternate's select and the pipes' open.
 (stage / 'ehci_usbdi_reset.h').write_bytes((
     '\n\n'.join(function(usbdi, name) for name in (
-        'SelectAlt', 'PipeOpenAgain', 'RdcuSvcDevResetRestore')) +
+        'PipeClose', 'SelectAlt', 'PipeOpenAgain', 'PipeReopen',
+        'RdcuSvcDevResetRestore')) +
     '\n').replace('\n', '\r\n').encode('ascii'))
 
 

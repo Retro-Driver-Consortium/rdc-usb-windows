@@ -1,5 +1,6 @@
 /* Record 0083: Windows 95 route glue over file and devnode fixtures. */
 #include "rdcu_nodialog.h"
+#define FX_FILE_MAX 64
 #include "ext_route_fixture.h"
 #include "../installer/rdcu_inst_w95w.h"
 #include "../installer/rdcu_inst_wwdm.h"
@@ -15,6 +16,7 @@ static const INST_W95_OPS *ops;
 static INST_OPTS options;
 static int bound, ctlState, helperCalls, helperVerdict, changed, wrongLoader;
 static int cmPresent;
+static int prnFake;             /* the class sets' runs */
 static char record[W95_REC_BYTES];
 static const char hosted_id[] = "USB\\VID_0403&PID_6001\\1-0000:00:05.0-1";
 /* hashSwap: after the first hash of that file its bytes change (record 0250). */
@@ -56,6 +58,7 @@ static int job(int j, const char *id, const char *d, const char *inf, const char
 {
     (void)d; (void)force; (void)detail; (void)cap;
     CHECK(saved, "record saved before helper job");
+    if (prnFake) { CHECK(j == INST_DI_INSTALL, "a controller is only installed"); return INST_DI_V_INSTALLED; }
     CHECK(classId == NULL, "a remove job names no class-code model");
     (void)inf; (void)nocopy;
     CHECK(j == INST_DI_REMOVE && strcmp(id, hosted_id) == 0,
@@ -211,7 +214,14 @@ static void usbd_read(const char *p, W95_USBD_SEEN *s)
 }
 /* These paths have no network, changed settings or controllers to give
  * back, and register no printer monitor. Fail if the route reaches them. */
-static int prn_register(void) { CHECK(0, "unexpected printer registration"); return 0; }
+static int prnRegisters;
+static void prn_registered(void);
+static int prn_register(void)
+{
+    if (prnFake) { prnRegisters++; prn_registered(); return 1; }
+    CHECK(0, "unexpected printer registration");
+    return 0;
+}
 static int set_write(const INST_OPTS *o)
 {
     CHECK_EQ(o->SetCount, 0, "no settings in audio route");
@@ -724,9 +734,13 @@ static int fx_hid_rmdir(const char *dir)
 #define RemoveDirectoryA fx_hid_rmdir
 
 #include "ext_w95w_body.h"
+static void prn_registered(void) { prnOpen = ERROR_SUCCESS; prnDriver = "rdcuprmn.dll"; }
+
 static void reset(void)
 {
     int i;
+    for (i = 0; i < INST_SETS; i++) { setOn[i] = 1; setPick[i] = -1; }
+    prnFake = prnRegisters = 0;
     cmPresent = cmValue = mwValue = mwExists = netBranch = failNetClass = nCtl = 0;
     cmSecondValue = failNetSet = failMwSet = pfwRemovals = 0;
     cmSecondType = REG_DWORD;
@@ -2066,6 +2080,7 @@ static void serial_port_95_update(void)
 }
 
 static int serialScanCalls;
+static int setDevices, setDevicesResult = 1;
 static int serialScanFails;
 
 /* The names put_file leaves behind a run that was cut. A partial .RD$ stops
@@ -2195,14 +2210,14 @@ static void serial_port_95_failure(void)
     }
 }
 
-/* An earlier rdc-winwdm: a new installation gets no serial file, and one
- * with the 0.1.9.0 pair keeps it byte for byte. The rest is installed. */
-static void serial_older_winwdm_95(void)
+/* An installation without the serial set, or with the 0.1.9.0 pair, as an
+ * earlier release left it with rdc-winwdm 1.5: Setup run again with nothing
+ * ticked brings the whole set. */
+static void serial_owed_95(void)
 {
     static const char *const at[] = { "C:\\WIN\\INF\\OTHER\\rdcuserw.inf",
         "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys", "C:\\WIN\\SYSTEM\\rdcusrpd.vxd" };
     static const char *const name[] = { "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd" };
-    INST_W95_OPS *front = (INST_W95_OPS *)ops;
     char from[W95_PATH], current[65], previous[65];
     int had, i;
 
@@ -2210,7 +2225,6 @@ static void serial_older_winwdm_95(void)
     inst_sha256((const unsigned char *)"old", 3, previous);
     for (had = 0; had < 2; had++) {
         reset();
-        front->SerialHost = 0;
         base_package();
         for (i = 0; i < 3; i++) {
             src95(from, sizeof(from), name[i]);
@@ -2224,32 +2238,15 @@ static void serial_older_winwdm_95(void)
         CHECK(package_read(0), "read the Windows 95 media");
         usbdHow = W95_USBD_KEEP;
         options.Yes = 1;
-        CHECK(inst_w95_plan_out() != INST_EXIT_REFUSED, "an earlier rdc-winwdm does not stop Setup");
-        CHECK(strstr(output, INST_SERIAL_WINWDM) != NULL &&
-              strstr(output, "The class driver rdcuserw.inf") == NULL,
-              "the plan says what USB serial needs and offers no serial file");
-        failSave = 1;
-        CHECK_EQ(inst_w95_run(), INST_EXIT_FAILED, "the first record write fails");
-        CHECK(!inst_w95_rec_ours_as(&rec, name[0], current) &&
-              !inst_w95_rec_ours_as(&rec, name[1], current) && !sum_recorded(name[2]),
-              "the record claims no serial file of this package");
-        failSave = 0;
-        CHECK_EQ(inst_w95_run(), INST_EXIT_DONE, "the rest is installed");
-        for (i = 0; i < 3; i++) {
-            CHECK(had && i < 2 ? inst_eq(fx_file(at[i])->sha, previous) : file_state(at[i]) == 0,
-                  "an earlier rdc-winwdm leaves the serial files as they were");
-        }
-        CHECK(sum_recorded("rdcuserw.inf") == had, "only the earlier serial receipt is kept");
-        /* rdc-winwdm updated, Setup run again, nothing ticked. */
         nCtl = 0;
         CHECK(!serial_owed(), "no controller of ours, no serial work");
         nCtl = 1;
         memset(&ctls[0], 0, sizeof(ctls[0]));
         ctls[0].Ctrl.Owner = STK_O_OURS;
-        CHECK(!serial_owed(), "an earlier rdc-winwdm leaves no serial work");
-        front->SerialHost = 1;
-        CHECK(serial_owed(), "a later rdc-winwdm makes the missing serial files work");
+        CHECK(serial_owed(), "the missing serial files are work");
         CHECK_EQ(inst_w95_plan_out(), -1, "the run goes on with nothing ticked");
+        CHECK(strstr(output, "The class driver rdcuserw.inf") != NULL &&
+              strstr(output, "rdcusrpd.vxd: put in") != NULL, "the plan offers the serial set");
         for (i = 0; i < 3; i++) fx_add(at[i], current);
         CHECK(!serial_owed(), "the whole set in place is no work");
         for (i = 0; i < 3; i++) {
@@ -2263,14 +2260,25 @@ static void serial_older_winwdm_95(void)
         }
         nCtl = 0;
         CHECK(inst_w95_uninstall() != INST_EXIT_FAILED && !file_state(at[0]) && !file_state(at[1]),
-              "uninstall removes the kept serial pair");
+              "uninstall removes the earlier serial pair");
     }
 }
 
 
-static int serial_ports_removed(int *restart)
+static int clears, clearSets, clearResult;
+static int clear_refused(const char *inf, int *restart)
 {
     (void)restart;
+    clears++;
+    CHECK(file_state(inf) == 1, "the package's INF is read");
+    clearSets |= strstr(inf, "rdcumscw.inf") ? 1 : strstr(inf, "rdcuserw.inf") ? 2 : strstr(inf, "rdcuprnw.inf") ? 4 : 8;
+    return clearResult;
+}
+
+static int devices_removed(int set, int *restart)
+{
+    (void)restart;
+    if (set != INST_SET_SER) { setDevices++; return setDevicesResult; }
     serialScanCalls++;
     return serialScanFails ? -1 : 1;
 }
@@ -2992,6 +3000,473 @@ static void hid_class_95(void)
     }
 }
 
+/* The window's Components page (inst_w95_choose): the plan, the answers after
+ * it and the boxes read back are the choices, whatever was chosen before, and
+ * the first choices give the first plan's text again. */
+static void page_controller(int i, int type, int state, int owner)
+{
+    memset(&ctls[i], 0, sizeof(ctls[i]));
+    sprintf(ctls[i].Id, "PCI\\CTL%d", i);
+    ctls[i].Ctrl.Type = type;
+    ctls[i].Ctrl.State = state;
+    ctls[i].Ctrl.Owner = owner;
+    ctls[i].Model = 1;
+}
+
+/* The questions after Summary, answered as rdcuwiz.c's w95_wiz_ask does. */
+static int pageTb, pageAudio, pageNet;
+static int page_answer(int kind, const char *text, char *b, size_t n)
+{
+    int yes = kind == INST_Q_TB ? pageTb : kind == INST_Q_NTAUDIO ? pageAudio : pageNet;
+
+    (void)text;
+    CHECK(kind == INST_Q_TB || kind == INST_Q_NTAUDIO || kind == INST_Q_TBNET,
+          "the window knows the question");
+    inst_copy(b, yes ? "Y" : "N", n);
+    return 1;
+}
+
+static void page_start(const INST_W95_OPS *base, INST_W95_OPS *front)
+{
+    int i;
+
+    reset();
+    base_package();
+    for (i = 0; i < W95_AUDIO_FILES; i++) audio_source(i);
+    *front = *base;
+    front->Window = 1;
+    front->Ask = page_answer;
+    ops = front;
+    givenOpts = NULL;
+    cmPick = -1;
+    CHECK(audio_read(), "the page's audio set is whole");
+    cmThere = 1;
+    pfwPresent = 1;
+}
+
+static int page_ask(void)
+{
+    inst_w95_plan_choices(&pageTb, &pageAudio, &pageNet);
+    return inst_w95_ask();
+}
+
+static void window_choices(void)
+{
+    const INST_W95_OPS *base = ops;
+    static INST_W95_OPS front;
+    static char text[sizeof(output)];
+    int offered[W95_CHOICES], on[W95_CHOICES], first95[W95_CHOICES];
+    int mask, i;
+
+    memset(on, 0, sizeof(on));
+    page_start(base, &front);
+    page_controller(0, STK_T_UHCI, STK_S_UNSERVED, STK_O_NONE);
+    page_controller(1, STK_T_EHCI, STK_S_UNSERVED, STK_O_NONE);
+    page_controller(2, STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE);
+    nCtl = 3;
+    output[0] = '\0';
+    CHECK_EQ(inst_w95_plan_out(), -1, "the first plan goes on");
+    strcpy(text, output);
+    inst_w95_boxes(offered, first95);
+    CHECK(offered[W95_C_OLD] && offered[W95_C_XHCI] && offered[W95_C_TB] && offered[W95_C_AUDIO],
+          "each box the console prints or asks for is offered");
+    CHECK(first95[W95_C_OLD] && first95[W95_C_XHCI] && !first95[W95_C_TB] && !first95[W95_C_AUDIO],
+          "controllers without a driver ticked, Thunderbolt and audio not");
+    /* Up and then down, so that each choice follows a different one. */
+    for (i = 0; i < 32; i++) {
+        int code, want;
+
+        mask = i < 16 ? i : 31 - i;
+        on[W95_C_OLD] = mask & 1; on[W95_C_XHCI] = (mask >> 1) & 1;
+        on[W95_C_TB] = (mask >> 2) & 1; on[W95_C_AUDIO] = (mask >> 3) & 1;
+        output[0] = '\0';
+        want = mask ? -1 : INST_EXIT_DONE;
+        CHECK_EQ(inst_w95_choose(on), want, "a plan is made for every choice, none for nothing ticked");
+        CHECK((strstr(output, "nothing is changed.") != NULL) == !mask, "Summary says so when nothing is ticked");
+        CHECK(ctls[0].Install == on[W95_C_OLD] && ctls[1].Install == on[W95_C_OLD] &&
+              ctls[2].Install == on[W95_C_XHCI], "the controllers planned are those ticked");
+        CHECK(cmInclude == on[W95_C_TB] && audioSelected == on[W95_C_AUDIO],
+              "Thunderbolt and audio are planned as ticked");
+        CHECK((strstr(output, "[x] Thunderbolt / USB4") != NULL) == on[W95_C_TB] &&
+              (strstr(output, "[x] Class: USB audio and MIDI") != NULL) == on[W95_C_AUDIO],
+              "Summary prints the choices");
+        CHECK(strstr(output, "[x] Thunderbolt networking") == NULL,
+              "networking stays off, it has no box");
+        inst_w95_boxes(offered, first95);
+        CHECK(memcmp(first95, on, sizeof(on)) == 0, "the page shows its own choices again");
+        code = page_ask();
+        CHECK_EQ(code, want, "Install goes on with something ticked, else nothing is done");
+        CHECK(ctls[0].Install == on[W95_C_OLD] && ctls[2].Install == on[W95_C_XHCI] &&
+              cmInclude == on[W95_C_TB] && audioSelected == on[W95_C_AUDIO],
+              "the answers after Summary leave the plan as it was");
+    }
+    on[W95_C_OLD] = on[W95_C_XHCI] = 1; on[W95_C_TB] = on[W95_C_AUDIO] = 0;
+    output[0] = '\0';
+    CHECK_EQ(inst_w95_choose(on), -1, "back to the first choices");
+    CHECK(strcmp(output, text) == 0 && memcmp(&pageOpts, &options, sizeof(options)) == 0,
+          "the first choices give the first plan and the switches as given");
+
+    /* An installed driver: ticked, and an untick gives it back as /noxhci does. */
+    page_start(base, &front);
+    page_controller(0, STK_T_UHCI, STK_S_SERVED, STK_O_OURS);
+    page_controller(1, STK_T_XHCI, STK_S_SERVED, STK_O_OURS);
+    nCtl = 2;
+    CHECK_EQ(inst_w95_plan_out(), -1, "an update's first plan goes on");
+    inst_w95_boxes(offered, on);
+    CHECK(on[W95_C_OLD] && on[W95_C_XHCI], "an update shows the installed drivers ticked");
+    on[W95_C_XHCI] = 0;
+    CHECK_EQ(inst_w95_choose(on), -1, "an untick of an installed driver is planned");
+    CHECK(gbAct[1] == W95_GB_REMOVE && gbAct[0] == W95_GB_NONE && !ctls[1].Install,
+          "only the unticked controller is given back");
+    on[W95_C_OLD] = 0;
+    CHECK_EQ(inst_w95_choose(on), INST_EXIT_REFUSED, "all given back is the uninstall: refused as on the console");
+    on[W95_C_XHCI] = on[W95_C_OLD] = 1;
+    CHECK(inst_w95_choose(on) == -1 && !gbAny && ctls[1].Install,
+          "a refused choice can be changed back");
+
+    /* Another maker's driver: not ticked first, a tick is /xhci. */
+    page_start(base, &front);
+    page_controller(0, STK_T_XHCI, STK_S_SERVED, STK_O_OTHER);
+    nCtl = 1;
+    (void)inst_w95_plan_out();
+    inst_w95_boxes(offered, on);
+    CHECK(!offered[W95_C_OLD] && offered[W95_C_XHCI] && !on[W95_C_XHCI],
+          "another driver's controller is left out until ticked");
+    on[W95_C_XHCI] = 1;
+    CHECK(inst_w95_choose(on) == -1 && ctls[0].Install && pageOpts.StkTick[STK_T_XHCI],
+          "a tick is the console's switch");
+
+    /* Ours and another's under the one box: unticked, ours updated and the
+     * other left alone; a tick and an untick again change nothing. */
+    page_start(base, &front);
+    page_controller(0, STK_T_UHCI, STK_S_SERVED, STK_O_OURS);
+    page_controller(1, STK_T_EHCI, STK_S_SERVED, STK_O_OTHER);
+    nCtl = 2;
+    for (i = 0; i < 3; i++) {
+        CHECK_EQ(i == 0 ? inst_w95_plan_out() : inst_w95_choose(on), -1, "a mixed set is planned");
+        inst_w95_boxes(offered, on);
+        CHECK(on[W95_C_OLD] == (i == 1), "the box starts unticked over another's driver");
+        CHECK(ctls[0].Install && ctls[1].Install == (i == 1), "ours is updated, the other left until a tick");
+        CHECK(gbAct[0] == W95_GB_NONE && gbAct[1] == W95_GB_NONE, "nothing is given back");
+        on[W95_C_OLD] = i == 0;
+    }
+
+    /* An xHCI controller of ours beside one that could not be read: updated
+     * under the unticked box, so its INF is staged and recorded too. */
+    page_start(base, &front);
+    page_controller(0, STK_T_XHCI, STK_S_SERVED, STK_O_OURS);
+    page_controller(1, STK_T_XHCI, STK_S_UNREAD, STK_O_NONE);
+    page_controller(2, STK_T_UHCI, STK_S_UNSERVED, STK_O_NONE);
+    nCtl = 3;
+    CHECK_EQ(inst_w95_plan_out(), -1, "an unread xHCI beside ours is planned");
+    CHECK(!first[STK_T_XHCI] && ctls[0].Install && !ctls[1].Install && !w95_skip_xhci_inf(),
+          "ours is updated and its INF is not skipped");
+
+    /* The command line's switches are the first choices; the page wins over them. */
+    page_start(base, &front);
+    options.Thunderbolt = options.Audio = 1;
+    CHECK(audio_read(), "read the set again for /audio");
+    page_controller(0, STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE);
+    nCtl = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "a plan with /thunderbolt and /audio");
+    inst_w95_boxes(offered, on);
+    CHECK(on[W95_C_TB] && on[W95_C_AUDIO], "the switches tick the boxes");
+    on[W95_C_TB] = on[W95_C_AUDIO] = 0;
+    CHECK(inst_w95_choose(on) == -1 && page_ask() == -1 && !cmInclude && !audioSelected,
+          "an untick wins over the switch");
+    CHECK(options.Thunderbolt && options.Audio, "the given switches are not written over");
+
+    /* Nothing planned at first, with /noaudio: the page is still reached. */
+    page_start(base, &front);
+    options.NoAudio = 1;
+    page_controller(0, STK_T_XHCI, STK_S_SERVED, STK_O_OTHER);
+    nCtl = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "a first plan with no work goes on to the page");
+    inst_w95_boxes(offered, on);
+    CHECK(!on[W95_C_XHCI] && !on[W95_C_TB] && !on[W95_C_AUDIO], "nothing is ticked there");
+    on[W95_C_AUDIO] = 1;
+    CHECK(inst_w95_choose(on) == -1 && page_ask() == -1 && audioSelected, "a tick wins over /noaudio");
+    front.Window = 0;
+    options.List = 0;
+    ops = &front;
+    givenOpts = NULL;
+    CHECK(audio_read(), "read the set again for the console");
+    cmThere = 0;
+    CHECK_EQ(inst_w95_plan_out(), INST_EXIT_DONE, "the console's plan ends as before");
+
+    /* /rdcupfw is refused in the plan, not after Install. */
+    page_start(base, &front);
+    options.Thunderbolt = options.Pfw = 1;
+    page_controller(0, STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE);
+    nCtl = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "a plan with /thunderbolt and /rdcupfw");
+    inst_w95_boxes(offered, on);
+    on[W95_C_TB] = 0;
+    CHECK_EQ(inst_w95_choose(on), INST_EXIT_REFUSED, "without Thunderbolt the plan refuses /rdcupfw");
+    on[W95_C_TB] = 1;
+    CHECK_EQ(inst_w95_choose(on), -1, "and goes on with it again");
+
+    /* The uninstall window and the console have no page. */
+    pageOpts.Uninstall = 1;
+    CHECK_EQ(inst_w95_choose(on), INST_EXIT_REFUSED, "no choice in the uninstall");
+    ops = base;
+    CHECK_EQ(inst_w95_choose(on), INST_EXIT_REFUSED, "no choice in the console");
+    givenOpts = NULL;
+    cmPick = -1;
+    reset();
+}
+
+/* The class driver sets' boxes (design record 0057, section 19). */
+static const char *const setInstalled[INST_SETS][5] = {
+    { "C:\\WIN\\INF\\OTHER\\rdcumscw.inf", "C:\\WIN\\INF\\OTHER\\rdcumsiw.inf",
+      "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys",
+      "C:\\WIN\\SYSTEM\\IOSUBSYS\\rdcumsio.pdr", NULL },
+    { "C:\\WIN\\INF\\OTHER\\rdcuserw.inf", "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuser.sys",
+      "C:\\WIN\\SYSTEM\\rdcusrpd.vxd", NULL, NULL },
+    { "C:\\WIN\\INF\\OTHER\\rdcuprnw.inf", "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcuprn.sys",
+      "C:\\WIN\\SYSTEM\\rdcuprmn.dll", NULL, NULL }
+};
+
+static int set_files(int set)
+{
+    int n = 0, i;
+
+    for (i = 0; i < 5 && setInstalled[set][i] != NULL; i++)
+        n += file_state(setInstalled[set][i]) == 1;
+    return n;
+}
+
+static void sets_package(const char *bytes)
+{
+    static const char *const names[] = { "rdcumscw.inf", "rdcumsiw.inf", "rdcumsc.sys", "rdcumsio.pdr",
+        "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd", "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll" };
+    char path[W95_PATH], hash[65], text[64];
+    unsigned int i;
+
+    base_package();
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        sprintf(text, "%s %s", names[i], bytes);
+        inst_sha256((const unsigned char *)text, strlen(text), hash);
+        src95(path, sizeof(path), names[i]);
+        fx_add(path, hash);
+    }
+}
+
+/* One console run over what is installed. */
+static int sets_run(const char *sw)
+{
+    char arg[3][32];
+    char *argv[4];
+    char err[256];
+    INST_ENV env;
+    int argc = 1;
+
+    memset(&options, 0, sizeof(options));
+    memset(&env, 0, sizeof(env));
+    argv[0] = "RDCUINST.EXE";
+    strcpy(arg[0], "/yes"); argv[argc++] = arg[0];
+    if (sw != NULL) { inst_copy(arg[1], sw, sizeof(arg[1])); argv[argc++] = arg[1]; }
+    CHECK(inst_parse_args(argc, argv, &options, err, sizeof(err)) == 0 &&
+          inst_w95_switches(&options) == NULL, "the switch is taken on Windows 95");
+    page_controller(0, STK_T_XHCI, STK_S_SERVED, STK_O_OURS);
+    nCtl = 1;
+    planned = 0;
+    setDevices = serialScanCalls = clears = clearSets = 0;
+    output[0] = '\0';
+    CHECK(package_read(0), "the package is whole");
+    CHECK_EQ(inst_w95_plan_out(), -1, "a plan is made");
+    return inst_w95_run();
+}
+
+static int set_row(int set)
+{
+    static char text[W95_REC_BYTES];
+    static W95_REC saved;
+
+    strcpy(text, record);
+    CHECK(inst_w95_rec_parse(text, &saved), "the saved record is whole");
+    return inst_w95_rec_has_set(&saved, inst_set_off_name(set));
+}
+
+static void class_sets(void)
+{
+    static const char *const no[] = { "/nostorage", "/nodrv:rdcuser", "/nodrv:rdcuprn" };
+    static const char *const yes[] = { "/storage", "/drv:rdcuser", "/drv:rdcuprn" };
+    static const char *const all[] = { "/drv:rdcumsc", "/drv:rdcuser", "/drv:rdcuprn" };
+    static const int count[] = { 4, 3, 3 };
+    INST_OPTS o;
+    int set, i, later;
+
+    memset(&o, 0, sizeof(o));
+    for (i = 0; i < INST_SETS; i++) CHECK_EQ(inst_set_switch(&o, i), -1, "no switch says nothing");
+    o.ChoiceCount = 1; o.Choice[0].Tick = 1; strcpy(o.Choice[0].Id, "-rdcuser");
+    CHECK(inst_set_switch(&o, INST_SET_SER) == 0 && inst_set_switch(&o, INST_SET_PRN) == -1, "/drv:-ID clears the box");
+    for (set = 0; set < INST_SETS; set++) {
+        /* A first install without it, then an update, then ticked, then
+         * unticked, then a removal that stops, then the next run. */
+        reset(); prnFake = 1; setDevicesResult = 1;
+        sets_package("a");
+        CHECK(sets_run(no[set]) != INST_EXIT_REFUSED, "first install with a set left out");
+        for (i = 0; i < INST_SETS; i++)
+            CHECK_EQ(set_files(i), i == set ? 0 : count[i], "only the set left out is missing");
+        CHECK(set_row(set) && !set_row((set + 1) % 3), "the record says what was left out");
+        CHECK(clears == 2 && clearSets == (7 & ~(1 << set)), "Windows looks again for the devices of the drivers new here");
+        CHECK(setDevices == 0 && serialScanCalls == 0, "nothing to take away");
+        CHECK_EQ(prnRegisters, set == INST_SET_PRN ? 0 : 1, "the port monitor is registered with its set");
+        sets_package("b");
+        CHECK(sets_run(NULL) != INST_EXIT_REFUSED, "an update");
+        CHECK(set_files(set) == 0 && set_row(set), "an update does not bring it back");
+        CHECK(clears == 2 && clearSets == (7 & ~(1 << set)), "nor its devices");
+        clearResult = set == 0 ? 1 : set == 1 ? -1 : 0;
+        options.Defaults = 1;
+        CHECK(set_defaults_clear() && inst_w95_rec_has_set(&rec, inst_set_off_name(set)),
+              "/defaults keeps the choice");
+        CHECK(sets_run(set & 1 ? all[set] : yes[set]) != INST_EXIT_REFUSED, "ticked later");
+        CHECK(set_files(set) == count[set] && !set_row(set), "it is installed and the row is gone");
+        CHECK(clears == 3 && clearSets == 7, "its devices are looked for as well");
+        CHECK((strstr(output, "of 1 USB device again") != NULL) == (set == 0) &&
+              (strstr(output, "may stay without") != NULL) == (set == 1), "what came of it is said");
+        clearResult = 0;
+        for (later = 0; later < 2; later++) {
+            setDevicesResult = later; serialScanFails = !later;
+            i = sets_run(later ? NULL : no[set]);
+            CHECK_EQ(i, later ? INST_EXIT_RESTART : INST_EXIT_STEPS, "taken away, or steps left");
+            CHECK(set_row(set) && set_files(set) == (later ? 0 : count[set]),
+                  "the files stay while a device does, and the next run takes them");
+            CHECK_EQ(setDevices + serialScanCalls, 1, "the devices go first");
+        }
+        serialScanFails = 0;
+        CHECK(!set_recorded(set) && !rec.Printer == (set == INST_SET_PRN), "no sum of it is left");
+        CHECK_EQ(sets_run(NULL), INST_EXIT_DONE, "after that there is nothing to take away");
+        CHECK(setDevices == 0 && serialScanCalls == 0, "and no device is looked for");
+        for (i = 0; i < INST_SETS; i++) if (i != set) CHECK_EQ(set_files(i), count[i], "the others stay");
+    }
+    /* A file that is not what the record names stays. */
+    reset(); prnFake = 1; setDevicesResult = 1;
+    sets_package("a");
+    sets_run(NULL);
+    fx_add(setInstalled[INST_SET_STOR][2], "3333333333333333333333333333333333333333333333333333333333333333");
+    sets_run("/nostorage");
+    CHECK_EQ(set_files(INST_SET_STOR), 1, "a changed file is left, the recorded ones go");
+    /* The unit INF's earlier name goes too. */
+    reset(); prnFake = 1;
+    sets_package("a");
+    sets_run(NULL);
+    fx_add("C:\\WIN\\INF\\OTHER\\rdcumsio.inf", "4444444444444444444444444444444444444444444444444444444444444444");
+    inst_w95_rec_sum(&rec, "rdcumsio.inf", "4444444444444444444444444444444444444444444444444444444444444444");
+    CHECK(record_write(), "record an earlier storage unit INF");
+    sets_run("/nostorage");
+    CHECK(!file_state("C:\\WIN\\INF\\OTHER\\rdcumsio.inf"), "and is removed with the set");
+    /* A port monitor of another maker: the printer driver stays. */
+    reset(); prnFake = 1;
+    sets_package("a");
+    sets_run(NULL);
+    prnSub = 1;
+    CHECK_EQ(sets_run("/nodrv:rdcuprn"), INST_EXIT_STEPS, "a monitor with ports of its own is kept");
+    CHECK(set_files(INST_SET_PRN) == 3 && set_row(INST_SET_PRN) && setDevices == 0, "with its driver and its device");
+    /* The registration names another DLL: ours stays beside it, recorded
+     * for the uninstall, and is no work for the next run. */
+    reset(); prnFake = 1;
+    sets_package("a");
+    sets_run(NULL);
+    prnDriver = "foreign.dll";
+    CHECK_EQ(sets_run("/nodrv:rdcuprn"), INST_EXIT_RESTART, "the printer driver goes");
+    CHECK(set_files(INST_SET_PRN) == 1 && file_state(setInstalled[INST_SET_PRN][2]) == 1 && sum_recorded("rdcuprmn.dll"),
+          "the port monitor's file stays, with its sum");
+    CHECK(prnDeletes == 0 && strstr(output, "left") != NULL, "and Setup says so");
+    CHECK_EQ(sets_run(NULL), INST_EXIT_DONE, "the next run");
+    CHECK_EQ(setDevices, 0, "has nothing to take away");
+    fx_add("C:\\WIN\\SYSTEM\\rdcuprmn.RD~", fx_file(setInstalled[INST_SET_PRN][2])->sha);
+    CHECK(set_recorded(INST_SET_PRN), "a copy left beside it is work");
+    setDevices = 0;
+    CHECK_EQ(sets_run(NULL), INST_EXIT_RESTART, "for the next run");
+    CHECK_EQ(setDevices, 0, "which removes no device, one there now is another's");
+    CHECK(file_state("C:\\WIN\\SYSTEM\\rdcuprmn.RD~") == 0 && !set_recorded(INST_SET_PRN), "which ends it");
+    fx_add("C:\\WIN\\SYSTEM\\rdcuprmn.RD~", "6666666666666666666666666666666666666666666666666666666666666666");
+    CHECK(!set_recorded(INST_SET_PRN), "another's file of that name is none");
+    fx_file("C:\\WIN\\SYSTEM\\rdcuprmn.RD~")->state = -1;
+    CHECK(set_recorded(INST_SET_PRN), "one that cannot be read is work until it can");
+    fx_file("C:\\WIN\\SYSTEM\\rdcuprmn.RD~")->state = 1;
+    fx_delete("C:\\WIN\\SYSTEM\\rdcuprmn.RD~");
+    prnDriver = "rdcuprmn.dll";
+    CHECK(set_recorded(INST_SET_PRN), "until the registration is ours again");
+    /* Stopped before the port monitor was put in place. */
+    reset(); prnFake = 1;
+    sets_package("a");
+    sets_run(NULL);
+    fx_add("C:\\WIN\\SYSTEM\\rdcuprmn.RD$", fx_file(setInstalled[INST_SET_PRN][2])->sha);
+    fx_delete(setInstalled[INST_SET_PRN][2]);
+    prnOpen = ERROR_FILE_NOT_FOUND;
+    CHECK_EQ(sets_run("/nodrv:rdcuprn"), INST_EXIT_RESTART, "the printer driver goes after a stopped install");
+    CHECK_EQ(file_state("C:\\WIN\\SYSTEM\\rdcuprmn.RD$"), 0, "with the copy that was never put in place");
+    CHECK_EQ(sets_run(NULL), INST_EXIT_DONE, "and the next run has no work");
+    /* Another DLL in its place, and the copy a stopped run set aside. */
+    reset(); prnFake = 1;
+    sets_package("a");
+    sets_run(NULL);
+    fx_add("C:\\WIN\\SYSTEM\\rdcuprmn.RD~", fx_file(setInstalled[INST_SET_PRN][2])->sha);
+    fx_add(setInstalled[INST_SET_PRN][2], "5555555555555555555555555555555555555555555555555555555555555555");
+    CHECK_EQ(sets_run("/nodrv:rdcuprn"), INST_EXIT_RESTART, "the printer driver goes, another's DLL stays");
+    CHECK(file_state(setInstalled[INST_SET_PRN][2]) == 1 && file_state("C:\\WIN\\SYSTEM\\rdcuprmn.RD~") == 0, "without our copy");
+    CHECK_EQ(sets_run(NULL), INST_EXIT_DONE, "and nothing is left to do");
+    /* A driver that stays could not be put in place: nothing is taken away. */
+    reset(); prnFake = 1; setDevicesResult = 1;
+    sets_package("a");
+    sets_run(NULL);
+    sets_package("b");
+    failName = "rdcuser.sys";
+    CHECK_EQ(sets_run("/nostorage"), INST_EXIT_FAILED, "an update that fails");
+    CHECK(set_files(INST_SET_STOR) == 4 && setDevices == 0 && strstr(output, "kept for now") != NULL,
+          "keeps the drivers to take away");
+    CHECK_EQ(clears, 0, "and clears no entry");
+    failName = NULL;
+    CHECK_EQ(sets_run(NULL), INST_EXIT_RESTART, "the next run");
+    CHECK(set_files(INST_SET_STOR) == 0 && set_files(INST_SET_SER) == 3, "ends both");
+    reset();
+}
+
+/* The page's boxes for them. */
+static void class_set_boxes(void)
+{
+    const INST_W95_OPS *base = ops;
+    static INST_W95_OPS front;
+    int offered[W95_CHOICES], on[W95_CHOICES];
+    int set;
+
+    page_start(base, &front);
+    sets_package("a");
+    CHECK(package_read(0), "the package is whole");
+    page_controller(0, STK_T_XHCI, STK_S_UNSERVED, STK_O_NONE);
+    nCtl = 1;
+    CHECK_EQ(inst_w95_plan_out(), -1, "the first plan");
+    inst_w95_boxes(offered, on);
+    for (set = 0; set < INST_SETS; set++)
+        CHECK(offered[W95_C_SETS + set] && on[W95_C_SETS + set], "each set has a box, ticked");
+    for (set = 0; set < INST_SETS; set++) {
+        char line[96];
+
+        on[W95_C_SETS + set] = 0;
+        output[0] = '\0';
+        CHECK_EQ(inst_w95_choose(on), -1, "a set left out still installs the rest");
+        CHECK(strcmp(inst_set_box(set), set == INST_SET_STOR ?
+                     "USB Mass Storage drivers (including UAS)" :
+                     inst_set_label(set)) == 0,
+              "the storage box names UAS, the plan's line does not");
+        sprintf(line, "[ ] %s", inst_set_label(set));
+        CHECK(strstr(output, line) != NULL, "Summary shows the box without a tick");
+        inst_w95_boxes(offered, on);
+        CHECK(!on[W95_C_SETS + set] && offered[W95_C_SETS + set], "the page shows it again");
+        on[W95_C_SETS + set] = 1;
+    }
+    CHECK_EQ(inst_w95_choose(on), -1, "all ticked again");
+    CHECK(setPick[0] < 0 && setPick[1] < 0 && setPick[2] < 0, "the first choices are no switch");
+    on[W95_C_XHCI] = 0;
+    CHECK_EQ(inst_w95_choose(on), INST_EXIT_DONE, "the sets alone are no work");
+    ops = base;
+    givenOpts = NULL;
+    reset();
+}
+
 int main(void)
 {
     static INST_W95_OPS front;
@@ -3001,8 +3476,8 @@ int main(void)
     front.PfwRead = pfw_read; front.HelperReady = ready; front.HelperJob = job;
     front.HelperStopped = stopped; front.Changed = change; front.Opts = &options; ops = &front;
     front.PfwRun = pfw_run;
-    front.RemoveSerialPorts = serial_ports_removed;
-    front.SerialHost = 1;
+    front.RemoveDevices = devices_removed;
+    front.ClearRefused = clear_refused;
     front.SelfName = "RDCUINST.EXE";
     hid_class_95();
     serial_uninstall_scan();
@@ -3037,8 +3512,11 @@ int main(void)
     serial_port_95_update();
     serial_port_95_failure();
     serial_port_95_leftovers();
-    serial_older_winwdm_95();
+    serial_owed_95();
     first_release_text();
+    window_choices();
+    class_sets();
+    class_set_boxes();
     printf("test_ext_w95w: %d checks, %d failures\n", checks, failures); return failures != 0;
 }
 

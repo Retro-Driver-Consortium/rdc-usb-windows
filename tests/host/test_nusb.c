@@ -201,15 +201,17 @@ static void test_outcomes(void)
     put(&in, "NTMAP.INF", NUSB_NO);
     inst_nusb_classify(&in, &r);
     CHECK_EQ(r.Outcome, NUSB_CLEAN, "98 first edition alone");
-    /* The first edition has no NTMAP.SYS: a copy with 98 SE's bytes is not
-     * the system's. */
+    /* The first edition has no NTMAP.SYS and 98 SE's drivers are other
+     * bytes than its own: neither copy is a storage driver (issue 0126). */
     put(&in, "NTMAP.SYS", instNusbFile[inst_nusb_index("NTMAP.SYS")].Se);
     inst_nusb_classify(&in, &r);
-    CHECK(r.Outcome != NUSB_CLEAN, "a stray 98 SE NTMAP.SYS is not the first edition's");
+    CHECK_EQ(r.Outcome, NUSB_CLEAN, "a 98 SE NTMAP.SYS on the first edition");
     put(&in, "NTMAP.SYS", NUSB_NO);
     in.Fe = 0;
     inst_nusb_classify(&in, &r);
-    CHECK(r.Outcome != NUSB_CLEAN, "the first edition's bytes are not 98 SE's");
+    CHECK_EQ(r.Outcome, NUSB_CLEAN, "the first edition's drivers on 98 SE");
+    CHECK_EQ(inst_nusb_file_owner(&in, "USBD.SYS"), NUSB_FO_OTHER,
+             "the first edition's bytes are not 98 SE's");
 
     /* A machine that never had a UHCI or OHCI controller: 98 SE has not
      * put its four USB 1.1 drivers in place (read on a 98 SE guest with an
@@ -677,23 +679,23 @@ static void test_texts(void)
     CHECK(strcmp(t, "NUSB 3.6's storage left by its uninstall: left as it "
                  "is.") == 0, "uninstalled and unknown, short");
     inst_nusb_note(&r, 0, 0, t, sizeof(t));
-    CHECK(strcmp(t, "An incomplete or mixed USB storage installation was "
-                 "found. It is left as it is. Found: NUSB 3.6's storage "
+    CHECK(strcmp(t, "Setup cannot tell whose USB storage driver this is. "
+                 "It is left as it is, and the RDC storage driver is not "
+                 "installed. Found: NUSB 3.6's storage "
                  "part without its USB 2.0 part, as NUSB's own uninstall "
                  "leaves it; 2 USB 2.0 controller(s) still set to "
                  "USBEHCI.SYS, which is not there; 1 USB storage device(s) "
                  "on another driver.") == 0,
           "uninstalled and unknown, note");
     inst_nusb_note(&r, 1, 0, t, sizeof(t));
-    CHECK(strstr(t, " Confirm this list to be offered the RDC storage "
-                 "driver.") != NULL, "the list to confirm");
+    CHECK(strstr(t, "Confirm") == NULL, "no promise of a list to confirm");
 
     installed(&in, NUSB_P_33);
     put(&in, "USBSTOR.SYS", H_OTHER);
     inst_nusb_classify(&in, &r);
     inst_nusb_short(&r, 0, 0, t, sizeof(t));
-    CHECK(strcmp(t, "An incomplete or mixed USB storage install: left as it "
-                 "is.") == 0, "unknown, short");
+    CHECK(strcmp(t, "Unknown USB storage files found: the RDC one is not "
+                 "installed.") == 0 && strlen(t) <= 62, "unknown, short");
 
     /* The page's line holds 62 characters. */
     for (p = 0; p < NUSB_98SE_PROFILES; p++) {
@@ -2484,7 +2486,7 @@ static void test_uas_oem_binding(void)
     s_find(K_STICK, "InfPath")->Text = "OEM24.INF";
     s_find(K_STICK, "NTMPDriver")->Text = "rdcuas.sys";
     s_reg(&reg);
-    reg.UasInf = s_uas_inf;
+    reg.RdcInf = s_uas_inf;
     installed(&in, NUSB_P_33);
     uas_oem_text = valid;
     inst_nusb_read_devs(&reg, &in);
@@ -2502,6 +2504,142 @@ static void test_uas_oem_binding(void)
     s_find(K_STICK, "NTMPDriver")->Text = "foreign.sys";
     inst_nusb_read_devs(&reg, &in);
     CHECK(!s_logged("the RDC storage driver"), "OEM INF does not override the live driver");
+}
+
+/* The state of issue 0126: Microsoft's later versions of 98 SE's own
+ * drivers, and drives Windows' device installer bound to this project's
+ * storage driver from a folder, their INFs in INF\\OTHER by short names. */
+static const char *stor_oem_text[2];
+
+static int s_rdc_inf(void *ctx, const char *name, int role)
+{
+    int k = strcmp(name, "RETROD~4.INF") == 0 ? 0 :
+            strcmp(name, "RETROD~5.INF") == 0 ? 1 : -1;
+
+    (void)ctx;
+    return k >= 0 && inst_nusb_rdc_file(role) != NULL &&
+           inst_inf_rdc_driver(stor_oem_text[k], k == 0 ? "NTMPDriver" :
+                               "PortDriver", inst_nusb_rdc_file(role));
+}
+
+static void later_files(NUSB_INPUT *in)
+{
+    static const char *const names[] = {
+        "NTMAP.SYS", "USBD.SYS", "USBHUB.SYS", "UHCD.SYS", "OPENHCI.SYS"
+    };
+    int i;
+
+    clean(in);
+    for (i = 0; i < 5; i++) {
+        put(in, names[i], H_OTHER);
+    }
+}
+
+static void test_later_files(void)
+{
+    static const char msc[] = "[Version]\r\nProvider=%P%\r\n[A]\r\n"
+        "HKR,,NTMPDriver,,rdcumsc.sys\r\n[Strings]\r\n"
+        "P=\"Retro Driver Consortium\"\r\n";
+    static const char unit[] = "[Version]\r\nProvider=%P%\r\n[A]\r\n"
+        "HKR,,PortDriver,,RDCUMSIO.PDR\r\n[Strings]\r\n"
+        "P=\"Retro Driver Consortium\"\r\n";
+    static const char alien[] = "[Version]\r\nProvider=Other\r\n[A]\r\n"
+        "HKR,,NTMPDriver,,rdcumsc.sys\r\n";
+    NUSB_INPUT in;
+    NUSB_RESULT r;
+    NUSB_BOX b;
+    NUSB_REG reg;
+    char line[200];
+    int i;
+
+    /* A first install: nothing of a storage driver is there. */
+    later_files(&in);
+    inst_nusb_classify(&in, &r);
+    CHECK(r.Outcome == NUSB_CLEAN && r.ItemCount == 0,
+          "later USB files alone are no storage install");
+    inst_nusb_box(&r, 1, 0, &b);
+    CHECK(b.Available && b.Ticked, "later USB files: the box is ticked");
+    in.Fe = 1;
+    put(&in, "NTMAP.SYS", "");
+    inst_nusb_classify(&in, &r);
+    CHECK_EQ(r.Outcome, NUSB_CLEAN, "the same on 98 first edition");
+    /* What still stops Setup: a storage file, a USB 2.0 file, a profile's
+     * file on its own, one not read, one with differing copies. */
+    for (i = 0; i < NUSB_FILES; i++) {
+        const NUSB_FILE *f = &instNusbFile[i];
+
+        if (f->SeMayLack) {
+            later_files(&in);
+            in.File[i].Differ = 1;
+            inst_nusb_classify(&in, &r);
+            CHECK_EQ(r.Outcome, NUSB_UNKNOWN, "later file, copies differ");
+            later_files(&in);
+            inst_nusb_file(&in, i, NUSB_UNREAD, NULL);
+            inst_nusb_classify(&in, &r);
+            CHECK_EQ(r.Outcome, NUSB_UNKNOWN, "later file, not read");
+            if (f->Hash[NUSB_P_36][0] != '\0' && f->Hash[NUSB_P_36][0] != '*') {
+                later_files(&in);
+                put(&in, f->Name, f->Hash[NUSB_P_36]);
+                inst_nusb_classify(&in, &r);
+                CHECK_EQ(r.Outcome, NUSB_UNKNOWN, "a file of NUSB 3.6 alone");
+            }
+        } else if (f->Se[0] == '\0') {
+            later_files(&in);
+            put(&in, f->Name, H_OTHER);
+            inst_nusb_classify(&in, &r);
+            CHECK(r.Outcome == NUSB_UNKNOWN && r.ItemCount == 1 &&
+                  strstr(r.Item[0], f->Name) == r.Item[0],
+                  "another file is named, the later ones are not");
+        }
+    }
+    /* NUSB's storage with later USB 1.1 files stays NUSB's. */
+    installed(&in, NUSB_P_33);
+    put(&in, "USBD.SYS", H_OTHER);
+    inst_nusb_classify(&in, &r);
+    CHECK(r.Outcome == NUSB_UNKNOWN && r.Profile == NUSB_P_33,
+          "NUSB with a later USBD.SYS is not clean");
+
+    /* The drive and its unit on this project's driver by short names. */
+    s_main();
+    stub.Count = 2;
+    s_find(K_STICK, "NTMPDriver")->Text = "rdcumsc.sys";
+    s_find(K_STICK, "InfPath")->Text = "RETROD~4.INF";
+    s_find(K_DISK, "PortDriver")->Text = "RDCUMSIO.PDR";
+    s_find(K_DISK, "InfPath")->Text = "RETROD~5.INF";
+    stub.NFlt = 0;
+    s_reg(&reg);
+    reg.RdcInf = s_rdc_inf;
+    stor_oem_text[0] = msc;
+    stor_oem_text[1] = unit;
+    later_files(&in);
+    inst_nusb_read_devs(&reg, &in);
+    inst_nusb_classify(&in, &r);
+    CHECK(in.StorOurs == 1 && in.StorOther == 0 && in.UnitOther == 0 &&
+          in.Split == 0, "both are this project's by the INFs' text");
+    CHECK_EQ(r.Outcome, NUSB_CLEAN, "an earlier install of this project's");
+    inst_nusb_short(&r, 1, 1, line, sizeof(line));
+    CHECK(strcmp(line, "The RDC USB storage driver is here; it will be updated.") == 0,
+          "ours, short");
+    inst_nusb_note(&r, 1, 1, line, sizeof(line));
+    CHECK(strcmp(line, "The RDC USB storage driver is here; it will be updated.") == 0,
+          "ours, note");
+    stor_oem_text[0] = alien;
+    later_files(&in);
+    inst_nusb_read_devs(&reg, &in);
+    inst_nusb_classify(&in, &r);
+    CHECK(in.StorOther == 1 && r.Outcome == NUSB_UNKNOWN && r.ItemCount == 1,
+          "another maker's INF with the file name is not");
+    reg.RdcInf = NULL;
+    stor_oem_text[0] = msc;
+    later_files(&in);
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(in.StorOther == 1 && in.UnitOther == 1, "no reader: not ours");
+    s_find(K_STICK, "InfPath")->Text = "Retro Driver Consortiumrdcumsc.inf";
+    s_find(K_DISK, "InfPath")->Text = "Retro Driver Consortiumrdcumsio.inf";
+    later_files(&in);
+    inst_nusb_read_devs(&reg, &in);
+    CHECK(in.StorOurs == 1 && in.StorOther == 0 && in.UnitOther == 0,
+          "ours by the long name in INF\\OTHER");
 }
 
 static void test_uas_bindings(void)
@@ -2624,6 +2762,7 @@ int main(void)
     test_me_mapper();
     test_uas_bindings();
     test_uas_oem_binding();
+    test_later_files();
     test_uas_group_plan();
     CHECK(inst_uas_fix_9x(0, 90, 0, 0, 2, 0) == INST_UASFIX_NONE &&
           inst_uas_fix_9x(0, 90, 0, 1, 2, 0) == INST_UASFIX_ME_STICK &&

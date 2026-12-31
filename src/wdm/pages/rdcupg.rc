@@ -1,6 +1,9 @@
 #include <windows.h>
 #include "rdcupg.h"
 
+/* The version, made of rdcupgv.rc. */
+1 16 "rdcupg.ver"
+
 ID_ADVANCED DIALOG 0, 0, 218, 137
 STYLE WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Advanced"

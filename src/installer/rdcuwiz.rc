@@ -147,8 +147,14 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 68, 284, 10
     CONTROL         "", IDC_NTW_FIRST + 5, "Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 84, 284, 10
-    CONTROL         "", IDC_NTW_LAST, "Button",
+    CONTROL         "", IDC_NTW_FIRST + 6, "Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 100, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 7, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 116, 284, 10
+    CONTROL         "", IDC_NTW_FIRST + 8, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 132, 284, 10
+    CONTROL         "", IDC_NTW_LAST, "Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP | NOT WS_VISIBLE, 8, 148, 284, 10
 #endif
 END
 
@@ -392,3 +398,4 @@ END
 
 #include "rdcu_inst_btm.h"
 IDR_BOOT_OEM RCDATA "..\\wdm\\txtsetup.oem"
+IDR_SILENT_LIST RCDATA "rdcusil.reg"

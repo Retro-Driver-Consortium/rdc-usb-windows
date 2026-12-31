@@ -158,6 +158,12 @@ int inst_eng_read(void);
 void inst_eng_guard_release(void);
 /* 1 when the Windows 95 route is active in the installer wizard. */
 int inst_eng_w95_window(void);
+#ifndef RDCU_SCOPE_98UP
+/* That wizard's install plan made again for its Components page's boxes
+ * (rdcu_inst_w95w.h, inst_w95_choose). The run's guard, taken at the read,
+ * stays held whatever the plan answers: another choice can follow. */
+int inst_eng_w95_choose(const int *on);
+#endif
 
 /* The Thunderbolt question (record 23 section 8.5): the console asks it;
  * the window reads the default and gives the Components page's choice. */
@@ -335,6 +341,8 @@ typedef struct _INST_ROW {
     char DefText[INST_TEXT_CHARS];
 } INST_ROW;
 int inst_eng_rows(INST_ROW *rows, int cap);
+/* 1 when the run turns RdcUsbSilentInstall on by itself, unanswered. */
+int inst_eng_silent_auto(void);
 /* A stored value the drivers read as their default on this system
  * (inst_value_nine_text, 98 SE and ME): 1 and its reading in out. */
 int inst_eng_nine_text(int value, INST_U32 now, char *out, size_t cap);

@@ -22,7 +22,7 @@ $kits = Get-Kits $Root "" "" $Watcom
 $stage = Join-Path $Out "stage"
 [void](New-Item -ItemType Directory -Path $stage -Force)
 Copy-Item -Path (Join-Path $Root "src\wdm\pages\*") -Destination $stage -Force
-Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_perf.h") -Destination $stage -Force
+Copy-Item -LiteralPath (Join-Path $Root "src\wdm\rdcu_perf.h"),(Join-Path $Root "src\include\rdcu_version.h") -Destination $stage -Force
 Copy-Item -LiteralPath (Join-Path $Ddk95 "lib\setupx.lib"),(Join-Path $Ddk95 "lib\commctrl.lib") -Destination $stage -Force
 $target = Join-Path $Out "rdcupg.dll"
 if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
@@ -33,9 +33,11 @@ $program = @{
     Steps = @(
         @{ Command = "wcc $flags rdcupg.c"; Reads = @("rdcupg.c", "rdcupg.h", "rdcu_perf.h") }
         @{ Command = "wlink system windows_dll option quiet name rdcupg.dll file rdcupg.obj export WEP.1 resident library setupx.lib,commctrl.lib"; Reads = @() }
-        @{ Command = "wrc -q -bt=windows -i=""$Ddk95\inc16"" rdcupg.rc rdcupg.dll"; Reads = @("rdcupg.rc") }
+        @{ Command = "wrc -q -bt=windows -i=""$Ddk95\inc16"" rdcupg.rc rdcupg.dll"; Reads = @("rdcupg.rc", "rdcupg.ver") }
     )
 }
+$why = New-Win16Version $kits $stage "rdcupg"
+if ($null -ne $why) { Write-Err "rdcupg.dll: not built: $why"; exit 1 }
 $r = Invoke-Program $kits $Out $program
 $r.Report | Write-Host
 if (!$r.Built) { exit 1 }

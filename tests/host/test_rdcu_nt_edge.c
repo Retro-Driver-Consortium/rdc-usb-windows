@@ -125,7 +125,7 @@ struct _RDCU_LK {
     XHCI_CM_NET_INTERFACE Table;
     XHCI_CM_NET_CALLBACKS Callbacks;
     void *Client;
-    int Ready, Gone, Opening, Closing, Opened, Critical;
+    int Ready, Gone, Opening, Closing, Opened, Started;
     long LastOpen;
 };
 static RDCU_LK fakeLookup;
@@ -149,7 +149,6 @@ static int autoWorker, goneAfterOpen;
 static UCHAR macByte = 0x02, macLastByte = 0x02;
 static ULONG readyAfterMs, noMacUntilMs, workerStart;
 static const char *expected;
-static ULONG lookupSeconds;
 static int useConfig, failLookup, failAllocAfter;
 static long openResult;
 static int irql, inCm, closePolls, neverClose, full, receiveCount, receiveDone;
@@ -194,17 +193,17 @@ static NDIS_STATUS registerStatus;
 #define SynchronizationEvent 1
 typedef int KEVENT;
 
+static int haltOnDpcUnlock;
+static int imageBusy;
 static unsigned imageReferences;
-static int failPin, haltOnDpcUnlock;
 static PDRIVER_OBJECT loadedDriver;
 
-/* Simulated PASSIVE_LEVEL. The pin must precede lookup and DPC dispatch. */
+/* Simulated PASSIVE_LEVEL. */
 static NTSTATUS ObReferenceObjectByPointer(PDRIVER_OBJECT driver, ULONG access,
                                            PVOID type, int mode)
 {
     CHECK(!irql && driver == loadedDriver && !access && !type && mode == KernelMode);
-    if (failPin)
-        return (NTSTATUS)NDIS_STATUS_RESOURCES;
+    CHECK(imageBusy);
     ++imageReferences;
     return 0;
 }
@@ -452,7 +451,7 @@ static void NdisReleaseSpinLock(NDIS_SPIN_LOCK *lock)
          * release all adapter storage and return to NDIS. */
         irql = 0;
         registered.HaltHandler(instance);
-        CHECK(!*expected && imageReferences == 1);
+        CHECK(!*expected);
         irql = DISPATCH_LEVEL;
     }
 }
@@ -525,7 +524,7 @@ static void workerStep(void)
     KIRQL saved = irql;
 
     /* Initialize owns the core: the poll timer is not armed while it waits. */
-    CHECK(!instance->PollTimer.Armed && fakeLookup.Critical);
+    CHECK(!instance->PollTimer.Armed && fakeLookup.Started);
     if (noMacUntilMs && now - workerStart >= noMacUntilMs) {
         noMac = 0;
     }
@@ -639,7 +638,7 @@ static void NdisMSetTimer(NDIS_MINIPORT_TIMER *timer, UINT period)
 /* Simulated PASSIVE_LEVEL. No driver lock held. */
 static void NdisMCancelTimer(NDIS_MINIPORT_TIMER *timer, PBOOLEAN cancelled)
 {
-    CHECK(!irql && !instance->CoreLock && instance->Closing && fakeLookup.Critical);
+    CHECK(!irql && !instance->CoreLock && instance->Closing && fakeLookup.Started);
     observe((char)(timer == &instance->PollTimer ? 'P' : 'T'));
     *cancelled = timer->Armed && !cancelRace;
     timer->Armed = 0;
@@ -808,11 +807,9 @@ static VOID NTAPI abortTx(PVOID context, const XHCI_CM_NET_TOKEN *token)
 }
 
 /* Simulated PASSIVE_LEVEL. No driver lock held. */
-RDCU_U32 RdcuNtLookupOpen(RDCU_U32 ordinal, RDCU_U32 seconds, BOOLEAN critical,
-                          RDCU_LK **out)
+RDCU_U32 RdcuNtLookupStart(RDCU_U32 ordinal, RDCU_LK **out)
 {
-    CHECK(!irql && !ordinal && critical && imageReferences == 1);
-    lookupSeconds = seconds;
+    CHECK(!irql && !ordinal);
     observe('O');
     if (failLookup) {
         return RDCU_NC_RESOURCES;
@@ -825,7 +822,7 @@ RDCU_U32 RdcuNtLookupOpen(RDCU_U32 ordinal, RDCU_U32 seconds, BOOLEAN critical,
     fakeLookup.Table.TxReserve = reserve;
     fakeLookup.Table.TxCommit = commit;
     fakeLookup.Table.TxAbort = abortTx;
-    fakeLookup.Critical = critical;
+    fakeLookup.Started = 1;
     *out = &fakeLookup;
     return RDCU_NC_OK;
 }
@@ -930,7 +927,7 @@ void RdcuNtLookupDetached(RDCU_LK *lk)
 }
 
 /* Simulated PASSIVE_LEVEL. No driver lock held. */
-void RdcuNtLookupJoin(RDCU_LK *lk)
+BOOLEAN RdcuNtLookupJoin(RDCU_LK *lk)
 {
     CHECK(lk == &fakeLookup && !lk->Opened && !lk->Closing);
     CHECK(!irql && !instance->CoreLock);
@@ -946,6 +943,7 @@ void RdcuNtLookupJoin(RDCU_LK *lk)
         observe('k');
     }
     observe('X');
+    return (BOOLEAN)!imageBusy;
 }
 
 #include "rdcu_nt_main.c"
@@ -1274,7 +1272,7 @@ static void initialize(ULONG seconds)
 
     expected = "OAS";
     CHECK(startAdapter(0, 0) == NDIS_STATUS_SUCCESS);
-    CHECK(!*expected && lookupSeconds == 0 && fakeLookup.Critical);
+    CHECK(!*expected && fakeLookup.Started);
     (void)seconds;
     /* Initialize waited for the attach: the address is real at return. */
     CHECK(RdcuNcIsAttached(instance->Core));
@@ -1361,7 +1359,7 @@ static void checkInitializeWait(void)
     CHECK(!*expected && now - start >= 2500 && now - start < 2600);
     CHECK(RdcuNcIsAttached(instance->Core) && instance->PollTimer.Armed);
     CHECK(!earlyKicks && dataArms == arms + 1 && instance->DataTimer.Armed &&
-          instance->DataPending && !instance->KickDeferred && fakeLookup.Critical);
+          instance->DataPending && !instance->KickDeferred && fakeLookup.Started);
     CHECK(instance->KickDpc.Queued);
     runKickDpc();
     CHECK(dataArms == arms + 1 && instance->DataPending);
@@ -1412,7 +1410,7 @@ static void checkInitializeWait(void)
     expected = "OAaPTXDLF";
     CHECK(startAdapter(0xFFFFFFFFUL, 0) == NDIS_STATUS_ADAPTER_NOT_FOUND);
     CHECK(!*expected && now - start == 5000);
-    CHECK(releaseCount == frees + 2 && lookupSeconds == 0);
+    CHECK(releaseCount == frees + 2);
     CHECK(!earlyKicks && dataArms == arms);
 
     /* 0 means 10 s for this wait. */
@@ -1533,16 +1531,6 @@ static void checkInitRecords(void)
     CHECK(status == RDCU_NC_FAILURE && !*expected);
     checkInitRecord(status, 3, start, 60, 0, 0, 0);
 
-    useConfig = 0;
-    failPin = 1;
-    expected = "DLF";
-    status = registered.InitializeHandler(&error, &selected, &media, 1,
-                                          miniport, &setting);
-    CHECK(status == NDIS_STATUS_RESOURCES && !*expected && !imageReferences);
-    checkInitRecord(status, 3, start, 10, 0, 0, 0);
-    failPin = 0;
-    useConfig = 1;
-
     failLookup = 1;
     expected = "ODLF";
     status = registered.InitializeHandler(&error, &selected, &media, 1,
@@ -1649,7 +1637,6 @@ int main(void)
     miniport->EthDB = TEST_ETHDB;
     loadedDriver = &driver;
     checkDriverEntry(&driver);
-    CHECK(!imageReferences);
     CHECK(registered.MajorNdisVersion == 3 && registered.MinorNdisVersion == 0);
     CHECK(registered.CheckForHangHandler && registered.ReconfigureHandler);
     irql = DISPATCH_LEVEL;
@@ -1776,7 +1763,15 @@ int main(void)
     haltOnDpcUnlock = 1;
     expected = "PTsXDLF";
     runKickDpc();
-    CHECK(!haltOnDpcUnlock && !*expected && imageReferences == 1);
+    CHECK(!haltOnDpcUnlock && !*expected && !imageReferences);
+
+    /* Code that may still run in the image keeps it. */
+    initialize(3600);
+    imageBusy = 1;
+    expected = "PTsXDLF";
+    registered.HaltHandler(instance);
+    CHECK(!*expected && imageReferences == 1);
+    imageBusy = 0;
 
     failLookup = 1;
     expected = "ODLF";

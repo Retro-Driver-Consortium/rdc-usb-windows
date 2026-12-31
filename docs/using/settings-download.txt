@@ -147,7 +147,7 @@ RdcUsbUsb2FlapBackoffMs   (5000-3600000, default 60000)
   How long, in ms, a port is held. Values outside the range are held to it.
 
 RdcUsbSilentInstall   (0-1, default 0)
-  Windows 98 and ME: 1 installs a device whose class is listed in HKLM\System\CurrentControlSet\Services\USB\SilentClasses without the wizard.
+  Windows 98 and ME: 1 installs a device whose class is listed in HKLM\System\CurrentControlSet\Services\USB\SilentClasses without the wizard. A first install sets 1 by itself where that list already has USB disks (as after Windows 9x QuickInstall) and no value is set.
 
 Faults and recovery
 
@@ -322,6 +322,9 @@ RdcUsbUsb3Hubs   (0-1, default 1)
 
 RdcUsbHubMultiTt   (0-1, default 0)
   For a hub with a transaction translator per port: 1 uses one per port, 0 shares one for all ports. Any value but 1 is 0.
+
+RdcUsbIsoBeforeInterrupt   (0-1, default 1)
+  1 lets a stereo microphone share a USB 2.0 hub with a keyboard and a mouse; with 0 it may be refused there.
 
 RdcUsbVendorConfig   (0-1, default 1)
   1 chooses a device's vendor-specific configuration where its first is a CDC network one (ECM or NCM); 0 keeps the first.

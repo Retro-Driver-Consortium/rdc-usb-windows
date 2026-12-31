@@ -65,3 +65,23 @@ are read on an NT 4.0 guest by the old-systems Tree rig's settings leg
 (`tests/guests/winwdm-usbd/run_oldtree.py --settings`), which reads the
 machine key and every hosted device key apart from the Tree before and
 after each step.
+
+## Amendment: an open that asks for no access
+
+On Windows NT 3.1 to 4.0 the Tree's first open of a hub asks for no
+access ([issue 0123](../issues/0123-nt-xhci-hub-open-without-access.md)).
+Such an open is given to the device object that carries the name, the
+hub's PDO, and the requests on the handle go to the top of its stack.
+
+**What changes.** On those systems alone `rdcuxhci.sys` completes CREATE,
+CLOSE and CLEANUP on the PDO of its root hub and of an external hub with
+success. The test is `RdcuCoexHubOpens` (`src/wdm/rdcu_coex.c`), over the
+kernel fact the driver keeps from `DriverEntry`.
+
+**What stays.** Every other request of such a PDO, every PDO of a device
+that is no hub and every other system. The Tree keeps its second and
+third try, for the drivers of earlier releases.
+
+**How it is tested.** The host suite `test_coex` holds the test over
+every request code. An NT 4.0 guest reads the opens with no access, with
+read and with read and write access, with the driver before and after.

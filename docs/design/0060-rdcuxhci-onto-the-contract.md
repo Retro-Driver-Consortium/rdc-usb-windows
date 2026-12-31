@@ -392,3 +392,22 @@ Each is decided, not by the maintainers' own choice but under their standing ins
 - **1753. A setting to turn it off** (section 18.4): (a) none (recommended: as `rdcuehci.sys`, the core refusing where it is not safe); (b) `RdcUsbXhciS5HandBack`, a DWORD, default 1, written by the three systems' INFs and documented. Decided as (a).
 - **1754. What rdc-winwdm is asked for** (section 18.5): (a) the S5 pass on Windows 95 ended, or bounded with what is still running contained, before the scheduler is torn down, as rdc-winwdm's record 0038 drafts it (each stack waited for up to 10 s, the callers up to the pass's whole bound, a root PCI function fenced only where its own stack did not complete its S5, so never after a hand-back); children first; the services the stop calls kept working, thread creation among them; this driver's system IRP pended and its stop on a thread of its own; the fence decided at its own moment, a root exempt whose stack's system IRP has completed or whose PDO has received a D3, the D3 sent down right after the hand-back with no wait between, and this driver's hand-back begun only within 10 s of its system IRP, so that no fence follows a hand-back; nothing else; task 18.6 not ticked before it merges (recommended: record 0067, section 5.1's prerequisite, no interface between the two beyond what WDM already gives); (b) a new rdc-winwdm export telling this driver how long it may take. Decided as (a).
 - **1755. Its tests** (section 18.6): (a) the pure rule's host suite with altered copies, the four flavours built and checked, and the readings listed under task 18.6-R, not read in a guest (recommended: the rule is what a host can show; the hand-back itself needs a firmware that serves USB, which the final round reads where a rig exists); (b) a guest reading on QEMU before the merge, which can show the path but not the hand-back. Decided as (a).
+
+### 18.8 Amendment: no device request at the shutdown (issue 0129)
+
+Applies to `rdcuxhci.sys` and `rdcuehci.sys` on Windows 95, 98 and ME. It supersedes the D3 of section 18.2, step 4, and of design record 0015, sections 5.3.1 and 5.4.5, on these systems.
+
+**Why.** The completion of a device D3 asked for with `PoRequestPowerIrp` makes Windows' PCI driver write 0 to every address register and set D3hot, whether the request was passed down or not. MS-DOS mode and the next Windows start come without a pass of the firmware, so a controller that is reset at its return to D0 then has no resources (Code 29).
+
+**What changes.**
+
+- `rdcuxhci.sys`: the completion of the system S5 hands the transition to the work item, the route that existed for a refused device request (`HCD_POWER_WORK_DIRECT`). The suspend, the hand-back's rule and the shutdown's thread are as before; the system request is completed after them.
+- `rdcuehci.sys`: the stop and the hand-back are made in the system work item (`SYS_SHUT`), again the route of a refused request, then the system request is passed down. A device request that comes on its own meanwhile makes the stop instead, and the stop is made once.
+- An xHCI whose halt the suspend did not prove has its Bus Master bit switched off by the driver, as the core does for an EHCI, UHCI or OHCI whose stop is not proved. The D3 did no more: Windows writes the same bit. Asking for the D3 from the work item was tried and does not work on ME: the request never comes, and the restart never ends (read with a driver altered to take that path).
+- A D3 that Windows sends on its own is still passed down, and a controller already in a low state is stopped as one that is gone.
+
+**Windows 95.** rdc-winwdm exempts a function from its fence when its own system S5 completed with success or when its device object received a D3. The second no longer comes; the first does, as section 18.5 has it for the direct transition.
+
+**For later work on starting Windows from a USB disk.** The controller of the start disk must stay in D0, with its Command register and addresses, until the last disk write. The rule here sits behind the checks that keep a driver off that controller, and it writes nothing to a controller that is not its own. A later change must keep that order, and must not bring back a device request at the shutdown on these systems.
+
+**Tests.** `test_s5dev` runs the drivers' own functions, with altered copies each failing; `test_s5hb` and `test_ehci` hold the two rules. Guest readings: `docs/testing/ms-dos-mode-return.md`.

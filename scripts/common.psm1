@@ -158,6 +158,9 @@ function Get-EhciOwnStageFiles {
         "src\wdm\rdcuplat.c"
         "src\wdm\rdcuplat.h"
         "src\wdm\rdcuplatp.h"
+        # The register window mapped and the mapping held to its address (design
+        # record 0271, section 3.1).
+        "src\wdm\rdcumap.h"
         # The start's check beside WINUSB's NT driver, its pure and kernel halves,
         # built by path from src\wdm (design record 0061, section 7 and step 5).
         "src\wdm\rdcu_coex.c"

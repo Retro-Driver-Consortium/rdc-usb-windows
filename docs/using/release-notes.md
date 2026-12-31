@@ -1,12 +1,35 @@
 # Release notes
 
-These are the notes for the unpublished 0.1.1.0 baseline (`roadmap.md`, tasks 13.2 and 13.4). These notes describe the package and its known limitations. `docs/testing/` holds the test records.
-
-Its outline follows xHCI98 3.6.0.0's release notes (snapshot, `docs/using/release-notes.md`), the measure of parity (`roadmap.md`, "What parity means").
+These notes describe the package and its known limitations. `docs/testing/` holds the test records.
 
 See the [0.1.2.0 release notes](release-notes-0.1.2.0.md) for the first public download.
 
-Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md), [0.2.2.0](release-notes-0.2.2.0.md), [0.2.3.0](release-notes-0.2.3.0.md).
+Later release notes: [0.1.3.0](release-notes-0.1.3.0.md), [0.1.4.0](release-notes-0.1.4.0.md), [0.1.5.0](release-notes-0.1.5.0.md), [0.1.6.0](release-notes-0.1.6.0.md), [0.1.7.0](release-notes-0.1.7.0.md), [0.1.8.0](release-notes-0.1.8.0.md), [0.1.9.0](release-notes-0.1.9.0.md), [0.2.0.0](release-notes-0.2.0.0.md), [0.2.1.0](release-notes-0.2.1.0.md), [0.2.2.0](release-notes-0.2.2.0.md), [0.2.3.0](release-notes-0.2.3.0.md), [0.2.4.0](release-notes-0.2.4.0.md).
+
+## Changes in 0.2.4.0
+
+See also the [0.2.4.0 release notes](release-notes-0.2.4.0.md).
+
+- **Windows 98 SE with later Microsoft USB files, as after Windows 9x QuickInstall.** An update left an earlier RDC USB storage driver in place, so a USB CD or DVD drive had no drive letter and Windows asked about each new flash drive. A first install could leave the storage driver out. Setup now recognises these files and updates or installs the storage driver.
+- **Windows 98 SE, MS-DOS mode.** After "Restart in MS-DOS mode", going back to Windows with WIN or EXIT could leave every USB controller with an exclamation mark in Device Manager and no working USB device. The drivers now leave the controllers as Windows needs them.
+- **USB sound behind a USB 2.0 hub.** On a USB 2.0 (EHCI) port, a USB sound device behind a USB 2.0 hub did not play on Windows 98 SE when the RDC driver ran that port. It could not be opened on Windows XP with the RDC driver, which Setup offers only on XP's first release. It now plays, also with a keyboard and a mouse behind the same hub, and a stereo microphone at 48 kHz records.
+- **Windows 98 SE, USB keyboard or mouse beside Windows' own USB 1.1 driver.** After some starts a USB keyboard or mouse did not work until it was plugged in again, on a PC where the RDC driver runs the USB 2.0 controller and Windows' driver the USB 1.1 ones.
+- **Windows 95 now needs rdc-winwdm 1.7 or later.** With 1.6 and earlier, a start of Windows 95 OSR2 could stop at the desktop background with a busy pointer while a USB serial adapter was plugged in. rdc-winwdm 1.7 changed the part that caused it. If the version is older, Setup stops before it changes anything and says which one it found; the rdc-usb-windows you have keeps working. Install the newer rdc-winwdm over 1.5 or 1.6, restart, then run this Setup. Windows NT 3.1 to 4.0 still need 1.5 or later.
+- **Windows 95, USB disks.** Safely Remove now has the disk write out its own cache before Windows says that it can be unplugged. If the disk cannot confirm this within 8 seconds, the first try is refused and the disk stays usable; the second try goes on.
+- **Windows 95, Setup's window.** It now has a Components page: choose the drivers for USB 1.1 and 2.0 and for USB 3 controllers, Thunderbolt / USB4 support, and USB audio and MIDI. Until now that needed switches on the command line. If another driver runs only some of the USB 1.1 and 2.0 controllers, an update now also renews the RDC driver on the others.
+- **Windows 95 and NT 3.1 to 4.0, choice of drivers.** Setup now asks which drivers to install: USB storage, USB serial ports and USB printers each have a box, ticked by default. Untick one to leave its driver out, or to remove it later. Setup remembers this at updates. On the command line: `/storage`, `/drv:rdcuser` and `/drv:rdcuprn`, and `/nostorage`, `/nodrv:rdcuser` and `/nodrv:rdcuprn`. Keyboard and mouse support is always installed.
+- **Fixed: Windows NT 3.1 and 3.5, Setup without a mouse.** On the Components page, the Tab key did not reach the boxes, so you could not choose anything with the keyboard. Now you can use Tab and the arrow keys on all of Setup's pages.
+- **Windows NT 3.1 to 4.0, programs that look at USB hubs.** Opening a USB hub without asking for read or write access failed. It now works.
+- **Windows 95, 98 and Me, USB CD and DVD drives.** A slow disc no longer makes a disk in the same device time out as easily, a drive that writes a disc gets more time, and an older drive that stops answering is reset.
+- **Windows 98 and Me, USB CD and DVD drives on the RDC storage driver.** Unplugging a drive while a program has a file on the disc open no longer stops Windows. Windows shows its own message about open files, and a key goes on.
+- **Windows 95 and NT 3.1 to 4.0, USB keyboards, mice and other HID devices.** A device whose start fails, or that starts while memory is short, no longer stays half started, and reading goes on after a shortage of memory.
+- **Windows 98 and Me, updating from 0.1.2.0 to 0.1.9.0.** Setup 0.2.0.0 to 0.2.3.0 ended such an update with "Not everything is done", because an older USB serial file stayed in the install folder. The update now completes, also on a PC where an earlier one ended that way.
+- **Windows 98 SE and Me from Windows 9x QuickInstall.** Where Windows is already set up to install new devices without the wizard, a first install of this package now does the same for devices on its USB 3 controllers, and the Summary says so. Turning silent install on in Setup's Settings failed with "Not everything is done"; it now works. There is a new guide page for QuickInstall.
+- **Windows 98 SE and Me, uninstall.** A USB disk on another driver's controller had no driver and no drive letter after the uninstall when the RDC storage driver had served it. Windows now finds its other storage driver again.
+- **Windows NT 4.0, USB4 networking.** Stopping the network adapter's driver with `net stop` while no network protocol used it could hang.
+- **Windows XP, USB 2.0 controller.** With the RDC driver, disabling the controller in Device Manager stopped Windows (blue screen, stop 0xCA) when the wizard for its root hub had been cancelled.
+- **Setup.** It says more clearly where to find rdc-winwdm. The guides now say how to uninstall on Windows 95 and NT 3.1 to 4.0, which have no entry in Add/Remove Programs: run `SETUP.EXE /uninstall` from the unzipped package.
+- **File properties.** Every driver and program of the package that can carry version information now names Retro Driver Consortium in Properties > Version.
 
 ## Changes in 0.2.3.0
 
@@ -375,7 +398,7 @@ When reporting a problem, include the USB Tree's report and snapshot and the dri
 
 ## Known limitations
 
-Each item is carried from xHCI98 3.6.0.0's list where the same code or the same behaviour of Windows or of the hardware lies behind it (`roadmap.md`, "What parity means": parity is met within those limitations and no further). Items that rest on what this project does not carry (NUSB's storage files, Stor98, xHCI98's driver packs) are left out. xHCI98's issues and their bearing here are in `docs/issues/` (0003 to 0011); the issues found here are in the same folder, and its index lists them.
+Each item is carried from xHCI98 3.6.0.0's list where the same code or the same behaviour of Windows or of the hardware lies behind it. Items that rest on what this project does not carry (NUSB's storage files, Stor98, xHCI98's driver packs) are left out. xHCI98's issues and their bearing here are in `docs/issues/` (0003 to 0011); the issues found here are in the same folder, and its index lists them.
 
 ### Windows 98 SE and ME
 

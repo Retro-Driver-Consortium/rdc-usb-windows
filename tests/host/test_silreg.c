@@ -76,6 +76,23 @@ static int parse_hex(const char *p, UCHAR *out, int cap)
     }
 }
 
+/* The download has no copy of the list: Setup's programs carry it. */
+static int carried(const char *rc)
+{
+    static const char want[] = "IDR_SILENT_LIST RCDATA \"rdcusil.reg\"";
+    FILE *f = fopen(rc, "r");
+    char line[512];
+    int n = 0;
+
+    while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+        n += strncmp(line, want, sizeof(want) - 1) == 0;
+    }
+    if (f != NULL) {
+        fclose(f);
+    }
+    return n == 1;
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
@@ -123,6 +140,8 @@ int main(void)
         }
         fclose(f);
     }
+    CHECK(carried("..\\installer\\rdcuinst.rc") && carried("..\\installer\\rdcuwiz.rc"),
+          "each Setup program carries the list");
     CHECK(malformed == 0, "every value is a hex: list");
     CHECK(values == 6, "six values");
     CHECK(table.Count == 6 && table.Ignored == 0 && table.Dropped == 0,

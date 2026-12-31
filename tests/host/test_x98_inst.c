@@ -362,12 +362,33 @@ static void test_uas_removal_rank(void)
              "the UAS parent's rank stays the same");
 }
 
+static void test_storage_removal_rank_9x(void)
+{
+    CHECK_EQ(inst_remove_rank_9x("USB\\VID_46F4&PID_0001\\QI0002", "rdcumsc"), 0,
+             "a USB storage device on rdcumsc goes before the hubs");
+    CHECK_EQ(inst_remove_rank_9x("USB\\VID_46F4&PID_0001\\QI0001", "usbstor"), -1,
+             "a USB storage device on another driver stays");
+    CHECK_EQ(inst_remove_rank_9x("USB\\VID_0403&PID_6001\\A1", "rdcuser"), 1,
+             "a serial adapter keeps its rank");
+    CHECK_EQ(inst_remove_rank_9x("USB\\VID_46F4&PID_0003\\X98UAS01", "rdcuas"), 0,
+             "a UAS device keeps its rank");
+    CHECK_EQ(inst_remove_rank_9x("RDCUMS\\GENDISK\\0USB&VID_46F4&PID_0001&QI0002",
+                                 "RDCUMSIO"), -1,
+             "a storage unit has its own removal path");
+    CHECK(inst_stor_unit_id("rdcums\\GENCDROM\\C0USB&VID_46F4&PID_0001&CD0001"),
+          "a CD unit of rdcumsc.sys");
+    CHECK(!inst_stor_unit_id("USBSTOR\\DISK&VEN_QEMU\\QI0001&0") &&
+          !inst_stor_unit_id("RDCUUAS\\IosDisk\\0001") && !inst_stor_unit_id(NULL),
+          "units of other drivers");
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
     test_uas_absent();
     test_uas_here();
+    test_storage_removal_rank_9x();
     test_usb_storage();
     test_usb_binding();
     test_uas_boot();

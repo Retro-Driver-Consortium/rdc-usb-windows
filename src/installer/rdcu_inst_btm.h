@@ -5,6 +5,7 @@
 #define RDCU_INST_BTM_H
 
 #define IDR_BOOT_OEM 260
+#define IDR_SILENT_LIST 261     /* rdcusil.reg */
 
 #ifndef RC_INVOKED
 #include "rdcu_inst_core.h"

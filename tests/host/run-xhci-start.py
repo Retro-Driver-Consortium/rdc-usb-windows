@@ -200,10 +200,10 @@ def main():
     decoder = tree_stage / "rdcu_tr_lgx.c"
     decoder.write_bytes(read("src/tree/rdcu_tr_lgx.c").replace("\n", "\r\n").encode("ascii"))
     exe = args.work / "xhci-start.exe"
-    includes = [root / "src/include", root / "src/tree", tree_stage,
+    includes = [root / "src/include", root / "src/tree", tree_stage, root / "src/wdm",
                 args.core / "src/include", args.work]
     sources = [root / "tests/host/test_xhci_start.c", decoder,
-               root / "src/tree/rdcu_tr_log.c", root / "src/tree/rdcu_tr_core.c",
+               root / "src/wdm/rdcu_s5hb.c", root / "src/tree/rdcu_tr_log.c", root / "src/tree/rdcu_tr_core.c",
                root / "src/installer/rdcu_inst_core.c"]
     env = dict(os.environ)
     if args.msvc:

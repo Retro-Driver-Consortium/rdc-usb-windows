@@ -1,13 +1,11 @@
 # USB serial ports
 
-The Windows 95 route described here runs on rdc-winwdm 1.6 or later and the Windows NT 3.1 to 4.0 route on 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
+The Windows 95 route described here runs on rdc-winwdm 1.7 or later and the Windows NT 3.1 to 4.0 route on 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
 On Windows 95 and Windows NT 3.1 to 4.0, rdc-winwdm loads `rdcuser.sys` (through `WINWDM.386` on Windows 95, `WDMHOST.SYS` on NT). It gives COM ports to CDC-ACM devices and to FTDI, Prolific PL2303, Silicon Labs CP210x, CH340/CH341, MCT U232, Belkin and Peracom, ARK3116, OTi6858, Fintek F81232, MosChip and Exar bridges.
 
-On Windows 95, USB serial ports need rdc-winwdm 1.6 or later.
-With an earlier version, Setup installs the rest and leaves USB serial as it is.
-To update an adapter of an earlier release, install rdc-winwdm 1.6 or later,
-restart, and run Setup again.
+To update an adapter of an earlier release on Windows 95, install
+rdc-winwdm 1.7 or later, restart, and run Setup.
 
 On Windows 95, the set in `USBDRV\serial\95` contains `rdcuserw.inf`,
 `rdcuser.sys` and `rdcusrpd.vxd`. Install it with Setup, which puts the two
