@@ -1459,6 +1459,26 @@ function Test-ScopedInstallerContent([string]$Pkg, [string]$Rel) {
     }
 }
 
+# Setup and the USB Tree turn RdcUsbSilentInstall on with the list they carry.
+# A developer's package may be without the programs.
+function Test-SilentList([string]$Pkg) {
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    $list = $null
+    $programs = @("RDCUINST", "RDCUIN64", "RDCUWIZ", "RDCUWZ64", "RDCUSCR", "RDCUSC64" |
+        ForEach-Object { "tools\rdcuinst\$_.EXE" }) + @("RDCUTR32", "RDCUTR64" |
+        ForEach-Object { "tools\rdcutree\$_.EXE" })
+    foreach ($rel in $programs) {
+        $path = Join-Path $Pkg $rel
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        if ($null -eq $list) {
+            $list = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $Root "src\installer\rdcusil.reg")))
+        }
+        if (-not $latin.GetString([IO.File]::ReadAllBytes($path)).Contains($list)) {
+            throw "$rel does not carry the silent install's list (src\installer\rdcusil.reg)"
+        }
+    }
+}
+
 function Get-OfferFolders([string]$Pkg) {
     $offers = Join-Path $Pkg "USBDRV"
     if (Test-Path -LiteralPath $offers -PathType Container) {
@@ -1775,6 +1795,7 @@ function Test-NormalTree([string]$Pkg) {
     }
     if (Test-Path -LiteralPath (Join-Path $Pkg "BOOT")) { throw "BOOT in ordinary staging" }
     Test-OfferTree $Pkg
+    Test-SilentList $Pkg
     if ($ReleaseScope -ne "full") {
         foreach ($family in $families.Keys) {
             foreach ($name in $families[$family].Files.Keys) {

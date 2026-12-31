@@ -19,11 +19,30 @@
 #include <ntddk.h>
 #include "rdcu_nc_lookup.h"
 
+/* Built twice: as it is for the NT 3.1 full MAC's work item, and with
+ * NDIS30_MINIPORT (the suite's _mini run) for the miniport's own thread, which
+ * is a Win32 fiber here: it runs until it waits. */
+#if defined(NDIS30_MINIPORT)
+__declspec(dllimport) PVOID NTAPI CreateFiber(ULONG stack, VOID (NTAPI *start)(PVOID),
+                                              PVOID context);
+__declspec(dllimport) PVOID NTAPI ConvertThreadToFiber(PVOID context);
+__declspec(dllimport) VOID NTAPI SwitchToFiber(PVOID fiber);
+__declspec(dllimport) VOID NTAPI DeleteFiber(PVOID fiber);
+#endif
+
 static unsigned checks;
 #define CHECK(condition) do { ++checks; assert(condition); } while (0)
 
 void RdcuNtLookupDetached(RDCU_LK *lk);
-void RdcuNtLookupJoin(RDCU_LK *lk);
+#if defined(NDIS30_MINIPORT)
+/* The miniport's private lookup entry points, declared in rdcu_nt.h. */
+RDCU_U32 RdcuNtLookupStart(RDCU_U32 ordinal, RDCU_LK **out);
+BOOLEAN RdcuNtLookupJoin(RDCU_LK *lk);
+
+/* PASSIVE_LEVEL. The image can go after every close the cases below make. */
+static void joinLookup(RDCU_LK *lk);
+#define RdcuLkClose joinLookup
+#endif
 
 typedef enum {
     AskValid,
@@ -59,7 +78,6 @@ static struct {
     unsigned CloseWaits;
     unsigned JoinWaits;
     unsigned CloseTimeouts;
-    BOOLEAN DelayTimer;
     unsigned StopSignals;
     unsigned ExpiryMessages;
     unsigned FindCalls;
@@ -73,6 +91,22 @@ static struct {
     PFILE_OBJECT Available;
     PFILE_OBJECT Revoked;
     RDCU_LK *CloseInQuery;
+#if defined(NDIS30_MINIPORT)
+    PVOID Fiber;
+    VOID (*Start)(PVOID);
+    PVOID Context;
+    PKEVENT Wake;
+    BOOLEAN ThreadEnded;
+    BOOLEAN FailCreate;
+    unsigned FailReference;
+    BOOLEAN DelayThread;
+    BOOLEAN ImageStays;
+    unsigned FailProcessor;
+    unsigned ThreadReferences;
+    unsigned HandleCloses;
+    unsigned Delays;
+    unsigned Processors;
+#endif
 } sim;
 
 static DEVICE_OBJECT pdo = { 2 };
@@ -92,6 +126,127 @@ static void checkWorker(void)
     CHECK(sim.WorkerRunning);
 }
 
+#if defined(NDIS30_MINIPORT)
+#define THREAD_HANDLE ((HANDLE)0x44)
+static signed char processors = 3;
+signed char *KeNumberProcessors = &processors;
+static PVOID mainFiber;
+static int threadObject;
+
+/* PASSIVE_LEVEL. No lock held. The thread runs up to its next wait or end. */
+static void runWork(void)
+{
+    checkPassive();
+    CHECK(!sim.WorkerRunning && sim.Fiber != NULL && !sim.ThreadEnded);
+    sim.WorkerRunning = TRUE;
+    SwitchToFiber(sim.Fiber);
+    sim.WorkerRunning = FALSE;
+    if (sim.ThreadEnded) {
+        DeleteFiber(sim.Fiber);
+        sim.Fiber = NULL;
+    }
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+static void pollAgain(void)
+{
+    sim.NowMs += 1000;
+    runWork();
+}
+
+/* The thread's first instruction. */
+static VOID NTAPI fiberStart(PVOID context)
+{
+    (void)context;
+    sim.Start(sim.Context);
+    CHECK(!"the thread returned");
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+NTSTATUS PsCreateSystemThread(HANDLE *thread, ULONG access, PVOID attributes,
+                              HANDLE process, PVOID client, VOID (*start)(PVOID),
+                              PVOID context)
+{
+    checkPassive();
+    CHECK(access == SYNCHRONIZE && !attributes && !process && !client && !sim.Fiber);
+    if (sim.FailCreate) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    sim.Start = start;
+    sim.Context = context;
+    sim.Fiber = CreateFiber(0, fiberStart, NULL);
+    CHECK(sim.Fiber != NULL);
+    *thread = THREAD_HANDLE;
+    return STATUS_SUCCESS;
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+NTSTATUS PsTerminateSystemThread(NTSTATUS status)
+{
+    checkWorker();
+    CHECK(status == STATUS_SUCCESS);
+    CHECK(sim.Processors == (sim.FailProcessor ? sim.FailProcessor : (unsigned)processors));
+    sim.ThreadEnded = TRUE;
+    SwitchToFiber(mainFiber);
+    return STATUS_SUCCESS;
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ULONG access, PVOID type,
+                                   int mode, PVOID *object, PVOID information)
+{
+    checkPassive();
+    CHECK(handle == THREAD_HANDLE && access == SYNCHRONIZE && !type &&
+          mode == KernelMode && !information && !sim.HandleCloses);
+    if (sim.FailReference) {
+        --sim.FailReference;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ++sim.ThreadReferences;
+    *object = &threadObject;
+    return STATUS_SUCCESS;
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+NTSTATUS ZwClose(HANDLE handle)
+{
+    checkPassive();
+    CHECK(handle == THREAD_HANDLE && !sim.HandleCloses);
+    ++sim.HandleCloses;
+    return STATUS_SUCCESS;
+}
+
+/* PASSIVE_LEVEL. No lock held. Between two tries for the thread's object; the
+ * thread can run meanwhile. */
+NTSTATUS KeDelayExecutionThread(int mode, BOOLEAN alertable, PLARGE_INTEGER due)
+{
+    checkPassive();
+    CHECK(mode == KernelMode && !alertable && due->QuadPart == -100000L);
+    CHECK(!sim.ThreadReferences && !sim.HandleCloses);
+    ++sim.Delays;
+    if (sim.Delays == 1) {
+        runWork();
+    }
+    return STATUS_SUCCESS;
+}
+
+/* PASSIVE_LEVEL. No lock held. Worker only. The processors are visited after
+ * the table was given back. */
+NTSTATUS ZwSetInformationThread(HANDLE thread, int kind, PVOID data, ULONG size)
+{
+    unsigned i;
+
+    checkWorker();
+    CHECK(thread == NtCurrentThread() && kind == ThreadAffinityMask &&
+          size == sizeof(KAFFINITY));
+    CHECK(*(KAFFINITY *)data == 1UL << sim.Processors);
+    for (i = 0; i < sizeof(sim.Files) / sizeof(sim.Files[0]); ++i) {
+        CHECK(sim.Files[i].Opens == sim.Files[i].Dereferences && !sim.Files[i].ServiceOpen);
+    }
+    ++sim.Processors;
+    return sim.Processors == sim.FailProcessor ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
+}
+#else
 /* PASSIVE_LEVEL. No lock held. */
 static void runWork(void)
 {
@@ -129,6 +284,7 @@ static void pollAgain(void)
     fireTimer();
     runWork();
 }
+#endif
 
 /* PASSIVE_LEVEL. No lock held. */
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock)
@@ -207,6 +363,13 @@ VOID ExQueueWorkItem(WORK_QUEUE_ITEM *item, int queue)
 VOID KeInitializeEvent(PKEVENT event, int type, BOOLEAN initial)
 {
     checkPassive();
+#if defined(NDIS30_MINIPORT)
+    if (type == SynchronizationEvent) {
+        CHECK(!sim.Wake);
+        sim.Wake = event;
+        type = NotificationEvent;
+    }
+#endif
     CHECK(type == NotificationEvent);
     event->Signaled = initial;
 }
@@ -230,23 +393,48 @@ NTSTATUS KeWaitForSingleObject(PVOID object, int reason, int mode,
                                BOOLEAN alertable, PLARGE_INTEGER timeout)
 {
     PKEVENT event = object;
+#if !defined(NDIS30_MINIPORT)
     ULONG deadline;
+#endif
 
     checkPassive();
     CHECK(reason == Executive && mode == KernelMode && !alertable);
+#if defined(NDIS30_MINIPORT)
+    if (event == sim.Wake) {
+        checkWorker();
+        CHECK(timeout != NULL && timeout->QuadPart == -10000000L);
+        if (!event->Signaled) {
+            SwitchToFiber(mainFiber);
+        }
+        if (event->Signaled) {
+            event->Signaled = FALSE;
+            return STATUS_SUCCESS;
+        }
+        return STATUS_TIMEOUT;
+    }
+    if (object == &threadObject) {
+        CHECK(!sim.WorkerRunning && sim.ThreadReferences == 1 && sim.LiveAllocations == 1);
+        if (timeout != NULL) {
+            CHECK(timeout->QuadPart == -20000000L && !sim.CloseWaits);
+            ++sim.CloseWaits;
+            if (sim.DelayThread) {
+                sim.NowMs += 2000;
+                return STATUS_TIMEOUT;
+            }
+        } else {
+            CHECK(sim.CloseTimeouts == 1);
+            ++sim.JoinWaits;
+        }
+        /* The wake lets the thread end without another second's wait. */
+        CHECK(sim.Wake->Signaled);
+        runWork();
+        CHECK(sim.ThreadEnded);
+        return STATUS_SUCCESS;
+    }
+#endif
     if (timeout == NULL) {
         PIO_STACK_LOCATION stack;
 
-        if (sim.DelayTimer) {
-            CHECK(!sim.WorkerRunning && sim.CloseTimeouts == 1 && !event->Signaled);
-            CHECK(sim.LiveAllocations == 1 && sim.Frees == 0 && sim.Timer != NULL);
-            ++sim.JoinWaits;
-            fireTimer();
-            CHECK(sim.Work != NULL && sim.LiveAllocations == 1);
-            runWork();
-            CHECK(event->Signaled);
-            return STATUS_SUCCESS;
-        }
         checkWorker();
         CHECK(sim.Irp != NULL && !event->Signaled);
         stack = &sim.Irp->Stack;
@@ -258,12 +446,16 @@ NTSTATUS KeWaitForSingleObject(PVOID object, int reason, int mode,
         return STATUS_SUCCESS;
     }
 
+#if defined(NDIS30_MINIPORT)
+    CHECK(!"no other timed wait");
+    return STATUS_TIMEOUT;
+#else
     CHECK(timeout->QuadPart == -20000000L);
     ++sim.CloseWaits;
     deadline = sim.NowMs + 2000;
     /* If QueryInfo gave control to Close, that worker resumes only after
      * Close returns. Otherwise dispatch the scheduled work during the wait. */
-    if (!sim.DelayTimer && !sim.WorkerRunning && !event->Signaled) {
+    if (!sim.WorkerRunning && !event->Signaled) {
         if (sim.Timer != NULL && sim.Timer->DueMs <= deadline) {
             sim.NowMs = sim.Timer->DueMs;
             fireTimer();
@@ -277,6 +469,7 @@ NTSTATUS KeWaitForSingleObject(PVOID object, int reason, int mode,
     }
     sim.NowMs = deadline;
     return STATUS_TIMEOUT;
+#endif
 }
 
 /* Any IRQL. No lock required. */
@@ -381,6 +574,14 @@ VOID NTAPI ObDereferenceObject(PVOID object)
 {
     PFILE_OBJECT file = object;
 
+#if defined(NDIS30_MINIPORT)
+    if (object == &threadObject) {
+        checkPassive();
+        CHECK(!sim.WorkerRunning && sim.ThreadEnded && sim.ThreadReferences == 1);
+        --sim.ThreadReferences;
+        return;
+    }
+#endif
     checkWorker();
     CHECK(file == &sim.Files[0] || file == &sim.Files[1]);
     CHECK(file->Opens == 1 && file->Dereferences == 0);
@@ -578,6 +779,11 @@ VOID ExFreePool(PVOID memory)
     checkPassive();
     CHECK(sim.LiveAllocations == 1 && sim.Frees == 0);
     CHECK(memory == sim.Allocation);
+#if defined(NDIS30_MINIPORT)
+    /* The thread has ended, so NDIS may take the image away next. */
+    CHECK((sim.ThreadEnded || sim.FailCreate) && !sim.Fiber && !sim.ThreadReferences);
+    CHECK(sim.HandleCloses == (sim.FailCreate ? 0U : 1U));
+#endif
     CHECK(sim.Timer == NULL && sim.Work == NULL && sim.Irp == NULL);
     ++sim.Frees;
     --sim.LiveAllocations;
@@ -612,9 +818,16 @@ static RDCU_LK *startLookup(RDCU_U32 seconds, BOOLEAN available)
     if (available) {
         sim.Available = &sim.Files[0];
     }
+#if defined(NDIS30_MINIPORT)
+    (void)seconds;
+    CHECK(RdcuNtLookupStart(123, &lk) == RDCU_NC_OK && lk != NULL);
+    CHECK(sim.ThreadReferences == 1 && sim.HandleCloses == 1);
+#else
     CHECK(RdcuLkOpen(123, seconds, &lk) == RDCU_NC_OK && lk != NULL);
+    CHECK(sim.Work != NULL);
+#endif
     CHECK(!RdcuLkReady(lk, &table) && !RdcuLkGone(lk));
-    CHECK(sim.FindCalls == 0 && sim.Work != NULL && sim.Timer == NULL);
+    CHECK(sim.FindCalls == 0 && sim.Timer == NULL);
     return lk;
 }
 
@@ -664,6 +877,10 @@ static void testRevocationAndRediscovery(void)
     /* The original search window elapsed. Release starts a fresh window. */
     sim.Available = &sim.Files[1];
     sim.PendIrp = TRUE;
+#if defined(NDIS30_MINIPORT)
+    /* Another thread can still be inside the completion routine. */
+    sim.ImageStays = TRUE;
+#endif
     pollAgain();
     CHECK(RdcuLkReady(lk, &table) && table.Header.Context == &sim.Files[1]);
     CHECK(!RdcuLkGone(lk) && sim.FindCalls == 2 && sim.IrpWaits == 1);
@@ -672,7 +889,8 @@ static void testRevocationAndRediscovery(void)
     checkClosed(2, 2);
 }
 
-/* The NT edge's private lookup entry points, declared in rdcu_nt.h. */
+#if !defined(NDIS30_MINIPORT)
+/* The full MAC's private lookup entry point, declared in rdcu_31_nt.h. */
 RDCU_U32 RdcuNtLookupOpen(RDCU_U32 ordinal, RDCU_U32 waitSeconds,
                           BOOLEAN critical, RDCU_LK **out);
 /* PASSIVE_LEVEL. No lock held. Model Halt with all delayed workers busy. */
@@ -696,9 +914,8 @@ static void testCriticalQueue(void)
     fireTimer();
     CHECK(sim.Work != NULL && sim.Queue == CriticalWorkQueue);
     sim.DelayedWorkersBusy = TRUE;
-    RdcuNtLookupJoin(lk);
-    CHECK(sim.NowMs == 7000 && sim.CloseWaits == 1 && !sim.CloseTimeouts &&
-          !sim.JoinWaits && sim.Work == NULL);
+    RdcuLkClose(lk);
+    CHECK(sim.NowMs == 7000 && sim.CloseWaits == 1 && sim.Work == NULL);
     checkClosed(1, 1);
     /* The plain open uses the delayed queue from the start. */
     lk = startLookup(2, TRUE);
@@ -707,6 +924,7 @@ static void testCriticalQueue(void)
     RdcuLkClose(lk);
     checkClosed(1, 1);
 }
+#endif
 
 /* PASSIVE_LEVEL. No lock held. */
 static void testRevocationWithOpenService(void)
@@ -825,6 +1043,81 @@ static void testOpenReturnsState(void)
     checkClosed(1, 1);
 }
 
+#if defined(NDIS30_MINIPORT)
+/* PASSIVE_LEVEL. No lock held. */
+static void joinLookup(RDCU_LK *lk)
+{
+    BOOLEAN stays = sim.ImageStays;
+
+    CHECK(RdcuNtLookupJoin(lk) == !stays);
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+static void testImageStays(void)
+{
+    RDCU_LK *lk = startLookup(0, TRUE);
+
+    /* A processor that could not be visited. */
+    runWork();
+    sim.FailProcessor = 2;
+    CHECK(!RdcuNtLookupJoin(lk));
+    checkClosed(1, 1);
+}
+
+/* PASSIVE_LEVEL. No lock held. Halt wakes the thread before its next look. */
+static void testJoin(void)
+{
+    RDCU_LK *lk = startLookup(0, TRUE);
+    XHCI_CM_NET_INTERFACE table;
+
+    runWork();
+    CHECK(RdcuLkReady(lk, &table));
+    RdcuNtLookupDetached(lk);
+    joinLookup(lk);
+    CHECK(sim.NowMs == 5000 && sim.CloseWaits == 1 && !sim.JoinWaits && !sim.CloseTimeouts);
+    CHECK(sim.FindCalls == 1 && sim.QueryCalls == 1);
+    checkClosed(1, 1);
+
+    /* Before the thread's first instruction: it looks for nothing. */
+    lk = startLookup(0, TRUE);
+    joinLookup(lk);
+    CHECK(sim.FindCalls == 0);
+    checkClosed(0, 0);
+}
+
+/* PASSIVE_LEVEL. No lock held. A thread that is late is waited for. */
+static void testJoinAfterDeadline(void)
+{
+    RDCU_LK *lk = startLookup(0, TRUE);
+
+    runWork();
+    sim.DelayThread = TRUE;
+    joinLookup(lk);
+    CHECK(sim.NowMs == 7000 && sim.CloseWaits == 1);
+    CHECK(sim.CloseTimeouts == 1 && sim.JoinWaits == 1);
+    checkClosed(1, 1);
+}
+
+/* PASSIVE_LEVEL. No lock held. */
+static void testStartFails(void)
+{
+    RDCU_LK *lk;
+
+    memset(&sim, 0, sizeof(sim));
+    sim.FailCreate = TRUE;
+    CHECK(RdcuNtLookupStart(123, &lk) == RDCU_NC_RESOURCES && lk == NULL);
+    checkClosed(0, 0);
+
+    /* The object refused twice, while the thread already looks. */
+    memset(&sim, 0, sizeof(sim));
+    sim.FailReference = 2;
+    sim.Available = &sim.Files[0];
+    CHECK(RdcuNtLookupStart(123, &lk) == RDCU_NC_OK && lk != NULL);
+    CHECK(sim.Delays == 2 && sim.HandleCloses == 1 && sim.FindCalls == 1);
+    joinLookup(lk);
+    checkClosed(1, 1);
+}
+#else
 /* PASSIVE_LEVEL. No lock held. */
 static void testExpiry(void)
 {
@@ -879,24 +1172,15 @@ static void testCloseAfterDeadline(void)
     CHECK(sim.NowMs == 8000 && sim.CloseWaits == 1 && sim.StopSignals == 0);
     checkClosed(1, 1);
 }
-
-/* PASSIVE_LEVEL. Delay the timer dispatch past the miniport close timeout. */
-static void testJoinAfterDeadline(void)
-{
-    RDCU_LK *lk = startLookup(0, TRUE);
-
-    runWork();
-    CHECK(sim.Timer != NULL && sim.Work == NULL);
-    sim.DelayTimer = TRUE;
-    RdcuNtLookupJoin(lk);
-    CHECK(sim.NowMs == 7000 && sim.CloseWaits == 1 && sim.StopSignals == 1);
-    CHECK(sim.CloseTimeouts == 1 && sim.JoinWaits == 1);
-    checkClosed(1, 1);
-}
+#endif
 
 /* PASSIVE_LEVEL. No lock held. */
 int main(void)
 {
+#if defined(NDIS30_MINIPORT)
+    mainFiber = ConvertThreadToFiber(NULL);
+    CHECK(mainFiber != NULL);
+#endif
     testRevocationAndRediscovery();
     testRevocationWithOpenService();
     testRejectedTable(AskBadVersion, 1);
@@ -906,11 +1190,17 @@ int main(void)
     testRejectedTable(AskFailed, 0);
     testDiscoveryQueryFails();
     testOpenReturnsState();
+#if defined(NDIS30_MINIPORT)
+    testJoin();
+    testImageStays();
+    testJoinAfterDeadline();
+    testStartFails();
+#else
     testCriticalQueue();
     testExpiry();
     testCloseBeforeDeadline();
     testCloseAfterDeadline();
-    testJoinAfterDeadline();
+#endif
     printf("test_rdcu_nc_lookup_nt: %u checks, 0 failures\n", checks);
     return 0;
 }

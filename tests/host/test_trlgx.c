@@ -335,7 +335,7 @@ static const char *sfr_render(const TR_SFR *x)
 /* Run the driver's start and record routes with a synthetic PCI function,
  * registry value and door. The driver still makes each record decision. */
 #include "ehci_start_failure_types.h"
-typedef unsigned char UCHAR, BOOLEAN, KIRQL;
+typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, KIRQL;
 typedef unsigned short USHORT, WCHAR;
 typedef unsigned long ULONG, ULONG_PTR;
 typedef long NTSTATUS, LONG;
@@ -595,9 +595,12 @@ static PVOID ExAllocatePoolWithTag(int pool, size_t size, ULONG tag)
     return failAt == START_ALLOC ? NULL : &hostState;
 }
 static void ExFreePool(PVOID ptr) { (void)ptr; }
+/* The kernel keeps no address bit above 4 GB. */
+static PHYSICAL_ADDRESS mapAsked;
 static PVOID MmMapIoSpace(PHYSICAL_ADDRESS address, ULONG size, int cache)
 {
-    (void)address; (void)size; (void)cache;
+    (void)size; (void)cache;
+    mapAsked = address;
     return failAt == START_MAP ? NULL : mappedWindow;
 }
 static void MmUnmapIoSpace(PVOID window, ULONG size)
@@ -606,6 +609,15 @@ static void MmUnmapIoSpace(PVOID window, ULONG size)
     CHECK_EQ(size, sizeof(mappedWindow), "unmap the original length");
     unmapCalls++;
 }
+static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID va)
+{
+    PHYSICAL_ADDRESS at = mapAsked;
+
+    at.LowPart += (ULONG)((UCHAR *)va - (UCHAR *)mappedWindow);
+    at.HighPart = 0;
+    return at;
+}
+#include "rdcumap.h"
 static RDCU_STATUS RdcuCtlCreate(struct RdcuHost *host, const RDCU_PCI_ID *id, void **ctl)
 {
     (void)host; (void)id; (void)ctl;
@@ -875,6 +887,26 @@ static void test_ehci_start_failure(void)
         CHECK_EQ(rec.BarLength, ext.MmioLen, "window length");
         CHECK_EQ(rec.IntLevel, 11, "raw line in second full resource descriptor");
         CHECK_EQ(rec.IntVector, 43, "translated vector");
+    }
+
+    /* A translated window this kernel maps elsewhere. */
+    {
+        unsigned unmaps = unmapCalls;
+
+        failAt = START_OK;
+        creates = createCalls;
+        ext.MmioTranslated.LowPart = 0x01100000UL;
+        ext.MmioTranslated.HighPart = 0x60;
+        CHECK(!CoreAdd(&ext) && ext.Host == NULL, "a window mapped elsewhere fails the start");
+        CHECK_EQ(unmapCalls, unmaps + 1, "and is given back");
+        CHECK_EQ(createCalls, creates, "before the core sees it");
+        CHECK(tr_sfr_parse(recordData, recordBytes, &rec), "read its record");
+        CHECK_EQ(rec.Step, RDCU_SFR_STEP_MAP, "mapping step");
+        CHECK_EQ(rec.Status, STATUS_DEVICE_CONFIGURATION_ERROR, "mapping status");
+        CHECK_EQ(rec.Detail, RDCU_SFR_AT_BAR_HIGH, "mapping detail");
+        CHECK(rec.BarHigh == 0x60UL && rec.BarLow == 0x01100000UL, "the translated address");
+        ext.MmioTranslated.LowPart = 0;
+        ext.MmioTranslated.HighPart = 0;
     }
 
     raw.Next.PartialResourceList.PartialDescriptors[0].Flags = CM_RESOURCE_INTERRUPT_MESSAGE;
@@ -1537,7 +1569,8 @@ static void test_sfr_v2_wire(void)
 static void test_sfr_port_outcomes(void)
 {
     static const char * const outcomes[] = {
-        "kept", "kept, range cut to the controller's ports", "kept trimmed", "PSI truncated",
+        "kept", "kept, range cut to the controller's ports", "kept trimmed",
+        "kept, speed list or slot type not fully read",
         "skipped (more than sixteen)", "skipped (no ports or unsupported revision)",
         "skipped (wholly overlapped or out of range)", "refused"
     };
@@ -1573,6 +1606,11 @@ static void test_sfr_init_steps(void)
         {7, 0xF00, {0x10000, 0x1000000, 0x8001, 0x8000}, "7 (BIOS hand-off)",
          {"BIOS owned 1, OS owned 0", "BIOS owned 0, OS owned 1",
           "SMI enables 0x8001, SMI status 0x0", "USBLEGCTLSTS after 0x00008000"}},
+        {7, 0xF00, {0x10000, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL}, "7 (BIOS hand-off)",
+         {"BIOS owned 1, OS owned 0", "USBLEGSUP after 0xFFFFFFFF (the controller did not answer)", "USBLEGCTLSTS before 0xFFFFFFFF (the controller did not answer)",
+          "USBLEGCTLSTS after 0xFFFFFFFF (the controller did not answer)"}},
+        {8, 0x700, {0xFFFFFFFFUL, 0xFFFFFFFFUL, 1}, "8 (halt)",
+         {"USBCMD 0xFFFFFFFF (the controller did not answer)", "USBSTS 0xFFFFFFFF (the controller did not answer)", NULL}},
         {8, 0x700, {0, 4, 1}, "8 (halt)",
          {"Run 0, HCRST 0", "HCHalted 0, CNR 0, HSE 1", "HCHalted set"}},
         {9, 0x700, {2, 0x801, 3}, "9 (reset)",
@@ -1642,7 +1680,7 @@ static void test_sfr_init_steps(void)
               strstr(text, "scratchpads 67") && strstr(text, "AC64 1, CSZ 1, xECP 0x100") &&
               strstr(text, "HCCPARAMS2 0x00000014 (FSC 1, LEC 1)") && strstr(text, "DBOFF 0x00001001") &&
               strstr(text, "RTSOFF 0x0000201F") && strstr(text, "HCSPARAMS3") == NULL &&
-              strstr(text, "Waited 0.025 ms"), "decoded identity, validity and wait");
+              strstr(text, "Waits asked for in this step: 0.025 ms"), "decoded identity, validity and wait");
         for (i = 0; i < 4; i++) {
             CHECK_EQ(x.InitWord[i], cases[c].word[i], "step DWORD");
             if (cases[c].text[i] != NULL) {

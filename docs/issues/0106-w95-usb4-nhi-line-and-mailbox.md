@@ -20,3 +20,7 @@ These are emulator readings from the rdc-winwdm USB4 networking rig on Windows 9
 ## Systems affected
 
 Windows 95 only. On 98 SE and ME the line pass is wanted, and nothing looks up the mailbox, because Setup writes `RdcUsbCmNet` `1` there.
+
+## Read on the code of 0.2.3.0
+
+One emulator run on Windows 95 OSR2 with rdc-winwdm: neither cause shows. `rdcucm.sys` is given an interrupt resource (`cm.irq.resource=00011001`), its BusRelations answer lists one device, and Windows shows "New Hardware Found" for "USB4 and Thunderbolt Network (RDC)". The run then stood at Windows' own box for the computer name. That the network driver starts and passes traffic is not shown; USB4 networking on Windows 95 stays unsupported until it is.

@@ -1156,6 +1156,13 @@ GUEST_NAMES = {"98se": "Windows 98 SE", "me": "Windows ME", "2000": "Windows 200
                "7x64": "Windows 7", "10x64": "Windows 10", "764": "Windows 7", "1064": "Windows 10"}
 
 
+def source_text(root):
+    """The source by the Git trees of its folders: the release reaches main as one
+    squashed commit, which keeps these and not the cut's commit."""
+    rows = [line.split() for line in git(root, "ls-tree", "-d", "HEAD", "src", "scripts", "docs/using").splitlines()]
+    return "the Git trees " + ", ".join(f"`{row[3]}` `{row[2]}`" for row in rows)
+
+
 def install_legs_text(meta, archive, package, out, folder, evidence):
     """The install legs of a release download as a testing record (roadmap task 13.15).
 
@@ -1191,7 +1198,7 @@ def install_legs_text(meta, archive, package, out, folder, evidence):
             rows.append((suite, leg["id"], guest, arch, path_text, leg["verdict"],
                          "required" if leg.get("required") or native else "optional"))
     lines = [f"# Release {meta['version']} install legs", "",
-             f"Archive `{archive}`, SHA-256 `{package}`. Windows commit `{meta['commit']}`. "
+             f"Archive `{archive}`, SHA-256 `{package}`. {source_text(meta['root'])}. "
              "Each leg installed this signed download in an emulator guest; the Result column is the "
              "gate verdict of the leg (roadmap task 13.15, 13.17). The raw captures stay with the gate evidence.", "",
              "| Suite | Leg | Guest Windows | Architecture | Install path | Result | Gate |",
@@ -1214,7 +1221,7 @@ def record_cut(out, meta, snapshot, downloads, log, folder="record"):
     readme = record / "releases/README.md"
     lines = [f"## Release {version}", "",
              f"[releases/{version}/]({version}/) holds the exact files from the base download.", "",
-             f"- Release source (rdc-usb-windows) is commit `{meta['commit']}`.",
+             f"- Release source (rdc-usb-windows): {source_text(root)}.",
              f"- Release scope is `{meta['scope']}`."]
     if meta.get("scope_strip_reason"):
         lines.append(f"- Scope {meta['scope']} strips folders by exception: {meta['scope_strip_reason']}")

@@ -261,8 +261,15 @@ W95_SETUP_REG = ("REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\
                  "\"RdcuProg\"=\"A:\\\\RUN.BAT\"\n")
 
 
-W95_WW_REG = ("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT]\n"
-              "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"\n")
+def w95_ww_reg(version):
+    """rdc-winwdm as its Setup registers it: the VxD, and the kit's version,
+    which this project's Setup asks for on Windows 95 (record 0054, section 9)."""
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", version or ""):
+        raise SystemExit("--ww on Windows 95 needs --ww-version, the version of the kit it comes from")
+    return ("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\VxD\\WDMKIT]\n"
+            "\"StaticVxD\"=\"C:\\\\WINDOWS\\\\WINWDM\\\\WINWDM.386\"\n\n"
+            "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit]\n"
+            "\"DisplayVersion\"=\"%s\"\n" % version)
 
 
 def w95_setup_autoexec(ww=False, startup=False):
@@ -300,7 +307,7 @@ def stage_progs(progdir, progs, work):
     return d
 
 
-def out_floppy(kind, helper, progs, secs, hold, out, work, wwdir=None, startup=False, post=()):
+def out_floppy(kind, helper, progs, secs, hold, out, work, wwdir=None, startup=False, post=(), wwver=None):
     stage = os.path.join(work, "floppy-files")
     os.makedirs(stage, exist_ok=True)
     files = []
@@ -311,7 +318,7 @@ def out_floppy(kind, helper, progs, secs, hold, out, work, wwdir=None, startup=F
     text = nt_run_cmd(progs, secs, hold, bool(wwdir), post) if kind == "nt" else w95_run_bat(progs, secs, hold, wwreg, post)
     if wwreg:
         with open(os.path.join(stage, "WW.REG"), "wb") as f:
-            f.write(W.crlf("REGEDIT4\n\n" + W95_WW_REG))
+            f.write(W.crlf("REGEDIT4\n\n" + w95_ww_reg(wwver)))
         files.append(os.path.join(stage, "WW.REG"))
     if wwdir and kind == "nt":
         for n in ("WDMHOST.SYS", "HOSTCTL.EXE"):
@@ -457,6 +464,8 @@ class ProgNtRun(W.NtRun):
 
 
 def w95_go(a):
+    if a.ww:
+        w95_ww_reg(a.ww_version)    # refused before the run folder is written
     run = os.path.abspath(a.run)
     os.makedirs(run, exist_ok=True)
     disk = os.path.join(run, "disk.qcow2")
@@ -474,7 +483,7 @@ def w95_go(a):
     stage = os.path.join(run, "reg-files")
     os.makedirs(stage, exist_ok=True)
     with open(os.path.join(stage, "SETUP.REG"), "wb") as f:
-        f.write(W.crlf(W95_SETUP_REG + ("\n" + W95_WW_REG if a.ww else "")))
+        f.write(W.crlf(W95_SETUP_REG + ("\n" + w95_ww_reg(a.ww_version) if a.ww else "")))
     bfiles = [os.path.join(stage, "SETUP.REG")]
     if startup:
         with open(os.path.join(stage, "RDCURUN.BAT"), "wb") as f:
@@ -486,7 +495,8 @@ def w95_go(a):
     fb = os.path.join(run, "data-b.img")
     floppy.make(fb, bfiles, label="STARTPRG")
     fl = os.path.join(run, "floppy.img")
-    out_floppy("w95", a.helper, progs, a.per, a.hold, fl, run, a.ww, startup, a.post.split("||") if a.post else ())
+    out_floppy("w95", a.helper, progs, a.per, a.hold, fl, run, a.ww, startup, a.post.split("||") if a.post else (),
+               a.ww_version)
     d = stage_progs(a.progdir, progs, run)
     W.overlay(W.qemu_img_for(a.qemu), a.base, disk)
     W.say(run, "overlay on %s" % a.base)
@@ -623,6 +633,7 @@ def main():
         p.add_argument("--per", type=int, default=60, help="seconds the helper gives each program")
         p.add_argument("--ww", default="", help="folder with rdc-winwdm's WDMHOST.SYS, HOSTCTL.EXE and WINWDM.386: "
                        "registered in the guest before the programs start")
+        p.add_argument("--ww-version", default="", help="Windows 95: the version of the kit --ww comes from (1.9)")
         p.add_argument("--post", default="", help="batch lines, '||' between them, run after the programs and "
                        "before DONE (to copy a log of the guest to A:, whose .TXT files come back)")
         p.add_argument("--keys", default="", help="NT only: QMP key names, comma separated, sent to the guest while "

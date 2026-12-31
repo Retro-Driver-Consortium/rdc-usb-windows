@@ -1441,11 +1441,33 @@ def recovered_steps(episodes, boot, guest_results):
 
 
 def release(reading, args, work, result, tmp):
-    """Keep the run folder of any guest that showed a stop or unread blue page."""
+    """Keep the run folder of any guest that showed a stop or unread blue page, and the disk of every other."""
+    # What Windows wrote (setupapi.log, for one) is on the disk alone, and a failed row may ask for it later.
+    disks = sorted(str(path) for path in Path(tmp).glob('disk*.qcow2'))
+    if disks:
+        result['steps']['kept_disks'] = disks
     if reading is not None and (reading.bugcheck or reading.blue):
         retain(reading, args, work, result)
-    else:
-        shutil.rmtree(tmp)
+        return
+    left = []
+    for entry in Path(tmp).iterdir():
+        if str(entry) in disks:
+            continue
+        # This runs while a failure may be on its way out: a file still in use must not take its place.
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as exc:
+            left.append(f'{entry.name}: {type(exc).__name__}')
+    if not disks and not left:
+        try:
+            os.rmdir(tmp)
+        except OSError as exc:
+            left.append(f'{tmp}: {type(exc).__name__}')
+    if left:
+        result['steps']['not_deleted'] = left
 
 
 def retain(reading, args, work, result):

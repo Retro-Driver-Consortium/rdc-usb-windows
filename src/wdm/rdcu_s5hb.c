@@ -59,3 +59,10 @@ ULONG RdcuS5HandBackLate(ULONG now, ULONG since, ULONG seen)
     }
     return ((ULONG)(now - since) >= RDCU_S5HB_LATE_MS) ? 1UL : 0UL;
 }
+
+/* IRQL: any; pure, no lock (hcdSystemRequest calls it at or below
+ * DISPATCH_LEVEL). */
+ULONG RdcuS5NoDevice(ULONG vmm, ULONG system)
+{
+    return (vmm && system == RDCU_S5HB_SYSTEM_SHUTDOWN) ? 1UL : 0UL;
+}

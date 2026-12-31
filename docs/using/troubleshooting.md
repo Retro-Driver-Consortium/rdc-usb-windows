@@ -4,7 +4,7 @@ Each entry lists the symptoms and any known workaround. See the corresponding en
 
 ## USB4 networking on Windows NT 3.1 to 4.0
 
-Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart. See [adapter installation and removal](install-winwdm.md#usb4-networking-on-windows-nt).
+Before you install a newer rdc-winwdm over 1.4 or earlier, remove the old one with its own uninstaller and restart. A newer one installs over 1.5 or later. See [adapter installation and removal](install-winwdm.md#usb4-networking-on-windows-nt).
 
 ## Windows 98 SE and ME
 

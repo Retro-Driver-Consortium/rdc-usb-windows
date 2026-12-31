@@ -258,14 +258,19 @@ static VOID hcdUxSubmitPiece(PHCD_URB_XFER u);
 static VOID hcdUxBounceQueue(PHCD_URB_XFER u);
 
 /* The transfer a record's Client, or a callback's argument, is, when it is
- * this driver's: its Context names it, and it carries the signature; NULL
- * for a transfer of the core's own (an enumeration's, the door's).
- * IRQL: any; takes no lock. */
+ * this driver's: it completes in hcdUxDone, its Context names it, and it
+ * carries the signature; NULL for a transfer of the core's own (an
+ * enumeration's, the door's). The completion routine is asked first: the
+ * Context of another transfer names a smaller object, and the signature
+ * read there lies past its end, on a page that need not be there. The core
+ * puts its own routine in a transfer's place only while the transfer ends
+ * (HcdIoXferEnding), after the last copy, and gives this one back before
+ * the callback. IRQL: any; takes no lock. */
 PHCD_URB_XFER HcdIoUxOfClient(RDCU_XFER *t)
 {
     PHCD_URB_XFER u;
 
-    if (t == NULL || t->Context == NULL) {
+    if (t == NULL || t->Complete != hcdUxDone || t->Context == NULL) {
         return NULL;
     }
     u = (PHCD_URB_XFER)t->Context;

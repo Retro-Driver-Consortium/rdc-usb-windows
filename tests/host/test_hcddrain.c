@@ -193,8 +193,8 @@ RDCU_STATUS RdcuCtlStart(RDCU_CTL *ctl, const RDCU_START *start,
 {
     (void)ctl;
     (void)started;
-    CHECK_EQ(start->SettingCount, 12, "contract table count");
-    CHECK_EQ(start->SettingsVersion, 6, "contract table version");
+    CHECK_EQ(start->SettingCount, 13, "contract table count");
+    CHECK_EQ(start->SettingsVersion, 7, "contract table version");
     ExtendedTbcRow = start->Settings[RDCU_SET_XHCI_EXTENDED_TBC];
     PacketAlignRow = start->Settings[RDCU_SET_XHCI_PACKET_ALIGN];
     DoorbellReadbackRow = start->Settings[RDCU_SET_XHCI_DOORBELL_READBACK];

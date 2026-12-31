@@ -491,7 +491,7 @@ DRAFT, not approved. Proposed for the Windows 95 steps of `docs/using/install-wi
 | Place | Wording | Status |
 |---|---|---|
 | `docs/using/settings.md` (`RdcUsbInterruptMode`) | `0`: if Windows grants a line that cannot be connected, the controller is polled; `1`: the start fails instead. | approved |
-| `src/tree/rdcu_tr_lgx.c` (`tr_sfr_text`, BAR above 4 GB) | This Windows cannot reach registers above 4 GB. Turn off Above 4G Decoding in firmware setup. | approved |
+| `src/tree/rdcu_tr_lgx.c` (`tr_sfr_text`, BAR above 4 GB) | This Windows cannot reach the address of this controller's registers. Turn off Above 4G Decoding in firmware setup. | approved |
 | `src/tree/rdcu_tr_lgx.c` (`tr_sfr_text`, upstream bridge refusal) | PCI bridge %02lX:%02lX.%lX blocks memory or DMA (Command %04lXh). | approved |
 
 ## Settings reference in the download
@@ -965,3 +965,43 @@ Approved by the maintainers as drafted.
 ## Release 0.2.2.0 texts
 
 Approved by the maintainers: the changes list of `docs/using/release-notes-0.2.2.0.md`, `docs/using/release-notes.md` and section 1 of `docs/using/readme-0.2.2.0.txt`, and the readme's paragraph on `HOSTCTL host register` in section 2.
+
+## Windows 95 needs rdc-winwdm 1.7 or later (record 0054, section 9)
+
+Approved by the maintainers for 0.2.4.0.
+
+| Place | Text |
+|---|---|
+| Setup, Windows 95, an earlier rdc-winwdm | "This Windows needs rdc-winwdm 1.7 or later, and version %s is installed. Install the newer rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup again. Nothing has been changed." |
+| Setup, Windows 95, the version not read | "This Windows needs rdc-winwdm 1.7 or later, and the version installed could not be read. Install the newer rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup again. Nothing has been changed." |
+| Setup, Windows 95, no rdc-winwdm | "This Windows needs rdc-winwdm 1.7 or later, installed first, and it was not found: %s. Install rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup again. Nothing has been changed." |
+| Setup, Windows NT 3.1 to 4.0, no rdc-winwdm | "This Windows needs rdc-winwdm, installed first, and it was not found: %s. Install rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup again. Nothing has been changed." |
+| `docs/using/install-winwdm.md` | the paragraph "On Windows 95, Setup also reads the version of rdc-winwdm. ..." |
+| `docs/using/install-winwdm.md`, `older-systems.md`, `thunderbolt-usb4.md`, `troubleshooting.md`, `src/installer/README.TXT` | "Before you install a newer rdc-winwdm over 1.4 or earlier, remove the old one with its own uninstaller and restart. A newer one installs over 1.5 or later." |
+
+## Version resources (docs/testing/version-resources.md)
+
+Approved by the maintainers for 0.2.4.0. Each is the FileDescription that Windows shows on a file's Version page.
+
+| File | Text |
+|---|---|
+| `RDCUPFW.VXD` | "PCI settings corrected at start (RDC)" |
+| `rdcupg.dll` | "USB property pages for Windows 95 Device Manager (RDC)" |
+| `rdcun31.sys`, `rdcun95.sys` | "USB4 and Thunderbolt Network (RDC)", as `rdcunet.sys` on NT 3.5 to 4.0 |
+| `RDCUMARK.EXE`, `RDCUMK64.EXE` | "Safe removal mark service (RDC)" |
+| `RDCUFIN.EXE`, `RDCUFN64.EXE` | "RDC USB Setup, unfinished upgrade or uninstall completed at start" |
+| `RDCUDI.EXE` | "RDC USB Setup, device installer for Windows 95, 98 and Me" |
+
+## Storage box on Windows 95 and NT 3.1 to 4.0 (record 0057, section 19)
+
+| Place | Wording | Status |
+|---|---|---|
+| `src/installer/rdcu_inst_core.c` (`INST_PT_STOR_OLD`, the Components page) | USB Mass Storage drivers (including UAS) | approved |
+| `src/installer/rdcu_inst_help.c` (Components, Windows 95 and NT 3.1 to 4.0) | USB Mass Storage drivers: USB sticks, disks, floppy drives and CD or DVD drives, also UAS drives and those in USB4 enclosures that connect over USB. | approved |
+
+## Release 0.2.4.0 texts
+
+The maintainers approved the texts of 0.2.4.0: the release notes and the readme,
+Setup, the USB Tree, the settings, the guides, and the README's known
+limitations, among them the sentences on Windows ME ("Error: 0E") and on USB4
+networking on Windows 98 first edition.

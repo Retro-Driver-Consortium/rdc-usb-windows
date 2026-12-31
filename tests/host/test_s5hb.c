@@ -173,10 +173,28 @@ static void test_late(void)
     CHECK_EQ(RdcuS5HandBackLate(5000, 5000, 7), 0, "any non-zero seen");
 }
 
+/* No device request at the shutdown of a VMM system alone. */
+static void test_no_device(void)
+{
+    ULONG system;
+
+    CHECK_EQ(RdcuS5NoDevice(1, S5), 1UL, "VMM, S5: none asked for");
+    CHECK_EQ(RdcuS5NoDevice(0x80000000UL, S5), 1UL,
+             "any non-zero flag is held");
+    for (system = 0; system <= 9; system++) {
+        CHECK_EQ(RdcuS5NoDevice(0, system), 0UL, "NT: asked for as before");
+        if (system != S5) {
+            CHECK_EQ(RdcuS5NoDevice(1, system), 0UL,
+                     "VMM, a sleep or a wake: asked for as before");
+        }
+    }
+}
+
 int main(void)
 {
     RdcuHostNoDialogs();
     {
+    test_no_device();
     test_yes();
     test_alone();
     test_states();

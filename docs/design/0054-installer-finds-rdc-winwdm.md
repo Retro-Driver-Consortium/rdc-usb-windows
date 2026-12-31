@@ -72,3 +72,16 @@ The maintainers approved the inventoried wording (roadmap question 30). The mess
 ## 8. Order of work
 
 1. This record, the code and the host suite (built on the build host). 2. The guest jobs of section 6 through the shared guest queue. 3. Task 19.2 replaces the found case's stop with the install. Task 25.7 is ticked once the installer and the USB Tree run on these systems and are read.
+
+## 9. Amendment: Windows 95 needs rdc-winwdm 1.7 or later
+
+Decided (maintainers), for 0.2.4.0: on Windows 95 Setup requires rdc-winwdm 1.7 or later; Windows NT 3.1 to 4.0 keep 1.5 or later, as a statement of the documents that Setup does not check, as before.
+
+- **Why.** With rdc-winwdm 1.6 and earlier a start of OSR2 can stop at the desktop background while a USB serial adapter is plugged in; the cause is in rdc-winwdm and is changed in 1.7 ([issue 0115](../issues/0115-w95-osr2-start-stops-serial-adapter-plugged.md)).
+- **The check.** After section 2's check finds the host, `w95_begin` reads `DisplayVersion` of rdc-winwdm's uninstall key (`inst_wwdm_version_95`; its Setup writes the value on every install and update, record 0280) and compares it part by part as numbers, so 1.10 is above 1.7. An earlier version, no version and a value in another form are refused with exit code 1 before the package is read, before a question and before any change. The console, the window, the script and the unattended form all pass here, and so does `/list`, as where rdc-winwdm is missing.
+- **What goes on with an earlier version.** An uninstall. A repair of an earlier release is that release's own Setup, which this rule does not touch: this Setup has no repair of its own, and running it is an install or an update. The installed release is left as it was and goes on working.
+- **The serial rule.** Record 0280's separate 1.6 rule for USB serial ports, with its line in the plan, can no longer be met by an install or update and is taken out.
+- **The messages.** Missing, on Windows 95: "This Windows needs rdc-winwdm 1.7 or later, installed first, and it was not found: <why>. ...", the rest as in section 5. Too old: "This Windows needs rdc-winwdm 1.7 or later, and version 1.6 is installed. Install the newer rdc-winwdm first (from the releases of github.com/Retro-Driver-Consortium/rdc-winwdm; SETUP.EXE at the top of the unzipped folder), restart Windows, then run this Setup again. Nothing has been changed." Not read: "This Windows needs rdc-winwdm 1.7 or later, and the version installed could not be read. ...", the rest the same. The maintainers approved them.
+- **Where the Setup is.** Section 5's `NT3` and `DESKTOP` folders are not in rdc-winwdm's releases from 1.5 on: a `SETUP.EXE` at the top starts the right one on every system. The missing message names that one now, on Windows NT too.
+- **The log.** "winwdm: version <version>", or "winwdm: version not read ("<text>")" with the value's text as it stands, before the refusal.
+- **Tests.** `test_wwdm.c`: the comparison and the three messages whole. `test_ext_eng.c`: `w95_begin` with 1.5, 1.6, no version and another form refused, in the console, the window and `/list`; 1.7, 1.9 and 1.10 going on; none installed; an uninstall going on with 1.5, 1.6, no version and no rdc-winwdm; the NT gate with 1.5.

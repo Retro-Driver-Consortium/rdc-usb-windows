@@ -25,7 +25,7 @@ rem   INSTALL /console /devices    the connected Thunderbolt and USB4
 rem                                devices; /eject removes one safely
 rem
 rem Driver choices: /basic /nobasic /class /noclass /mfr /nomfr.
-rem /drv:<id> selects one function driver; /nodrv:<id> clears it.
+rem /drv:NAME selects one function driver; /nodrv:NAME clears it.
 rem Setup refuses /ext, /noext and the retired /wdmfree and /wdmnonfree switches.
 rem /uas /nouas set the Function drivers UAS choice.
 rem /allclass selects all eligible USBDRV driver offers.
@@ -35,8 +35,8 @@ rem /allclass takes precedence for the offers it covers.
 rem Other choices apply in order, last applicable wins; /defaults keeps them.
 rem @SCOPE:boot-systems:full@
 rem Boot operations run on their own. Use /boot:convert or /boot:disk.
-rem /boot:disk takes /bootsys:<system> /bootmedia:floppy or :folder,
-rem /bootdst:<path> and optionally /bootcd:<I386-path>. Unattended use
+rem /boot:disk takes /bootsys:SYSTEM /bootmedia:floppy or :folder,
+rem /bootdst:PATH and optionally /bootcd:I386-PATH. Unattended use
 rem requires /yes. Use /list for the plan, or /boot:none for ordinary Setup.
 rem NT Setup systems: nt31, nt35, nt351, nt4 (EHCI), or
 rem nt31-xhci, nt35-xhci, nt351-xhci, nt4-xhci (xHCI).
@@ -46,6 +46,8 @@ rem @SCOPE:boot-systems:end@
 rem COMMAND.COM: use at most eight words, /console included; colon ids stay
 rem in one word. A ninth word is refused with exit 1 to prevent truncation.
 rem
+rem No angle brackets in these remarks: COMMAND.COM takes them for a
+rem redirection even here and prints "File not found".
 rem tools\rdcuinst\readme.txt has the rest. ASCII, CRLF line endings: MS-DOS
 rem 7.1's COMMAND.COM loses goto labels in a file with LF endings.
 if "%OS%"=="Windows_NT" goto nt

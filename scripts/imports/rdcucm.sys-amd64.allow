@@ -59,6 +59,7 @@ ntoskrnl.exe!IoAllocateIrp                all      nt52-amd64-export; twin of th
 ntoskrnl.exe!IoFreeIrp                    all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!KeClearEvent                 all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!KeDelayExecutionThread       all      nt52-amd64-export; twin of the x86 row
+ntoskrnl.exe!MmGetPhysicalAddress         all      twin of the x86 row; the register window's mapping held to its address (rdcumap.h; design record 0271, section 3.1)
 ntoskrnl.exe!MmMapIoSpace                 all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!MmUnmapIoSpace               all      nt52-amd64-export; twin of the x86 row
 ntoskrnl.exe!PoRequestPowerIrp            all      nt52-amd64-export; twin of the x86 row

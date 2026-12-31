@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-State: open: found by reading the code; no report names it. The values in the record are right. Only the text that `src/tree/rdcu_tr_lgx.c` prints for them is unclear.
+State: closed in the source. Found by reading the code; no report names it. The values in the record are right. Only the text that `src/tree/rdcu_tr_lgx.c` prints for them is unclear.
 
 ## The lines
 
@@ -13,3 +13,7 @@ State: open: found by reading the code; no report names it. The values in the re
 ## What would close it
 
 New words for the three lines, which are the maintainers' wording, and a case for each in `tests/host/test_trlgx.c`.
+
+## Changed
+
+The three lines have new words, each with a case in `tests/host/test_trlgx.c`: "Waits asked for in this step", "kept, speed list or slot type not fully read", and "the controller did not answer" for USBLEGCTLSTS and USBSTS of all ones. USBLEGSUP and USBCMD of all ones, not named above, say the same.

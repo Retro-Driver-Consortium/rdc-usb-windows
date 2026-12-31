@@ -95,14 +95,15 @@ VOID RdcuNtKickDpc(PKDPC dpc, PVOID context, PVOID arg1, PVOID arg2);
 /* <= DISPATCH_LEVEL, no driver lock at entry. The core has detached. */
 void RdcuNtLookupDetached(RDCU_LK *lk);
 
-/* PASSIVE_LEVEL. Caller holds no lock. Like RdcuLkOpen, with the lookup's
- * work item on the critical queue for its lifetime if critical is TRUE. */
-RDCU_U32 RdcuNtLookupOpen(RDCU_U32 ordinal, RDCU_U32 waitSeconds,
-                          BOOLEAN critical, RDCU_LK **out);
+/* PASSIVE_LEVEL. Caller holds no lock. Like RdcuLkOpen, on a thread of the
+ * lookup's own and without a deadline. */
+RDCU_U32 RdcuNtLookupStart(RDCU_U32 ordinal, RDCU_LK **out);
 
-/* PASSIVE_LEVEL after service rundown. No locks held. The miniport
- * must wait for the lookup before NDIS can unload its image. */
-void RdcuNtLookupJoin(RDCU_LK *lk);
+/* PASSIVE_LEVEL after service rundown and after the adapter's last DPC was
+ * queued. No locks held. TRUE when neither the lookup's thread nor a DPC of
+ * the adapter runs in the image, so that NDIS can unload it; FALSE when that
+ * is not certain and the image has to stay. */
+BOOLEAN RdcuNtLookupJoin(RDCU_LK *lk);
 
 /* PASSIVE_LEVEL. Caller holds no lock. */
 void RdcuNtInitHost(RDCU_NT *adapter, RDCU_NC_HOST *host);

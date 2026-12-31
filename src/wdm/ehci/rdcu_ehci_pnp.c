@@ -37,6 +37,7 @@
 #include "rdcu_coexk.h"
 #include "usblogx.h"
 #include "rdcu_sfr.h"
+#include "rdcumap.h"
 
 #if RDCU_CONTRACT_MAJOR != 0 || RDCU_CONTRACT_MINOR < 41
 #error rdcuehci needs rdc-usb-core host contract 0.41 or later (interrupt mask proof); update src/wdm/ehci/core.commit
@@ -1236,12 +1237,20 @@ static BOOLEAN CoreAdd(PRDCU_EHCI_EXT Fdo)
     h->Fn = fn;
     h->State = RDCU_EHCI_HS_CREATED;
     if (Fdo->WinKind == RDCU_WINDOW_MEMORY) {
-        h->Window = MmMapIoSpace(Fdo->MmioTranslated, Fdo->MmioLen, MmNonCached);
+        NTSTATUS mapped = RdcuMapWindow(Fdo->MmioTranslated, Fdo->MmioLen, &h->Window);
+
         h->WindowLen = Fdo->MmioLen;
-        if (h->Window == NULL) {
-            UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x not mapped\n", bus, dev, fn, Fdo->MmioRaw);
+        if (!NT_SUCCESS(mapped)) {
+            UsbLog(LOG_ERR, "%02x:%02x.%u: its registers at %08x (translated %08x%08x) not mapped\n", bus, dev, fn,
+                   Fdo->MmioRaw, (ULONG)Fdo->MmioTranslated.HighPart, Fdo->MmioTranslated.LowPart);
             ExFreePool(h);
-            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_MAP, (ULONG)STATUS_INSUFFICIENT_RESOURCES, 0, ExtWindow(Fdo, &win));
+            (void)ExtWindow(Fdo, &win);
+            if (mapped == STATUS_DEVICE_CONFIGURATION_ERROR) {
+                win.Low = Fdo->MmioTranslated.LowPart;
+                win.High = (ULONG)Fdo->MmioTranslated.HighPart;
+            }
+            RdcuEhciOsStartRecord(Fdo, RDCU_SFR_STEP_MAP, (ULONG)mapped,
+                                  mapped == STATUS_DEVICE_CONFIGURATION_ERROR ? RDCU_SFR_AT_BAR_HIGH : 0, &win);
             return FALSE;
         }
         if (!WindowProbe(type, Fdo->PciId, h->Window, h->WindowLen, &probe)) {
@@ -1694,6 +1703,10 @@ static void RootHubDrop(PRDCU_EHCI_EXT Fdo)
     CoreLeave();
     if (RdcuEhciRootHubDropDeletes(ext->Reported, ext->RemoveReceived, ext->EverStarted,
                                    ext->SurpriseReceived, OnNt)) {
+        /* A root hub that never got an FDO has had no remove that drops its
+           children (RootHubFdoPnp): the worker's next pass would hand this
+           deleted PDO to IoInvalidateDeviceRelations (issue 0135) */
+        RdcuEhciTreeDropChildren(pdo);
         ext->Deleted = TRUE;
         IoDeleteDevice(pdo);
     }
@@ -2791,11 +2804,16 @@ static BOOLEAN WakeHandle(PRDCU_EHCI_EXT Ext, int Gate)
    it (section 5.3.1). Made
    from D0 alone: a function in D1 to D3 is stopped as gone, which reaches
    no register and leaves CONFIGFLAG as it is, its memory kept (questions
-   415 and 416). IRQL: PASSIVE_LEVEL; CoreMutex held. */
+   415 and 416). Made once: a device request that comes on its own while
+   the system request makes the stop finds it made, or the reverse. IRQL:
+   PASSIVE_LEVEL; CoreMutex held. */
 static void ShutStop(PRDCU_EHCI_EXT Ext)
 {
     BOOLEAN gone = (BOOLEAN)RdcuEhciStopGone(FALSE, Ext->DState);
 
+    if (Ext->ShutStopped) {
+        return;
+    }
     if (Ext->Host != NULL) {
         CoreKeepIf(Ext, "its stop", HcStop(Ext, gone));
         if (gone) {
@@ -3041,7 +3059,8 @@ static VOID NTAPI SysWork(PVOID Context)
         break;
 
     case SYS_SHUT:
-        /* S5 with no device request (question 413): the core's stop all
+        /* S5 with no device request (refused, question 413, or not asked
+           for, RdcuEhciShutNoDevice): the core's stop all
            the same, then the system request goes on */
         RdcuEhciCoreEnterRundown();
         ShutStop(ext);
@@ -3089,7 +3108,9 @@ static NTSTATUS FdoPower(PRDCU_EHCI_EXT Ext, PIRP Irp)
     ULONG state = (type == SystemPowerState) ? (ULONG)stack->Parameters.Power.State.SystemState
                                              : (ULONG)stack->Parameters.Power.State.DeviceState;
     BOOLEAN heldS5 = (BOOLEAN)(Ext->SysIrp != NULL && Ext->SysState == RDCU_EHCI_S_SHUTDOWN &&
-                               Ext->SysPath == RDCU_EHCI_PATH_SX);
+                               (Ext->SysPath == RDCU_EHCI_PATH_SX ||
+                                (Ext->SysPath == RDCU_EHCI_PATH_S5_NOREQ &&
+                                 RdcuEhciShutNoDevice(RdcuPlatIsVmm(), Ext->SysState))));
     POWER_STATE ps;
     NTSTATUS st;
     int action = RdcuEhciPowerActionHeld(Ext->Started && !Ext->ShutStopped, Ext->DState, heldS5,
@@ -3152,6 +3173,15 @@ static NTSTATUS FdoPower(PRDCU_EHCI_EXT Ext, PIRP Irp)
         IoMarkIrpPending(Irp);
         Ext->SysIrp = Irp;
         Ext->SysState = state;
+        if (RdcuEhciShutNoDevice(RdcuPlatIsVmm(), state)) {
+            /* Windows 95, 98 and ME: no device request, the stop made in
+               the system work item with the function left in D0. */
+            Ext->SysPath = RDCU_EHCI_PATH_S5_NOREQ;
+            Ext->SysStage = SYS_SHUT;
+            StartNextAt(Irp, Ext->SysPath, RDCU_EHCI_AT_DISPATCH_FAIL);
+            PowerQueue(Ext, TRUE);
+            return STATUS_PENDING;
+        }
         Ext->SysPath = RDCU_EHCI_PATH_SX;
         ps.DeviceState = (DEVICE_POWER_STATE)RdcuEhciSleepDState(state, Ext->DevState);
         st = PoRequestPowerIrp(Ext->Pdo, IRP_MN_SET_POWER, ps, SysDCallback, Ext, NULL);

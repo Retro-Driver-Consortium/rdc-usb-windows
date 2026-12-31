@@ -676,11 +676,22 @@ static void trsPageSize(TR_TEXT *t, TR_U32 v)
     tr_put(t, ")\n");
 }
 
+/* A register that read all ones: no bit of it is the controller's. */
+static void trsNoAnswer(TR_TEXT *t, const char *name, const char *when)
+{
+    tr_printf(t, "  %s%s 0xFFFFFFFF (the controller did not answer)\n", name, when);
+}
+
 static void trsInitWordText(TR_TEXT *t, TR_U32 step, unsigned int i, TR_U32 v)
 {
     switch (step) {
     case RDCU_SFR_INIT_HANDOFF:
-        if (i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE || i == RDCU_SFR_HANDOFF_LEGSUP_AFTER) {
+        if (v == 0xFFFFFFFFUL) {
+            trsNoAnswer(t, i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE || i == RDCU_SFR_HANDOFF_LEGSUP_AFTER ?
+                        "USBLEGSUP" : "USBLEGCTLSTS",
+                        i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE || i == RDCU_SFR_HANDOFF_LEGCTL_BEFORE ?
+                        " before" : " after");
+        } else if (i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE || i == RDCU_SFR_HANDOFF_LEGSUP_AFTER) {
             tr_printf(t, "  USBLEGSUP %s 0x%08lX (BIOS owned %lu, OS owned %lu)\n",
                       i == RDCU_SFR_HANDOFF_LEGSUP_BEFORE ? "before" : "after",
                       v, (v >> 16) & 1UL, (v >> 24) & 1UL);
@@ -693,7 +704,9 @@ static void trsInitWordText(TR_TEXT *t, TR_U32 step, unsigned int i, TR_U32 v)
     case RDCU_SFR_INIT_HALT:
     case RDCU_SFR_INIT_RESET:
     case RDCU_SFR_INIT_RUN:
-        if (i == RDCU_SFR_WAIT_USBCMD) {
+        if (v == 0xFFFFFFFFUL && (i == RDCU_SFR_WAIT_USBCMD || i == RDCU_SFR_WAIT_USBSTS)) {
+            trsNoAnswer(t, i == RDCU_SFR_WAIT_USBCMD ? "USBCMD" : "USBSTS", "");
+        } else if (i == RDCU_SFR_WAIT_USBCMD) {
             tr_printf(t, "  USBCMD 0x%08lX (Run %lu, HCRST %lu)\n", v, v & 1UL, (v >> 1) & 1UL);
         } else if (i == RDCU_SFR_WAIT_USBSTS) {
             trsUsbStatus(t, v);
@@ -770,7 +783,7 @@ static void trsInitText(TR_TEXT *t, const TR_SFR *s)
         }
     }
     if (s->InitValid & RDCU_SFR_VALID_WAITED_US) {
-        tr_printf(t, "  Waited %lu.%03lu ms\n", s->WaitedUs / 1000, s->WaitedUs % 1000);
+        tr_printf(t, "  Waits asked for in this step: %lu.%03lu ms\n", s->WaitedUs / 1000, s->WaitedUs % 1000);
     }
 }
 
@@ -780,7 +793,7 @@ static const char *trsPortOutcome(TR_U32 detail)
     case RDCU_SFR_MAP_DETAIL_KEPT: return "kept";
     case RDCU_SFR_MAP_DETAIL_CLAMPED: return "kept, range cut to the controller's ports";
     case RDCU_SFR_MAP_DETAIL_TRIMMED: return "kept trimmed";
-    case RDCU_SFR_MAP_DETAIL_PSI_TRUNCATED: return "PSI truncated";
+    case RDCU_SFR_MAP_DETAIL_PSI_TRUNCATED: return "kept, speed list or slot type not fully read";
     case RDCU_SFR_MAP_DETAIL_PAST_LIMIT: return "skipped (more than sixteen)";
     case RDCU_SFR_MAP_DETAIL_SKIPPED: return "skipped (no ports or unsupported revision)";
     case RDCU_SFR_MAP_DETAIL_NO_RANGE: return "skipped (wholly overlapped or out of range)";
@@ -907,8 +920,9 @@ void tr_sfr_text(TR_TEXT *t, const TR_SFR *s)
     case RDCU_SFR_STEP_MAP:
         if (xhci && s->Detail == RDCU_SFR_AT_BAR_HIGH) {
             /* Wording approved by the maintainers (record 0271). */
-            tr_put(t, "  Detail:        This Windows cannot reach registers "
-                      "above 4 GB. Turn off Above 4G Decoding in firmware setup.\n");
+            tr_put(t, "  Detail:        This Windows cannot reach the "
+                      "address of this controller's registers. Turn off Above "
+                      "4G Decoding in firmware setup.\n");
         }
         break;
     case RDCU_SFR_STEP_OTHER:

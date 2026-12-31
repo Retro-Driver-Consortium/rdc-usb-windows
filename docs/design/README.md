@@ -221,6 +221,8 @@ One numbered record per design, written and agreed before its code (`AGENTS.md`,
 | [0290](0290-keep-firmware-usb-address-9x.md) | Windows 95, 98 SE and ME: keep the address the firmware gave a USB controller | Agreed | issue 0122 |
 | [0291](0291-core-gate-in-order.md) | `rdcuehci.sys`: the core gate is given to its waiters in turn | Proposed | issue 0124 |
 | [0292](0292-9x-mouse-line-put-right.md) | Windows 98, 98 SE and ME: SYSTEM.INI's mouse line put right | Agreed | none |
+| [0294](0294-usb2-hub-audio-host-side.md) | Sound behind a USB 2.0 hub: the setting RdcUsbIsoBeforeInterrupt, an isochronous pipe stays open at its reset, and a request whose every packet failed says so | Agreed | none |
+| [0295](0295-silent-install-on-9x-first-install.md) | Windows 98 SE and ME: the silent install turned on at a first install, and USB disks at the uninstall | Texts approved | issues 0127, 0128 |
 
 ## What a record contains
 

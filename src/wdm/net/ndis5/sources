@@ -49,6 +49,7 @@ SOURCES=..\net_frame.c \
         ..\rdcu_net_cmif.c  \
         rdcu_n5_cm.c        \
         rdcu_n5_data.c      \
+        rdcu_n5_fepnp.c     \
         rdcu_n5_main.c      \
         rdcuplat.c          \
         rdcunet.rc

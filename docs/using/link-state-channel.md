@@ -4,7 +4,7 @@
 
 A driver that reads this can complete its held requests at once instead of waiting for its own timeout, and can tell a drive that came back from a new one.
 
-It is the channel xHCI98's connection manager has with Stor98, carried here unchanged (design record 0028). No driver this project ships or points to reads it; this page is for those who would write one.
+It is the channel xHCI98's connection manager has with Stor98, carried here unchanged. No driver this project ships or points to reads it; this page is for those who would write one.
 
 The interface is defined by one header, `src/wdm/cm/rdcu_linkstate.h`. It is licensed on its own under the BSD-3-Clause licence at its head, apart from the code of either side, so that a driver under another licence can include it. Its rules are numbered (R1 to R12, MD-1 to MD-6) and are the contract; this page is a guide to them, and where the two differ the header stands.
 

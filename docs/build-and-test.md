@@ -95,7 +95,7 @@ Each folder's build calls:
 |---|---|
 | `src/wdm` | The Windows 2000 DDK's `build` in its free environment (`tools/ntddk/bin/setenv.bat`, x86) for the 32-bit drivers, and WDK 7.1's `build` (`tools/WinDDK71/bin/setenv.bat`, `fre x64 WNET`) for the 64-bit ones, as xHCI98's `build-driver.cmd` does. |
 | `src/wdm/usbd` | `scripts/build-usbd.ps1`: MSVC 6.0's `cl`, `lib` and `link` with the NT 4.0 DDK's headers and `ntoskrnl.lib`, at 0x200 alignment and marked 3.10; the Windows 98 SE DDK's, the Windows 2000 DDK's and WDK 7.1's USB headers and x86 `usbd.lib` read as checks (design record 0024). |
-| `src/vxd` | `scripts/build-vxd.ps1`: `RDCUPFW.VXD` for Windows 98 SE and ME, built with Open Watcom 2 and the Windows 98 SE DDK's linker. |
+| `src/vxd` | `scripts/build-vxd.ps1`: `RDCUPFW.VXD` for Windows 98 SE and ME, built with Open Watcom 2 and the Windows 98 SE DDK's linker, its version resource with the Windows 2000 DDK's `bin\rc.exe`. |
 | `src/installer`, `src/tree` | A build script per program, as xHCI98's `build.cmd` files: MSVC 6.0 for the 32-bit images, WDK 7.1's amd64 compiler for the 64-bit ones, Open Watcom 2 for the 16-bit helper. |
 | `tests` | The host tests, built and run by the build (task 0.6 for rdc-usb-core's). |
 
@@ -296,7 +296,9 @@ No image carries the folder it was built in, or any folder of the machine it was
    key password: signing is the maintainers' step, and nothing before it
    needs the key (a missing key file stops the run before the build). It
    signs, repacks, verifies the download again and fills the release record,
-   writing the gates as `GATES PENDING`. A rehearsal takes
+   writing the gates as `GATES PENDING`. The record names the source by the
+   Git trees of `src`, `scripts` and `docs/using`, not by the cut's commit: the pull
+   request is squashed, and the squashed commit has the same trees. A rehearsal takes
    `-Commit <full-hash> -DryRun -Sign Test -SignerThumbprint <test-cert-sha1>`
    with the test key and password file, or `-Commit <full-hash> -DryRun -Sign None`
    for an unsigned rehearsal. It plans the guest suites without queueing any

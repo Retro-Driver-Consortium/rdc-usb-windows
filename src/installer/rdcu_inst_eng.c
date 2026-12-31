@@ -721,6 +721,7 @@ static int fn_apply_pending_nt(void);
 static int fn_apply_pending_9x(const char *win, char *what, size_t cap);
 static int serial_port_file_9x(const char *win, int list);
 static int serial_adapter_binding_9x(const DEVREC *d);
+static int binding_w95(const DEVREC *d, const char *image);
 static int serial_image_file_9x(const char *win, const char *dir, int list);
 static int serial_port_blocked_9x(int report);
 static int prnmon_prepare_9x(int list);
@@ -765,8 +766,15 @@ static int finish_controller_inf_9x(int commit);
 static int stage_uas_inf_9x(void);
 static const char uasInf9x[] = "INF\\OTHER\\Retro Driver Consortiumrdcuas.inf";
 static int recover_uas_inf_9x(void);
+static int recover_storage_infs_9x(void);
 static int finish_uas_inf_9x(int commit);
 static int uasLateReady;
+static int uas_index_9x(void);
+static int stor_inf_paths(int i, char *to, char *old);
+static int stor_infs_drop(void);
+static int stor_infs_forget(void);
+static int fn_front_installed_9x(const char *win, const char *inf);
+static int fn_front_inf_owned_9x(const char *text);
 /* Design record 0126 defers the disk check at logon. */
 #define INST_UAS_LOGON_CHECK 0
 #define INST_UAS_LOGON_VALUE "RDC USB disk check"
@@ -5914,6 +5922,168 @@ static int keys_hold_none(int v)
     return ok ? 1 : 0;
 }
 
+/* Windows' list (SilentClasses) has an entry for USB disks among those the
+ * driver keeps: the first 32 it accepts (XHCI_SILENT_MAX). Only read. */
+static int silent_list_disk(void)
+{
+    HKEY k;
+    char name[256];     /* the longest name of a value on 98 and ME */
+    unsigned char data[16];
+    DWORD i;
+    int kept = 0;
+    int found = 0;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, INST_SILENT_KEY, 0, KEY_QUERY_VALUE,
+                      &k) != ERROR_SUCCESS) {
+        return 0;
+    }
+    for (i = 0; !found && kept < 32; i++) {
+        DWORD n = sizeof(name);
+        DWORD bytes = sizeof(data);
+        DWORD type = REG_NONE;
+        LONG r = RegEnumValueA(k, i, name, &n, NULL, &type, data, &bytes);
+
+        if (r == ERROR_MORE_DATA) {
+            continue;
+        }
+        if (r != ERROR_SUCCESS) {
+            break;
+        }
+        if (type == REG_BINARY && bytes == 4 && (data[0] & 0xC0) != 0) {
+            kept++;
+            found = inst_silent_disk_entry(data, bytes);
+        }
+    }
+    RegCloseKey(k);
+    return found;
+}
+
+static int arp_listed(void);
+
+/* 98 and ME: 1 when no entry of Enum\PCI, plugged in or not, has a value v in
+ * its driver key and every key was read. The device list leaves out a
+ * controller that is not plugged in. A driver key that no entry names, left by
+ * an earlier uninstall, is not looked at: no driver reads it. */
+static int pci_keys_hold_none_9x(int v)
+{
+    HKEY pci;
+    HKEY dev;
+    HKEY k;
+    char n1[256];
+    char n2[256];
+    char id[sizeof(n1) + sizeof(n2) + 8];
+    char drv[INST_DRIVER_BYTES];
+    char path[INST_DRIVER_PATH_CHARS];
+    DWORD i;
+    DWORD j;
+    DWORD n;
+    LONG r;
+    int d;
+    int ok = 1;
+
+    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum\\PCI", 0, KEY_READ, &pci);
+    if (r != ERROR_SUCCESS) {
+        return r == ERROR_FILE_NOT_FOUND;
+    }
+    for (i = 0; ok; i++) {
+        n = sizeof(n1);
+        r = RegEnumKeyExA(pci, i, n1, &n, NULL, NULL, NULL, NULL);
+        if (r != ERROR_SUCCESS) {
+            ok = r == ERROR_NO_MORE_ITEMS;
+            break;
+        }
+        if (RegOpenKeyExA(pci, n1, 0, KEY_READ, &dev) != ERROR_SUCCESS) {
+            ok = 0;
+            break;
+        }
+        for (j = 0; ok; j++) {
+            n = sizeof(n2);
+            r = RegEnumKeyExA(dev, j, n2, &n, NULL, NULL, NULL, NULL);
+            if (r != ERROR_SUCCESS) {
+                ok = r == ERROR_NO_MORE_ITEMS;
+                break;
+            }
+            _snprintf(id, sizeof(id) - 1, "PCI\\%s\\%s", n1, n2);
+            id[sizeof(id) - 1] = '\0';
+            drv[0] = '\0';
+            d = reg9x_driver(id, drv);
+            if (d == 0 || (d > 0 && drv[0] == '\0')) {
+                continue;
+            }
+            if (d < 0 || !inst_driver_key_path(path, sizeof(path), 0, drv)) {
+                ok = 0;
+                break;
+            }
+            r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k);
+            if (r == ERROR_FILE_NOT_FOUND) {
+                continue;
+            }
+            if (r != ERROR_SUCCESS) {
+                ok = 0;
+                break;
+            }
+            ok = RegQueryValueExA(k, instValues[v].Name, NULL, NULL, NULL,
+                                  NULL) == ERROR_FILE_NOT_FOUND;
+            RegCloseKey(k);
+        }
+        RegCloseKey(dev);
+    }
+    RegCloseKey(pci);
+    return ok;
+}
+
+/* 98 and ME: 1 when this run turns RdcUsbSilentInstall on by itself
+ * (inst_silent_propose): USB disks install without the wizard on the
+ * controllers of others here already. */
+static int silent_proposed(void)
+{
+    int v = inst_value_find("RdcUsbSilentInstall");
+    DWORD mwv = 0;
+
+    return !stScreens && !envNow.Nt && v >= 0 && v < INST_MAX_VALUES &&
+           value_inf(v) != NULL && silent_list_disk() &&
+           inst_silent_propose(0, 1, arp_listed(), mw_value(v, &mwv),
+                               pci_keys_hold_none_9x(v));
+}
+
+static int silentProposedRun;
+static int silentShown = -1;    /* what the Summary page said; -1 none yet */
+
+int inst_eng_silent_auto(void)
+{
+    silentShown = silent_proposed();
+    return silentShown;
+}
+
+/* After the confirmation, before the first change: a value set while the
+ * question stood is kept. Later the INF's own 0 is at the controller. */
+static void silent_recheck(void)
+{
+    int v = inst_value_find("RdcUsbSilentInstall");
+
+    if (v >= 0 && answerSeeded[v] && !silent_proposed()) {
+        answerSet[v] = 0;
+        answerSeeded[v] = 0;
+        logonly("RdcUsbSilentInstall: a value is there now, or the list "
+                "changed: left as it is\n");
+    }
+}
+
+static void silent_seed(void)
+{
+    int v = inst_value_find("RdcUsbSilentInstall");
+
+    if (!silentProposedRun || answerSet[v]) {
+        return;
+    }
+    answerSet[v] = 1;
+    answerSeeded[v] = 1;
+    answerValue[v] = 1;
+    out("%sRdcUsbSilentInstall %s set to 1: this Windows already installs\n"
+        "  USB disks without the wizard.\n\n", opts.List ? "(/list) " : "",
+        opts.List ? "would be" : "will be");
+}
+
 /* Task 49.47 (owner): 1 when Setup proposes XhciIntelPortSwitch 1
  * on this run, a first install on a listed board (inst_psw_propose): a
  * present controller XhciPswGate admits that this run installs xhci98 on
@@ -6121,7 +6291,10 @@ static void ask_values(void)
     DWORD mwv;
     int pswV = inst_value_find("RdcUsbIntelPortSwitch");
     int pswProp = psw_proposed();
+    int silentV = inst_value_find("RdcUsbSilentInstall");
 
+    /* What the Summary did not say is not done. */
+    silentProposedRun = silentShown != 0 && silent_proposed();
     memset(answerSet, 0, sizeof(answerSet));
     memset(answerChosen, 0, sizeof(answerChosen));
     memset(answerSeeded, 0, sizeof(answerSeeded));
@@ -6152,6 +6325,9 @@ static void ask_values(void)
         targets = value_targets(v, vnow, INST_MAX_NOW, &nNow, &cmNew);
         if (haveDef && v == pswV && pswProp) {
             def = 1UL;  /* task 49.47: Setup's proposal on this board */
+        }
+        if (haveDef && v == silentV && silentProposedRun) {
+            def = 1UL;
         }
         if (answerSet[v] && instValues[v].Kind == INST_VK_TEXT) {
             out("%s: set to %s %s%s.\n", instValues[v].Name,
@@ -6229,6 +6405,7 @@ static void ask_values(void)
     }
     keepbot_seed();
     psw_seed();
+    silent_seed();
 }
 
 /* The window's rows (record 26 sections 5.4 and 5.5): every value of the
@@ -6240,6 +6417,8 @@ int inst_eng_rows(INST_ROW *rows, int cap)
     int n = 0;
     int pswV = inst_value_find("RdcUsbIntelPortSwitch");
     int pswProp = psw_proposed();
+    int silentV = inst_value_find("RdcUsbSilentInstall");
+    int silentProp = silent_proposed();
 
     for (v = 0; v < instValueCount && v < INST_MAX_VALUES && n < cap; v++) {
         INST_ROW *r = &rows[n];
@@ -6271,6 +6450,9 @@ int inst_eng_rows(INST_ROW *rows, int cap)
         }
         if (v == pswV && pswProp) {
             r->Def = 1UL;   /* task 49.47: Setup's proposal */
+        }
+        if (v == silentV && silentProp) {
+            r->Def = 1UL;
         }
         /* A Thunderbolt value with no controller present is still shown
          * when the support is ticked, and written machine-wide for the
@@ -6350,25 +6532,30 @@ int inst_eng_rows(INST_ROW *rows, int cap)
     return n;
 }
 
-/* silent-on.bat's first half (owner): the package's own
- * tools\silent\SILENT.REG - the single source of the list - merged into
+/* rdcuson.bat's first half (owner): rdcusil.reg, the single source of the
+ * list, which this program carries (the download has no copy), merged into
  * HKLM\System\CurrentControlSet\Services\USB\SilentClasses, and every value
  * read back as written (inst_silent.c, which XHCITR's Settings window
  * shares, task 47.35). 1 when the list is in place; 0 refuses the switch. */
 static int silent_list_merge(void)
 {
-    char path[INST_PATH_CHARS];
-    char *text;
+    HRSRC res = FindResourceA(NULL, MAKEINTRESOURCEA(IDR_SILENT_LIST),
+                              RT_RCDATA);
+    HGLOBAL loaded = res != NULL ? LoadResource(NULL, res) : NULL;
+    const void *data = loaded != NULL ? LockResource(loaded) : NULL;
+    DWORD n = data != NULL ? SizeofResource(NULL, res) : 0;
+    char *text = n != 0 ? (char *)malloc(n + 1) : NULL;
     int wrote = 0;
     int values = 0;
     int r;
 
-    join(path, sizeof(path), root, "tools\\silent\\RDCUSIL.REG");
-    text = read_file(path, NULL);
     if (text == NULL) {
-        out("%s cannot be read: silent install is not turned on.\n", path);
+        out("Setup's list of device classes cannot be read: silent install "
+            "is not turned on.\n");
         return 0;
     }
+    memcpy(text, data, n);
+    text[n] = '\0';
     r = inst_silent_merge(text, &wrote, &values);
     free(text);
     if (wrote) {
@@ -6380,12 +6567,11 @@ static int silent_list_merge(void)
         return 0;
     }
     if (r != INST_SM_DONE) {
-        out("The SilentClasses list does not match %s: silent install is "
-            "not turned on\n(the list may be partly merged).\n",
-            path);
+        out("The SilentClasses list could not be written: silent install is "
+            "not turned on\n(the list may be partly merged).\n");
         return 0;
     }
-    out("RDCUSIL.REG's SilentClasses list is in place (%d values).\n",
+    out("The SilentClasses list is in place (%d values).\n",
         values);
     return 1;
 }
@@ -6506,8 +6692,19 @@ static void write_values(void)
             if (envNow.Nt) {
                 continue;
             }
-            if (answerValue[v] == 1 && !silent_list_merge()) {
+            /* Setup's own 1 takes the list as it is, so that the uninstall
+             * leaves the computer as it was. */
+            if (answerValue[v] == 1 && !answerSeeded[v] &&
+                !silent_list_merge()) {
                 flagFailed = 1;
+                continue;
+            }
+            /* A value set in the USB Tree meanwhile is kept. The
+             * controllers' own keys may have the INF's 0 by now. */
+            if (answerSeeded[v] &&
+                (mw_value(v, &old) != 0 || !silent_list_disk())) {
+                logonly("RdcUsbSilentInstall: a value is there now, or the "
+                        "list changed: not written\n");
                 continue;
             }
         }
@@ -6536,7 +6733,12 @@ static void write_values(void)
                 instValues[v].Name, (unsigned long)answerValue[v]);
             continue;
         }
-        had = mw_value(v, &old) > 0;
+        had = mw_value(v, &old);
+        if (answerSeeded[v] && had != 0 && !envNow.Nt &&
+            inst_eq(instValues[v].Name, "RdcUsbSilentInstall")) {
+            continue;   /* set since the reading above: kept */
+        }
+        had = had > 0;
         val = (DWORD)answerValue[v];
         if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, INST_MW_KEY, 0, NULL, 0,
                             KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS) {
@@ -6557,6 +6759,16 @@ static void write_values(void)
         flagChanged = 1;
         step(INST_STEP_DONE, "%s set to %lu", instValues[v].Name,
              (unsigned long)val);
+        if (answerSeeded[v] && !envNow.Nt &&
+            inst_eq(instValues[v].Name, "RdcUsbSilentInstall")) {
+            out("New USB disks install without the wizard: this Windows was "
+                "already set up\nthat way. To change it: USB Tree, View > "
+                "Settings, RdcUsbSilentInstall.\n");
+            logonly("  wrote HKLM\\%s\\%s = 1 (absent; SilentClasses has a "
+                    "USB disk entry)\n", INST_MW_KEY, instValues[v].Name);
+            flagRestart = 1;
+            continue;
+        }
         if (answerSeeded[v]) {
             /* The value the driver runs with already: no restart owed. */
             out("%s set to %lu for all controllers (this Windows's "
@@ -9152,19 +9364,21 @@ static int flat_inf_bytes(const char *from, const char *rel, char **bytes,
     return 1;
 }
 
-#define FN_SERIAL_INF_SHA256 "1c19e65142d159c2a0d4c73fdff18251882a58a4b2ed407f6429e5a9c2790ba6"
-#define FN_SERIAL_INF_PREVIOUS_SHA256 "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369"
+#define FN_SERIAL_INF_SHA256 "92e8d5639bf2ab48ee0e0e180918fa1be91cb5db4ed25e0f0c82c72e3bbf11ea"
+#define FN_SERIAL_INF_PREVIOUS_SHA256 "1c19e65142d159c2a0d4c73fdff18251882a58a4b2ed407f6429e5a9c2790ba6"
 
-/* Release 0.2.0.0's and 0.2.1.0's files. A pin move keeps the current and the
+/* The files of releases 0.2.0.0 to 0.2.2.0. A pin move keeps the current and the
    previous digest only: a release that drops out of those is added by hand. */
 #define FN_SERIAL_INF_0200_SHA256 "ffa8f841b358eb3e926892f3b427d1851a8993d076d7dfaefb6834ed347b0695"
 #define FN_SERIAL_INF_0210_SHA256 "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"
+#define FN_SERIAL_INF_0220_SHA256 "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369"
 
 static int serial_inf_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_INF_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_0200_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_0210_SHA256) ||
+           inst_eq(hash, FN_SERIAL_INF_0220_SHA256) ||
            inst_eq(hash, FN_SERIAL_INF_PREVIOUS_SHA256);
 }
 
@@ -9173,6 +9387,30 @@ static int serial_inf_name(const char *path)
     const char *leaf = strrchr(path, '\\');
 
     return inst_eq(leaf == NULL ? path : leaf + 1, "rdcuser9.inf");
+}
+
+/* The Have Disk serial INF of a release before 0.2.0.0, which no run since
+ * then stages (issue 0133): an update takes it away, also one that an
+ * update to 0.2.0.0 to 0.2.3.0 left without a list. */
+static int serial_inf_older(const char *hash)
+{
+    static const char *const older[] = {
+        "ae3cb9a9ae7835eba8b5e3e89474d2b8be52b9e10f7466b18507568842984b3f", /* 0.1.2.0 */
+        "b28ad00f7c9dc37644c8202b172406f7e6a40382990ace22e8cb3b6ab9a0303d", /* 0.1.3.0 */
+        "7a5a73753c83d49d3ed503f51625a07ade5267df7eaafebd4fa8c3a85620508e", /* 0.1.4.0 */
+        "72bc027ee77426337148ca2a8adac9008288e18d44287b4701e340d254018f16", /* 0.1.5.0 and 0.1.6.0 */
+        "b9ecb6c85ef180196aeecdb0c91a4012357082778eccc27d84794e8bd6a6f1c1", /* 0.1.7.0 */
+        "be452387abd43c3b7146c00a6e19a2f0a6ec32c455665de75c302f4ce85491a8", /* 0.1.8.0 */
+        "b86b4cd003751bfdf4b225e4ca1305377a0468817cff7f54f96174bfaca386d6", /* 0.1.9.0 */
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(older) / sizeof(older[0])); i++) {
+        if (inst_eq(hash, older[i])) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* A copy's file list on the disk, not only in the cache. A power cut that
@@ -9890,7 +10128,8 @@ static int flat_remove_list(const char *dir, const char *lst)
         }
         if (!flat_entry(p, haveDiskCopy, &hash) || !flat_journal_file(p)) continue;
         join(file, sizeof(file), dir, p);
-        if (haveDiskCopy && serial_inf_name(p) && !serial_inf_shipped(hash)) continue;
+        if (haveDiskCopy && serial_inf_name(p) && !serial_inf_shipped(hash) &&
+            !serial_inf_older(hash)) continue;
         if (!have_disk_parent(dir, p) ||
             !(hash != NULL ? have_disk_delete(file, hash) : flat_delete(file))) {
             left = 1;
@@ -9962,7 +10201,8 @@ static int flat_drop_work(const char *dir)
             }
             join(file, sizeof(file), dir, p);
             if (hash != NULL) {
-                if (haveDiskCopy && serial_inf_name(p) && !serial_inf_shipped(hash)) continue;
+                if (haveDiskCopy && serial_inf_name(p) && !serial_inf_shipped(hash) &&
+                    !serial_inf_older(hash)) continue;
                 if (!have_disk_delete(file, hash)) left = 1;
                 else offer_prune(dir, p);
                 continue;
@@ -10111,7 +10351,8 @@ static int flat_free_one(const char *rel, void *ctx)
         char actual[65];
         if (have_disk_hash(path, actual) == 1 &&
             (flat_find(toolDir, flatList, rel, actual) == 1 ||
-             flat_find(toolDir, flatOld, rel, actual) == 1)) return 1;
+             flat_find(toolDir, flatOld, rel, actual) == 1 ||
+             (serial_inf_name(rel) && serial_inf_older(actual)))) return 1;
     } else if (flat_listed(toolDir, flatList, rel) ||
                flat_listed(toolDir, flatOld, rel) ||
                flat_listed(work, flatList, rel)) {
@@ -10159,6 +10400,10 @@ static int flat_move_in(const char *work)
                 have_disk_hash(from, actual) != 1 || !inst_eq(hash, actual)) {
                 ok = 0;
                 break;
+            }
+            if (haveDiskCopy && serial_inf_name(p) &&
+                have_disk_hash(to, actual) == 1 && serial_inf_older(actual)) {
+                (void)have_disk_delete(to, actual);
             }
         } else {
             SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
@@ -19032,6 +19277,7 @@ static int ask_9x(void)
                                steps && !runs))) {
         return INST_EXIT_REFUSED;
     }
+    silent_recheck();
     return -1;
 }
 
@@ -19245,7 +19491,8 @@ static int run_install_9x(void)
             "then run Setup\nagain.\n");
         return inst_exit_code(0, flagFailed, flagRestart, 1);
     }
-    if (!recover_controller_inf_9x() || !recover_uas_inf_9x()) {
+    if (!recover_controller_inf_9x() || !recover_uas_inf_9x() ||
+        !recover_storage_infs_9x()) {
         return INST_EXIT_FAILED;
     }
     left_remove();
@@ -22805,9 +23052,12 @@ typedef struct _UN9X {
     char Desc[128];
     char Service[64];
     int Present;
+    int Absent;         /* Windows said it has no devnode, not an error */
 } UN9X;
 
-#define INST_MAX_UN9X 256
+/* A flash drive without a serial number has an entry for each port it was in. */
+#define INST_MAX_UN9X 1024
+#define INST_MAX_UN9X_SAID 256
 static UN9X *un9x;
 static int un9xCount;
 
@@ -22833,7 +23083,7 @@ static int enum9x_exists(const char *id)
 
 /* The caller has selected a package-owned entry. In Map mode only (record
  * 0191), IOS can keep a SCSI instance in Enum after its devnode has gone;
- * own-IOS, the default, has no Enum\SCSI descendant. */
+ * own-IOS, the default, keeps one under ESDI. */
 static int enum9x_drop_stale(const char *id, const char *name, int outcome,
                            int *exists)
 {
@@ -22846,7 +23096,8 @@ static int enum9x_drop_stale(const char *id, const char *name, int outcome,
     int empty;
 
     if (envNow.Nt || outcome != INST_DI_OUT_ABSENT || *exists != 1 ||
-        api.Locate == NULL || !inst_starts(id, "SCSI\\") ||
+        api.Locate == NULL ||
+        (!inst_starts(id, "SCSI\\") && !inst_starts(id, "ESDI\\")) ||
         strlen(id) >= INST_ID_CHARS) {
         return 0;
     }
@@ -22917,6 +23168,8 @@ static void un9x_consider(const char *id)
     DWORD dn;
     int serialPort = inst_starts(id, "RDCUSER\\PORT\\");
     int serialAdapter = 0;
+    int older = 0;
+    int storage;
 
     memset(&d, 0, sizeof(d));
     inst_copy(d.Id, id, sizeof(d.Id));
@@ -22943,8 +23196,21 @@ static void un9x_consider(const char *id)
         if (serialAdapter != 1) {
             return;
         }
+    } else if (envNow.Major == 4 && envNow.Minor == 0 &&
+               (inst_eq(d.Service, "rdcuprn") ||
+                inst_eq(d.Service, "rdcumsc"))) {
+        /* Windows 95: Setup can take these away alone (design record 0057,
+         * section 19). */
+        older = binding_w95(&d, inst_eq(d.Service, "rdcuprn") ?
+                                "rdcuprn.sys" : "rdcumsc.sys");
+        if (older < 0) {
+            walkErrors++;
+        }
+        if (older != 1) {
+            return;
+        }
     } else if (d.KeyGone && !inst_own_service(d.Service) && inst_bus_id(id) == 0 &&
-        !inst_cm_child_id(id) && !inst_uas_unit_id(id)) {
+        !inst_cm_child_id(id) && !inst_uas_unit_id(id) && !inst_stor_unit_id(id)) {
         /* Its driver key deleted by hand (record 23 section 9.4, revision
          * 65): an entry whose Mfg proves it the package's is removed as the
          * package's, ranked by what the entry itself says, since the key
@@ -22953,7 +23219,7 @@ static void un9x_consider(const char *id)
          * function's, before every parent. A controller or host interface
          * it does not prove is left and said; anything else is not the
          * package's business. */
-        static char said[INST_MAX_UN9X][INST_ID_CHARS];
+        static char said[INST_MAX_UN9X_SAID][INST_ID_CHARS];
         static int saidCount;
         char mfg[64];
         int ids;
@@ -22977,7 +23243,7 @@ static void un9x_consider(const char *id)
             return;
         }
         if (!own) {
-            if (host && inst_once(said, &saidCount, INST_MAX_UN9X, id)) {
+            if (host && inst_once(said, &saidCount, INST_MAX_UN9X_SAID, id)) {
                 /* Once per entry: the uninstall walks Enum three times
                  * (owner); as many entries as the uninstall
                  * holds of its own. */
@@ -22997,10 +23263,14 @@ static void un9x_consider(const char *id)
         logonly("%s: its driver key is not there; its Mfg proves it the "
                 "package's: removed as %s's\n", id, d.Service);
     }
+    /* A storage device kept on rdcumsc.sys would stay without a driver once
+     * the file is gone: Windows looks for another one only for a device
+     * that is not there yet. */
+    storage = inst_eq(d.Service, "rdcumsc") || inst_stor_unit_id(id);
     /* A UAS unit is the package's whichever storage driver it is bound to
      * (task 47.7): only rdcuas.sys creates the XHCIUAS enumerator's. */
-    if (!inst_own_service(d.Service) && inst_bus_id(id) == 0 &&
-        !inst_cm_child_id(id) && !inst_uas_unit_id(id) && !serialPort && !serialAdapter) {
+    if (!inst_own_service(d.Service) && inst_bus_id(id) == 0 && !storage &&
+        !inst_cm_child_id(id) && !inst_uas_unit_id(id) && !serialPort && !serialAdapter && !older) {
         return;
     }
     if (un9xCount >= INST_MAX_UN9X) {
@@ -23012,8 +23282,12 @@ static void un9x_consider(const char *id)
     inst_copy(u->Id, id, sizeof(u->Id));
     inst_copy(u->Service, d.Service, sizeof(u->Service));
     reg9x_value(id, "DeviceDesc", u->Desc, sizeof(u->Desc));
-    u->Present = api.Locate != NULL &&
-                 api.Locate(&dn, (char *)id, 0) == INST_CR_SUCCESS;
+    if (api.Locate != NULL) {
+        DWORD cr = api.Locate(&dn, (char *)id, 0);
+
+        u->Present = cr == INST_CR_SUCCESS;
+        u->Absent = cr == INST_CR_NO_SUCH_DEVNODE;
+    }
 }
 
 /* The walk of HKLM\Enum, three levels. 1 when read whole. */
@@ -23564,19 +23838,23 @@ static int un9x_remove(const char *id)
 }
 
 /* Record 26 section 6.5.8 step 2 (task 47.7): the disk entries IOS keeps
- * under Enum\SCSI for the storage unit unitId (inst_scsi_disk_of), each
+ * under Enum\SCSI and Enum\ESDI for the storage unit unitId
+ * (inst_scsi_disk_of), each
  * removed through the helper before the unit, whether or not the unit is
  * still there: removing a unit that is not plugged in leaves them. 1 none
  * left (or /list); 0 stopped, said. */
 #define INST_MAX_UNIT_DISKS 8
 static int scsi_disks_9x(const char *unitId)
 {
+    static const char *const buses[] = { "SCSI", "ESDI" };
+    char key[16];
     char found[INST_MAX_UNIT_DISKS][INST_ID_CHARS];
     char n2[INST_ID_CHARS];
     char n3[INST_ID_CHARS];
     char id[INST_ID_CHARS * 2];
     char tgt[16];
     char lun[16];
+    char unit[INST_ID_CHARS];
     HKEY e2;
     HKEY e3;
     DWORD j;
@@ -23587,61 +23865,93 @@ static int scsi_disks_9x(const char *unitId)
     int bad = 0;
     int vt;
     int vl;
+    int b;
     int k;
 
-    r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Enum\\SCSI", 0, KEY_READ, &e2);
-    if (r == ERROR_FILE_NOT_FOUND) {
-        return 1;
-    }
-    if (r != ERROR_SUCCESS) {
-        bad = 1;
-        goto listed;
-    }
-    for (j = 0; !bad; j++) {
-        n = sizeof(n2);
-        r = RegEnumKeyExA(e2, j, n2, &n, NULL, NULL, NULL, NULL);
-        if (r != ERROR_SUCCESS) {
-            bad = r != ERROR_NO_MORE_ITEMS;
-            break;
+    inst_copy(unit, unitId, sizeof(unit));
+    for (k = 0; unit[k] != '\0'; k++) {
+        if (unit[k] == '\\') {
+            unit[k] = '&';
         }
-        if (RegOpenKeyExA(e2, n2, 0, KEY_READ, &e3) != ERROR_SUCCESS) {
+    }
+    for (b = 0; !bad && b < 2; b++) {
+        _snprintf(key, sizeof(key) - 1, "Enum\\%s", buses[b]);
+        key[sizeof(key) - 1] = '\0';
+        r = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &e2);
+        if (r == ERROR_FILE_NOT_FOUND) {
+            continue;
+        }
+        if (r != ERROR_SUCCESS) {
             bad = 1;
             break;
         }
-        for (l = 0; !bad; l++) {
-            n = sizeof(n3);
-            r = RegEnumKeyExA(e3, l, n3, &n, NULL, NULL, NULL, NULL);
+        for (j = 0; !bad; j++) {
+            n = sizeof(n2);
+            r = RegEnumKeyExA(e2, j, n2, &n, NULL, NULL, NULL, NULL);
             if (r != ERROR_SUCCESS) {
                 bad = r != ERROR_NO_MORE_ITEMS;
                 break;
             }
-            _snprintf(id, sizeof(id) - 1, "SCSI\\%s\\%s", n2, n3);
-            id[sizeof(id) - 1] = '\0';
-            /* Past a device id's length: no unit's (ids are shorter). */
-            if (strlen(id) >= INST_ID_CHARS) {
-                continue;
-            }
-            /* A value missing matches nothing; one that cannot be read
-             * leaves the question open, so the unit stays. */
-            vt = reg9x_value(id, "SCSITargetID", tgt, sizeof(tgt));
-            vl = reg9x_value(id, "SCSILUN", lun, sizeof(lun));
-            if (vt < 0 || vl < 0) {
+            if (RegOpenKeyExA(e2, n2, 0, KEY_READ, &e3) != ERROR_SUCCESS) {
                 bad = 1;
                 break;
             }
-            if (vt == 0 || vl == 0 || !inst_scsi_disk_of(n3, unitId, tgt, lun)) {
-                continue;
+            for (l = 0; !bad; l++) {
+                n = sizeof(n3);
+                r = RegEnumKeyExA(e3, l, n3, &n, NULL, NULL, NULL, NULL);
+                if (r != ERROR_SUCCESS) {
+                    bad = r != ERROR_NO_MORE_ITEMS;
+                    break;
+                }
+                _snprintf(id, sizeof(id) - 1, "%s\\%s\\%s", buses[b], n2, n3);
+                id[sizeof(id) - 1] = '\0';
+                /* Past a device id's length: no unit's (ids are shorter). */
+                if (strlen(id) >= INST_ID_CHARS) {
+                    continue;
+                }
+                /* Another device's, whatever its values say. */
+                if (!inst_eqn(n3, unit, strlen(unit))) {
+                    continue;
+                }
+                for (k = (int)strlen(unit); n3[k] >= '0' && n3[k] <= '9'; k++) {
+                }
+                if (n3[k] != '\0') {
+                    continue;   /* a longer serial number's */
+                }
+                /* A value missing matches nothing; one that cannot be read
+                 * leaves the question open, so the unit stays. */
+                n = (DWORD)strlen(n3);
+                if (b == 1 && n > 2) {
+                    /* ESDI: no such values, the name itself ends in both,
+                     * after the whole serial number: QI0002 is ...&QI000200
+                     * (every entry of RDCUMS and RDCUUAS units read on
+                     * 98 SE guests). */
+                    tgt[0] = n3[n - 2];
+                    lun[0] = n3[n - 1];
+                    tgt[1] = lun[1] = '\0';
+                    vt = vl = 1;
+                } else {
+                    vt = reg9x_value(id, "SCSITargetID", tgt, sizeof(tgt));
+                    vl = reg9x_value(id, "SCSILUN", lun, sizeof(lun));
+                }
+                if (vt < 0 || vl < 0) {
+                    bad = 1;
+                    break;
+                }
+                if (vt == 0 || vl == 0 ||
+                    !inst_scsi_disk_of(n3, unitId, tgt, lun)) {
+                    continue;
+                }
+                if (count >= INST_MAX_UNIT_DISKS) {
+                    bad = 1;
+                    break;
+                }
+                inst_copy(found[count++], id, INST_ID_CHARS);
             }
-            if (count >= INST_MAX_UNIT_DISKS) {
-                bad = 1;
-                break;
-            }
-            inst_copy(found[count++], id, INST_ID_CHARS);
+            RegCloseKey(e3);
         }
-        RegCloseKey(e3);
+        RegCloseKey(e2);
     }
-    RegCloseKey(e2);
-listed:
     if (bad) {
         /* The unit and its record stay, so a later run still finds its
          * disks (the disks alone are no entry of the package's). */
@@ -23661,15 +23971,16 @@ listed:
     return 1;
 }
 
-/* The UAS units (task 47.7), each after its disks: after the recorded
- * storage units, before the UAS devices. 1 all gone (or /list), 0
- * stopped. */
-static int uas_units_9x(void)
+/* The UAS and USB storage units (task 47.7), each after its disks, before
+ * the devices they belong to; storage 0 takes the UAS units alone. 1 all
+ * gone (or /list), 0 stopped. */
+static int disk_units_9x(int storage)
 {
     int i;
 
     for (i = 0; i < un9xCount; i++) {
-        if (inst_uas_unit_id(un9x[i].Id) &&
+        if ((inst_uas_unit_id(un9x[i].Id) ||
+             (storage && inst_stor_unit_id(un9x[i].Id))) &&
             (!scsi_disks_9x(un9x[i].Id) || !un9x_remove(un9x[i].Id))) {
             return 0;
         }
@@ -23707,11 +24018,28 @@ static int remove_9x_devnodes(void)
     if (opts.List) {
         out("(/list) each would be removed through Windows' own device "
             "installer.\n\n");
-        uas_units_9x();
+        disk_units_9x(1);
         return 1;
     }
     if (!helper_ready()) {
-        return -1;
+        /* By hand, Device Manager shows only what is plugged in: a USB disk
+         * that is not cannot be asked for, and does not stop the rest. Read
+         * again: the helper's start takes a while. */
+        if (!un9x_scan()) {
+            flagFailed = 1;
+            return 0;
+        }
+        for (i = 0; i < un9xCount; i++) {
+            if (!un9x[i].Absent ||
+                (!inst_eq(un9x[i].Service, "rdcumsc") &&
+                 !inst_stor_unit_id(un9x[i].Id))) {
+                return -1;
+            }
+        }
+        out("These USB disks are not plugged in: their entries stay. If one "
+            "has no driver\nwhen you plug it in again, remove it in Device "
+            "Manager and plug it in once more.\n");
+        return 1;
     }
     /* Record 27 section 6's gate, before the first removal too: the tree
      * read and settled below this package's controllers, no hardware
@@ -23734,14 +24062,13 @@ static int remove_9x_devnodes(void)
         flagFailed = 1;
         return 0;
     }
-    if (!uas_units_9x()) {
+    if (!disk_units_9x(1)) {
         return 0;
     }
     for (rank = 0; rank <= 5; rank++) {
         for (i = 0; i < un9xCount; i++) {
             UN9X *u = &un9x[i];
-            if ((inst_eq(u->Service, "rdcuser") ? 1 :
-                 inst_remove_rank(u->Id, u->Service, 0)) != rank) {
+            if (inst_remove_rank_9x(u->Id, u->Service) != rank) {
                 continue;
             }
             /* Gone with its parent: not an error (record 27 section 9). */
@@ -24344,8 +24671,9 @@ static int run_uninstall_9x_locked(void)
          * nothing else goes before they are (record 26 section 9.3); the
          * next run, finding none, removes the rest. */
         out("\nRemove these devices manually, in this order:\n"
-            "  1. Device Manager: remove \"USB Attached SCSI Storage (RDC)\" "
-            "and an\n     \"TB2 Controller (RDC)\", \"TB3 Controller "
+            "  1. Device Manager: remove \"USB Attached SCSI Storage (RDC)\", "
+            "every\n     \"USB mass storage ... (RDC)\" and \"USB floppy drive ... "
+            "(RDC)\", and an\n     \"TB2 Controller (RDC)\", \"TB3 Controller "
             "(RDC)\" or \"USB4 Router (RDC)\"\n     if there is one; "
             "then \"USB 3 Controller (RDC)\" (each name may carry\n     "
             "its product in parentheses; the controller's removal takes the "
@@ -24360,7 +24688,8 @@ static int run_uninstall_9x_locked(void)
     if (!uas_boot_trigger(NULL)) {
         return stop_uninstall("the scheduled UAS disk check could not be withdrawn.");
     }
-    if (!recover_controller_inf_9x() || !recover_uas_inf_9x()) {
+    if (!recover_controller_inf_9x() || !recover_uas_inf_9x() ||
+        !recover_storage_infs_9x()) {
         return stop_uninstall("a staged INF journal could not be recovered.");
     }
     if (!serial_image_file_9x(win, dir, 0)) {
@@ -30677,7 +31006,7 @@ static void nusb_reg_log(void *ctx, const char *line)
     logonly("%s\n", line);
 }
 
-static int nusb_reg_uas_inf(void *ctx, const char *name, int role)
+static int nusb_reg_rdc_inf(void *ctx, const char *name, int role)
 {
     char win[INST_PATH_CHARS];
     char path[INST_PATH_CHARS];
@@ -30701,14 +31030,29 @@ static int nusb_reg_uas_inf(void *ctx, const char *name, int role)
     } else if (file_state(other) != 0) {
         return 0;
     }
+    if (role == NUSB_ROLE_USB || role == NUSB_ROLE_DISK) {
+        /* A run that ended while it wrote this INF left its backup, which
+         * is put back later in this run: that text counts. */
+        char to[INST_PATH_CHARS], old[INST_PATH_CHARS];
+
+        if (stor_inf_paths(role == NUSB_ROLE_DISK, to, old) &&
+            file_state(old) == 1) {
+            sys_9x_short(to, other, sizeof(other));
+            if (inst_eq(name, strrchr(to, '\\') + 1) ||
+                (strrchr(other, '\\') != NULL &&
+                 inst_eq(name, strrchr(other, '\\') + 1))) {
+                inst_copy(path, old, sizeof(path));
+            }
+        }
+    }
     text = read_file(path, &size);
     if (text == NULL) {
         return 0;
     }
-    owned = strlen(text) == size &&
-            (role == NUSB_ROLE_UAS ?
-             inst_inf_rdc_driver(text, "NTMPDriver", "rdcuas.sys") :
-             inst_inf_rdc_driver(text, "PortDriver", "rdcuasio.pdr"));
+    owned = strlen(text) == size && inst_nusb_rdc_file(role) != NULL &&
+            inst_inf_rdc_driver(text, role == NUSB_ROLE_USB ||
+                                role == NUSB_ROLE_UAS ? "NTMPDriver" :
+                                "PortDriver", inst_nusb_rdc_file(role));
     free(text);
     return owned;
 }
@@ -30724,7 +31068,7 @@ static void nusb_read_devs(void)
     reg.Text = nusb_reg_text;
     reg.Filter = nusb_reg_filter;
     reg.Parent = nusb_reg_parent;
-    reg.UasInf = nusb_reg_uas_inf;
+    reg.RdcInf = nusb_reg_rdc_inf;
     reg.Alloc = nusb_reg_alloc;
     reg.Free = nusb_reg_free;
     reg.Log = nusb_reg_log;
@@ -33395,7 +33739,8 @@ void inst_eng_usage(void)
 "  /drv:<id>, /nodrv:<id>  select or clear a function-driver choice\n"
 "                Both ids control the same choice. Prefix either id with -\n"
 "                after /drv: to clear it.\n"
-"                Printer, serial: rdcuprn, rdcuser.\n"
+"                Printer, serial: rdcuprn, rdcuser. These two and\n"
+"                /storage also work on Windows 95 and NT 3.1 to 4.0.\n"
 "  /uas, /nouas  select or clear the shared UAS choice\n"
 "  /storage, /nostorage  select or clear the storage choice where offered;\n"
 "                       starts unticked when NUSB storage is detected\n"
@@ -34994,6 +35339,13 @@ static int wwdm_gate(int kind)
         r.List = opts.List;
         r.Audio = opts.Audio;
         r.NoAudio = opts.NoAudio;
+        {
+            int s;
+
+            for (s = 0; s < INST_SETS; s++) {
+                r.Sets[s] = inst_set_switch(&opts, s) + 1;
+            }
+        }
         r.TbNet = opts.TbNet;
         r.NoTbNet = opts.NoTbNet;
         /* Without /thunderbolt, /tbnet requires an installed CM to update. */
@@ -35128,23 +35480,131 @@ static int w95_helper_pci(const char *id, const char *desc, INST_U32 *config,
     return v;
 }
 
-static int w95_remove_serial_ports(int *restart)
+/* The devices of one class driver set, children before parents: a COM port
+ * and its adapter; a storage unit with its disks and its device; a
+ * printer. */
+static int w95_remove_devices(int set, int *restart)
 {
+    static const char *const services[INST_SETS][2] = {
+        { NULL, "rdcumsc" }, { "rdcusrpd", "rdcuser" }, { NULL, "rdcuprn" }
+    };
     int i;
 
     int pass;
 
     if (!un9x_scan()) return -1;
+    for (i = 0; set == INST_SET_STOR && i < un9xCount; ++i) {
+        if (inst_stor_unit_id(un9x[i].Id)) {
+            if (!w95_helper_ready() || !disk_units_9x(1)) return 0;
+            break;
+        }
+    }
     for (pass = 0; pass < 2; ++pass) {
-        const char *service = pass == 0 ? "rdcusrpd" : "rdcuser";
+        const char *service = services[set][pass];
 
-        for (i = 0; i < un9xCount; ++i) {
+        for (i = 0; service != NULL && i < un9xCount; ++i) {
             if (!inst_eq(un9x[i].Service, service)) continue;
             if (!w95_helper_ready() || !un9x_remove(un9x[i].Id)) return 0;
         }
     }
     *restart |= flagRestart;
     return 1;
+}
+
+/* The driverless entries one INF's ids match (inst_w95_refused). */
+#define W95_REFUSED_MAX 32
+typedef struct _W95_REFUSED {
+    INST_IDLIST Ids;
+    char Id[W95_REFUSED_MAX][INST_ID_CHARS];
+    int Count;
+    int Errors;
+} W95_REFUSED;
+
+/* 1 an entry to clear, 0 not one, -1 it could not be read. A driver, or a
+ * class some installer gave it: not an entry of ours to clear. */
+static int w95_refused_entry(const W95_REFUSED *w, const char *id)
+{
+    char cls[32];
+    DEVREC d;
+    int c;
+    int v;
+
+    memset(&d, 0, sizeof(d));
+    inst_copy(d.Id, id, sizeof(d.Id));
+    v = reg9x_driver(id, d.Driver);
+    if (v != 0) {
+        return v < 0 ? -1 : 0;
+    }
+    cls[0] = '\0';
+    c = reg9x_value(id, "Class", cls, sizeof(cls));
+    if (c > 0 && !inst_w95_refused(v, c, cls)) {
+        return 0;
+    }
+    if (!ids9x(0, &d, 0) || !ids9x(0, &d, 1)) {
+        dev_release(&d);
+        return -1;
+    }
+    v = inst_ids_match(d.HwLong != NULL ? d.HwLong : d.Hw,
+                       d.HwLong != NULL ? d.HwLongBytes : d.HwBytes,
+                       d.CompatLong != NULL ? d.CompatLong : d.Compat,
+                       d.CompatLong != NULL ? d.CompatLongBytes : d.CompatBytes,
+                       &w->Ids);
+    dev_release(&d);
+    return v < 0 ? 0 : c < 0 ? -1 : 1;
+}
+
+static int w95_refused_visit(const char *id, void *context)
+{
+    W95_REFUSED *w = (W95_REFUSED *)context;
+    int v = w95_refused_entry(w, id);
+
+    if (v < 0 || (v > 0 && w->Count == W95_REFUSED_MAX)) {
+        w->Errors++;
+    } else if (v > 0) {
+        inst_copy(w->Id[w->Count++], id, INST_ID_CHARS);
+    }
+    return 1;
+}
+
+static int w95_helper_stopped(void);
+
+static int w95_clear_refused(const char *inf, int *restart)
+{
+    W95_REFUSED *w = (W95_REFUSED *)calloc(1, sizeof(*w));
+    char *text = read_file(inf, NULL);
+    int left = 0;
+    int n = -1;
+    int i;
+
+    if (w != NULL && text != NULL &&
+        inst_inf_models(text, &envNow, &w->Ids)) {
+        /* A key that cannot be read does not keep the entries found. */
+        left = !walk_enum_bus_9x("USB", w95_refused_visit, w);
+        n = 0;
+        for (i = 0; i < w->Count; i++) {
+            /* Read again: Windows may have found it a driver since. */
+            int v = w95_refused_entry(w, w->Id[i]);
+
+            if (v == 0) {
+                continue;
+            }
+            if (v < 0 || !w95_helper_ready() || !un9x_remove(w->Id[i])) {
+                left = 1;
+                if (w95_helper_stopped()) {
+                    break;
+                }
+                continue;
+            }
+            n++;
+        }
+        if (w->Errors || left) {
+            n = -1;
+        }
+        *restart |= flagRestart;
+    }
+    free(text);
+    free(w);
+    return n;
 }
 
 static int w95_helper_stopped(void)
@@ -35204,6 +35664,7 @@ static int w95_begin(void)
 {
     char msg[1024];
     char line[512];
+    char version[WWDM_PATH];
     const char *why;
     int found;
 
@@ -35215,6 +35676,22 @@ static int w95_begin(void)
         return INST_EXIT_REFUSED;
     }
     wwdm_log_system();
+    if (found) {
+        /* Design record 0054, section 9: an install or update needs the
+         * version; an uninstall goes on with an earlier one. */
+        int enough = inst_wwdm_version_95(version, sizeof(version));
+
+        if (inst_wwdm_version_from(version, 0UL, 0UL)) {
+            logonly("winwdm: version %s\n", version);
+        } else {
+            logonly("winwdm: version not read (\"%s\")\n", version);
+        }
+        if (!enough && !opts.Uninstall) {
+            inst_wwdm_old_text(version, msg, sizeof(msg));
+            refusal_out("%s\n", msg);
+            return INST_EXIT_REFUSED;
+        }
+    }
     why = inst_w95_switches(&opts);
     if (why != NULL) {
         refusal_out("%s", why);
@@ -35239,11 +35716,10 @@ static int w95_begin(void)
     w95Ops.HelperJob = w95_helper_job;
     w95Ops.HelperPci = w95_helper_pci;
     w95Ops.HelperStopped = w95_helper_stopped;
-    w95Ops.RemoveSerialPorts = w95_remove_serial_ports;
-    w95Ops.SerialHost = inst_wwdm_serial_95(line, sizeof(line));
+    w95Ops.RemoveDevices = w95_remove_devices;
+    w95Ops.ClearRefused = w95_clear_refused;
     w95Ops.FirstRelease = envNow.Build == 950UL &&
                           osv.szCSDVersion[strspn(osv.szCSDVersion, " ")] == '\0';
-    logonly("winwdm: version %s\n", line[0] ? line : "not read");
     w95Ops.Changed = w95_changed;
     w95Ops.PfwRead = w95_pfw_read;
     w95Ops.PfwRun = w95_pfw_run;
@@ -35253,6 +35729,13 @@ static int w95_begin(void)
     inst_w95_start(&w95Ops);
     w95Route = 1;
     return -1;
+}
+
+int inst_eng_w95_choose(const int *on)
+{
+    refusalText[0] = '\0';
+    planRefusal = NULL;
+    return inst_w95_choose(on);
 }
 
 #else
@@ -36772,6 +37255,20 @@ int inst_eng_fn_count(void)
     return fnReady ? INST_FN_COUNT : 0;
 }
 
+/* The reason of a row whose service is not known. For the storage row that
+ * is what the USB storage reading found: Setup keeps off a drive whose
+ * driver it cannot name. */
+static const char *fn_unread_text(int row, int copied)
+{
+    if (row == INST_FN_STORAGE && storHere &&
+        nusbRes.Outcome == NUSB_UNKNOWN) {
+        return copied ? "copied only: unknown USB storage files found" :
+               "left out: unknown USB storage files found";
+    }
+    return copied ? "copied only: service could not be read" :
+           "left out: service could not be read";
+}
+
 static int fn_available(int row)
 {
     return fnReady && (row != INST_FN_STORAGE || storHere) &&
@@ -37087,7 +37584,7 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
                  !envNow.Nt && fnHad[row] && tier != INST_TIER_BASIC ? "removed" :
                  tier != INST_TIER_BASIC ? "not selected" :
                  fnServed[row] > 0 ? "left out: a driver already serves this" :
-                 fnServed[row] < 0 ? "left out: service could not be read" :
+                 fnServed[row] < 0 ? fn_unread_text(row, 0) :
                  "not selected";
     } else if (rel != NULL && row != INST_FN_UAS) {
         int manual = target[0] != '\0' && !fn_9x_offer_fits(target, rel);
@@ -37112,7 +37609,7 @@ int inst_eng_fn_line(int row, const char *dir, char *line, size_t cap)
     } else {
         reason = way == INST_CLS_SERVED ?
                  "copied only: Windows' own driver serves this" :
-                 way == INST_CLS_UNREAD ? "copied only: service could not be read" :
+                 way == INST_CLS_UNREAD ? fn_unread_text(row, 1) :
                  way == INST_CLS_NOREADING ? "copied only" :
                  (instFn[row].Tier == INST_TIER_MFR || row == INST_FN_AUDIO) ?
                  "staged for Windows to bind" :
@@ -37480,14 +37977,14 @@ static void vid_stage(void);
 
 /* Checked against scripts/class-release-files.sha256 by the host runner. */
 #define FN_TRUST_CERT_SHA256 "f1184b06ba9b03804bcb20a1df0a4519831e3a20f03524665face9be7fdd1904"
-#define FN_TRUST_UAS_CAT_SHA256 "118007db927363a3008d1fec929a2b05640f89a65940bfea0c13ac98f5a08ba7"
+#define FN_TRUST_UAS_CAT_SHA256 "f6e3b7bbd633d1bf6d734a334c8f4d2062e02bcae792ed440f48ed7c260073c1"
 /* Of the last game pad catalog carried, for the removal (design record 0288). */
 #define FN_TRUST_PAD_CAT_SHA256 "3ecdd5aa84840a2e4dcc237abcd9831d45668719246a452d250434cac88a56a2"
-#define FN_TRUST_MIDI_CAT_SHA256 "f3ad380fe9c74127f1adf12ad2cc3866872ef62612ad6ab77792bf7e6608b9d4"
-#define FN_TRUST_AUDIO_CAT_SHA256 "2c18859387b5d807d5839b1310eea810e7dae355346d9f9b882b737c305e0233"
+#define FN_TRUST_MIDI_CAT_SHA256 "69873f72005d3846b749f660df46994a345cbf6a1782bfc58644afef7f2367a2"
+#define FN_TRUST_AUDIO_CAT_SHA256 "f1fa7db989a084cc64b61c5413be59842dd02749805ff9ff6fc233eab7d8052d"
 /* Zero until the pinned release carries USBDRV\serial\nt-x64; the signer
  * check still proves an installed 64-bit serial package. */
-#define FN_TRUST_SERIAL_CAT_SHA256 "bbbeb8f40b4519464573ce87b26c62055e9877cd7602aa18561428a15d384bdf"
+#define FN_TRUST_SERIAL_CAT_SHA256 "385c7b8013253d7c1b873a2d7bc6ef685c88bce8d2dfb8da5e8d8f58db76c724"
 
 /* The Audio row is carried by the Audio offer branch. Its published
  * function id also identifies the row when both changes are integrated. */
@@ -38709,6 +39206,43 @@ static int fn_front_paths(char path[2][INST_PATH_CHARS])
     return 1;
 }
 
+/* 1 when the rdcumsc.sys in place, no newer than the package's, was put
+ * there by Windows' own device installer from an INF of this project's: that
+ * INF is in INF\OTHER, no newer than the package's, and every device on the
+ * driver, if any, is bound through this project's. No earlier run's
+ * selection names such a file (issue 0126). */
+static int fn_front_by_windows(void)
+{
+    char path[2][INST_PATH_CHARS];
+    char win[INST_PATH_CHARS], inf[INST_PATH_CHARS], old[INST_PATH_CHARS];
+    char *text, *package;
+    INST_U32 found[4], latest[4];
+    DWORD size;
+    UINT n = GetWindowsDirectoryA(win, sizeof(win));
+    int ours;
+
+    if (n == 0 || n >= sizeof(win) || !stor_inf_paths(0, inf, old) ||
+        !fn_front_paths(path)) {
+        return 0;
+    }
+    join(path[0], sizeof(path[0]), pkgDir, "rdcumsc.sys");
+    if (file_version(path[1], found) != 1 || file_version(path[0], latest) != 1 ||
+        inst_ver_cmp(found, latest) > 0) {
+        return 0;
+    }
+    text = read_file(inf, &size);
+    join(inf, sizeof(inf), pkgDir, "rdcumsc.inf");
+    package = read_file(inf, NULL);
+    ours = text != NULL && package != NULL && strlen(text) == size &&
+           fn_front_inf_owned_9x(text) && inst_inf_driverver(text, found) &&
+           inst_inf_driverver(package, latest) &&
+           inst_ver_cmp(found, latest) <= 0 &&
+           fn_front_installed_9x(win, inf) >= 0;
+    free(package);
+    free(text);
+    return ours;
+}
+
 static int fn_front_begin(const FNCTX *c)
 {
     FNCTX previous;
@@ -38730,7 +39264,10 @@ static int fn_front_begin(const FNCTX *c)
         if (file_state(backup[i]) != 0 || present < 0 ||
             (present == 1 && !inst_eq(old[i], want[i]) &&
              (!selected || !(i == 0 ? inst_eq(old[i], previous.Hash) :
-                             fn_apply_storage_owned(&previous, old[i]))))) {
+                             fn_apply_storage_owned(&previous, old[i]))) &&
+             (i == 0 || !fn_front_by_windows()))) {
+            logonly("Storage: %s is not one an earlier run put there; kept.\n",
+                    path[i]);
             return 0;
         }
         if (present == 0) {
@@ -39215,7 +39752,7 @@ static int fn_withdraw_storage(const FNCTX *previous)
         char bridge[INST_PATH_CHARS];
         join(bridge, sizeof(bridge), win, "SYSTEM\\IOSUBSYS");
         join(bridge, sizeof(bridge), bridge, instPdr[INST_PDR_STOR].Pdr);
-        if (file_state(bridge) != 0) {
+        if (file_state(bridge) != 0 || !stor_infs_drop()) {
             return 0;
         }
     }
@@ -39441,7 +39978,7 @@ static int uas_remove_nodes_9x(void)
             return 0;
         }
     }
-    if (!uas_units_9x()) {
+    if (!disk_units_9x(0)) {
         return 0;
     }
     for (i = 0; i < un9xCount; i++) {
@@ -39794,7 +40331,17 @@ static int inf_only_prior(const char *name, const char *text, DWORD bytes)
         { "rdcupadx.inf", "187c5550c4b3cccf24c5f09afa89d47ba429df49ec6aa70a2cf30d96f5c3aa1a" },
         { "rdcurnds.inf", "f3adc2ad80df76bdd18c6212b645e981241f21f3399a6485d7ad5e0c6fc35d5b" },
         { "rdcuser9.inf", "08f938966cbfa796faa1384ad680f917cbd53840bb5742b07d741ff4cd938369" },
-        { "rdcuvdu.inf", "973d13e053b7bbee1add3053014fce0b1a611c022f4e6edee4a1153842c780fc" }
+        { "rdcuvdu.inf", "973d13e053b7bbee1add3053014fce0b1a611c022f4e6edee4a1153842c780fc" },
+        /* The 0.2.3.0 release kit's INFs, from its download. */
+        { "rdcuser2.inf", "fc05adf947a86936477d4194578c61fe513467a84297d69387e7ae0e89fe1202" },
+        { "rdcuaud.inf", "5dc600d2c703467f04f3b7dc28af79f8e59fe01ed8d8f86d10a16a5540b54a3f" },
+        { "rdcucdc.inf", "8a56532e7eb648da1f216a478abbd80feb1daeb2e8a4e2e4c30d52819b4fd62b" },
+        { "rdcucdcm.inf", "7b617a8002694deb18c39a50a26fc21bfd422c0e912020a1655e5a192db55a1f" },
+        { "rdcuflpn.inf", "2bf857ac9960493341b0104f3242700251710a6935b61cd5657916b362508032" },
+        { "rdcumidi.inf", "247a43b6c5e3f42b1cc64fab050a5aa3379910593dda049c4249e17dde1cda9e" },
+        { "rdcurnds.inf", "2c8c80a022ba502a0b77aa2d59ac6ce9af75694d4c2c56ad8615c3ed6da9fa4c" },
+        { "rdcuser9.inf", "1c19e65142d159c2a0d4c73fdff18251882a58a4b2ed407f6429e5a9c2790ba6" },
+        { "rdcuvdu.inf", "67b21d3412be141be6545fb117b0b747f8169bca0767d615de68a3cd77382a7b" }
     };
     char hash[65] = "";
     size_t i;
@@ -41943,6 +42490,26 @@ static int fn_apply_refresh_owned_9x(int row, const char *key, const char *path,
            inst_eq(driver, image->Sys) && fn_apply_owned_inf_9x(image, key, path, selected);
 }
 
+/* Windows 95: the entry's driver key names this image under rdc-winwdm's
+ * loader. 1, 0, or -1 not read. */
+static int binding_w95(const DEVREC *d, const char *image)
+{
+    char key[INST_DRIVER_PATH_CHARS];
+    char loader[64], have[64];
+    int l, m;
+
+    if (!driver_key_path(d, key, sizeof(key))) {
+        return 0;
+    }
+    l = reg_text3(HKEY_LOCAL_MACHINE, key, "DevLoader", loader, sizeof(loader));
+    m = reg_text3(HKEY_LOCAL_MACHINE, key, "NTMPDriver", have, sizeof(have));
+    if (l < 0 || m < 0) {
+        return -1;
+    }
+    return l == 1 && m == 1 && inst_starts(d->Id, "USB\\") &&
+           inst_eq(have, image) && inst_eq(loader, "*WDMKIT");
+}
+
 static int serial_adapter_binding_9x(const DEVREC *d)
 {
     char win[INST_PATH_CHARS], path[INST_PATH_CHARS];
@@ -41952,19 +42519,7 @@ static int serial_adapter_binding_9x(const DEVREC *d)
     if (envNow.Major == 4 && envNow.Minor == 0) {
         /* Windows 95: rdcuserw.inf alone binds rdcuser.sys to rdc-winwdm's
          * loader. The driver key shows it where the INF copy is gone. */
-        char loader[64], image[64];
-        int l, m;
-
-        if (!driver_key_path(d, key, sizeof(key))) {
-            return 0;
-        }
-        l = reg_text3(HKEY_LOCAL_MACHINE, key, "DevLoader", loader, sizeof(loader));
-        m = reg_text3(HKEY_LOCAL_MACHINE, key, "NTMPDriver", image, sizeof(image));
-        if (l < 0 || m < 0) {
-            return -1;
-        }
-        return l == 1 && m == 1 && inst_starts(d->Id, "USB\\") &&
-               inst_eq(image, "rdcuser.sys") && inst_eq(loader, "*WDMKIT");
+        return binding_w95(d, "rdcuser.sys");
     }
     n = GetWindowsDirectoryA(win, sizeof(win));
     if (n == 0 || n >= sizeof(win) || d->InfPathState < 0) {
@@ -42097,6 +42652,22 @@ static int fn_apply_bound_9x(const FN_IMAGE *image, const char *win,
     return bind.Bound;
 }
 
+static int fn_front_installed_9x(const char *win, const char *inf)
+{
+    const FN_IMAGE *image;
+
+    return fn_apply_info(INST_FN_STORAGE, &image) ?
+           fn_apply_bound_9x(image, win, "rdcumsc.inf", inf) : -1;
+}
+
+static int fn_front_inf_owned_9x(const char *text)
+{
+    const FN_IMAGE *image;
+
+    return fn_apply_info(INST_FN_STORAGE, &image) &&
+           fn_apply_old_inf_9x(image, text);
+}
+
 /* A replacement can land after rollback. Keep proof of both possible
  * resident images until the next storage selection commits or is withdrawn. */
 static int fn_apply_storage_owned(const FNCTX *previous, const char *hash)
@@ -42125,10 +42696,10 @@ static int fn_apply_storage_record(const FNCTX *storage, const char *target,
     FNCTX previous;
     char live[65], record[130];
 
-    if (!inst_eq(storage->ImageHash, hash) ||
-        !fn_record(INST_FN_STORAGE, "image", "Selection", &previous) ||
-        previous.Mode != 'S' || other_hash(target, live) != 1 ||
-        !fn_apply_storage_owned(&previous, live)) {
+    if (!inst_eq(storage->ImageHash, hash) || other_hash(target, live) != 1 ||
+        !((fn_record(INST_FN_STORAGE, "image", "Selection", &previous) &&
+           previous.Mode == 'S' && fn_apply_storage_owned(&previous, live)) ||
+          fn_front_by_windows())) {
         return 0;
     }
     sprintf(record, "%s|%s", live, hash);
@@ -43732,18 +44303,20 @@ static int fn_apply_monitor_9x(const char *dst)
 }
 
 /* The cut fills this from the pinned function-driver release inventory. */
-#define FN_SERIAL_PORT_SHA256 "8c9d9b408ff92847b9cbba03f7914c54d4d942775e3c8e155591ffa5f5263580"
+#define FN_SERIAL_PORT_SHA256 "9fd717e2a1ddabc74a77ad1e2a3c5a0844b653acc7a5033c6d6baf6eebedfd5d"
 
-#define FN_SERIAL_PORT_PREVIOUS_SHA256 "775385b74e63aa0c4a3d8d0423c1f0414d903af43d83afa646cccc8267e4ae74"
+#define FN_SERIAL_PORT_PREVIOUS_SHA256 "8c9d9b408ff92847b9cbba03f7914c54d4d942775e3c8e155591ffa5f5263580"
 
 #define FN_SERIAL_PORT_0200_SHA256 "2c12136d9f3ce7e1078610a3a3ad98d7b79068bf69dd92b21c501830de836d6c"
 #define FN_SERIAL_PORT_0210_SHA256 "56afa1841e206e58e07e2f06290fb75314db85f62718d4b1445412b5e569d127"
+#define FN_SERIAL_PORT_0220_SHA256 "775385b74e63aa0c4a3d8d0423c1f0414d903af43d83afa646cccc8267e4ae74"
 
 static int serial_port_shipped(const char *hash)
 {
     return inst_eq(hash, FN_SERIAL_PORT_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_0200_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_0210_SHA256) ||
+           inst_eq(hash, FN_SERIAL_PORT_0220_SHA256) ||
            inst_eq(hash, FN_SERIAL_PORT_PREVIOUS_SHA256);
 }
 
@@ -46066,6 +46639,249 @@ static int finish_controller_inf_9x(int commit)
     return 0;
 }
 
+/* The storage driver's two INFs where Windows' device installer keeps its
+ * copies. A device installed from a folder by hand put them there, and
+ * Windows goes on installing new devices from them. */
+static const char *const storInf9x[2] = {
+    "INF\\OTHER\\Retro Driver Consortiumrdcumsc.inf",
+    "INF\\OTHER\\Retro Driver Consortiumrdcumsio.inf"
+};
+
+/* The backup of such an INF, beside it: made before the INF is written, and
+ * removed once what is there is indexed. */
+static int stor_inf_paths(int i, char *to, char *old)
+{
+    char win[INST_PATH_CHARS];
+    UINT n = GetWindowsDirectoryA(win, sizeof(win));
+
+    if (n == 0 || n >= sizeof(win) ||
+        n + strlen(storInf9x[i]) + 2 > INST_PATH_CHARS) {
+        return 0;
+    }
+    join(to, INST_PATH_CHARS, win, storInf9x[i]);
+    own_variant(to, ".RDO", old, INST_PATH_CHARS);
+    return 1;
+}
+
+/* The bytes of from written into to, whose directory entry is kept: the
+ * driver keys hold its short name, and a new entry could get another. */
+static int stor_inf_put(const char *from, const char *to)
+{
+    SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+    return CopyFileA(from, to, FALSE) && same_file3(from, to) == 1 &&
+           fn_flush(to);
+}
+
+/* With the driver withdrawn, this project's INFs go from there too, so that
+ * Windows offers no driver whose files are gone. 0 when one stayed. */
+static int stor_infs_drop(void)
+{
+    char to[INST_PATH_CHARS], old[INST_PATH_CHARS];
+    char pnf[INST_PATH_CHARS], shortPath[INST_PATH_CHARS];
+    char *text;
+    int i, ok = 1;
+
+    for (i = 0; i < 2; i++) {
+        if (!stor_inf_paths(i, to, old) || file_state(to) == 0) {
+            continue;
+        }
+        text = read_file(to, NULL);
+        if (text == NULL) {
+            ok = 0;
+        } else if (inst_inf_rdc_driver(text, i == 0 ? "NTMPDriver" : "PortDriver",
+                                       inst_nusb_rdc_file(i == 0 ? NUSB_ROLE_USB :
+                                                          NUSB_ROLE_DISK))) {
+            own_variant(to, ".PNF", pnf, sizeof(pnf));
+            sys_9x_short(to, shortPath, sizeof(shortPath));
+            SetFileAttributesA(pnf, FILE_ATTRIBUTE_NORMAL);
+            DeleteFileA(pnf);
+            SetFileAttributesA(to, FILE_ATTRIBUTE_NORMAL);
+            if (!DeleteFileA(to)) {
+                ok = 0;
+            } else {
+                oem_name_forget(to, shortPath);
+            }
+        }
+        free(text);
+    }
+    return ok && stor_infs_forget();
+}
+
+/* An INF put back this run, and the driver index not rebuilt since: the
+ * backups are still there. */
+static int storInfRestored;
+
+/* A whole backup or none: the copy takes the backup's name when complete. */
+static int stor_inf_save(const char *to, const char *old)
+{
+    char part[INST_PATH_CHARS];
+
+    if (file_state(old) != 0) {
+        return same_file3(to, old) == 1;    /* put back from it this run */
+    }
+    own_variant(to, ".RDN", part, sizeof(part));
+    SetFileAttributesA(part, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(part);
+    if (!CopyFileA(to, part, TRUE) || same_file3(to, part) != 1 ||
+        !fn_flush(part)) {
+        return 0;
+    }
+    SetFileAttributesA(part, FILE_ATTRIBUTE_NORMAL);
+    return MoveFileA(part, old);
+}
+
+static int stor_infs_forget(void)
+{
+    char to[INST_PATH_CHARS], old[INST_PATH_CHARS];
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (!stor_inf_paths(i, to, old) ||
+            (file_state(old) != 0 && !DeleteFileA(old))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* 1 = the INF at to is this project's own of that role and newer than the
+ * package's at from: installed by hand since. */
+static int stor_inf_newer(int i, const char *from, const char *to)
+{
+    char *live = read_file(to, NULL);
+    char *package = read_file(from, NULL);
+    INST_U32 have[4], offered[4];
+    int newer;
+
+    newer = live != NULL && package != NULL &&
+            inst_inf_rdc_driver(live, i == 0 ? "NTMPDriver" : "PortDriver",
+                                inst_nusb_rdc_file(i == 0 ? NUSB_ROLE_USB :
+                                                   NUSB_ROLE_DISK)) &&
+            inst_inf_driverver(live, have) &&
+            inst_inf_driverver(package, offered) &&
+            inst_ver_cmp(have, offered) > 0;
+    free(package);
+    free(live);
+    return newer;
+}
+
+/* What a run that ended before the new INFs were indexed left is undone, so
+ * that this run does it again: each INF with a backup is put back from it,
+ * unless it is the package's already, or a newer one, and only its index
+ * may be owed.
+ * The backups stay until the index is rebuilt, except for the uninstall,
+ * which removes the INFs. */
+static int recover_storage_infs_9x(void)
+{
+    char to[INST_PATH_CHARS], old[INST_PATH_CHARS], part[INST_PATH_CHARS];
+    char from[INST_PATH_CHARS];
+    int i, ok = 1, restored = 0;
+
+    for (i = 0; i < 2; i++) {
+        if (!stor_inf_paths(i, to, old)) {
+            return 0;
+        }
+        own_variant(to, ".RDN", part, sizeof(part));
+        SetFileAttributesA(part, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(part);
+        if (file_state(old) != 0) {
+            restored = 1;
+            join(from, sizeof(from), pkgDir, i == 0 ? "rdcumsc.inf" : "rdcumsio.inf");
+            if (same_file3(from, to) != 1 && !stor_inf_newer(i, from, to) &&
+                !stor_inf_put(old, to)) {
+                ok = 0;
+            }
+        }
+    }
+    storInfRestored = ok && restored;
+    if (ok && opts.Uninstall) {
+        ok = stor_infs_forget();
+    }
+    if (!ok) {
+        step(INST_STEP_LEFT, "The recovery of the staged RDC storage INFs is incomplete");
+        flagSteps = 1;
+    }
+    return ok;
+}
+
+/* After this run put the storage driver in place: an older copy of either
+ * INF there gets this package's bytes, so that no device is installed from
+ * the older one (issue 0126). */
+static void refresh_storage_infs_9x(void)
+{
+    static const char *const names[2] = { "rdcumsc.inf", "rdcumsio.inf" };
+    char from[2][INST_PATH_CHARS], to[2][INST_PATH_CHARS], old[2][INST_PATH_CHARS];
+    char *earlier, *package;
+    INST_U32 found[4], latest[4];
+    char live[2][INST_PATH_CHARS];
+    int older[2] = { 0, 0 };
+    int i, failed = 0;
+
+    /* A transaction undone at its end leaves the earlier driver. */
+    join(from[0], sizeof(from[0]), pkgDir, "rdcumsc.sys");
+    if (!fn_front_paths(live) || same_file3(from[0], live[1]) != 1) {
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        const char *value = i == 0 ? "NTMPDriver" : "PortDriver";
+        const char *file = inst_nusb_rdc_file(i == 0 ? NUSB_ROLE_USB :
+                                              NUSB_ROLE_DISK);
+
+        if (!stor_inf_paths(i, to[i], old[i])) {
+            return;
+        }
+        if (file_state(to[i]) == 0) {
+            continue;
+        }
+        join(from[i], sizeof(from[i]), pkgDir, names[i]);
+        earlier = read_file(to[i], NULL);
+        package = read_file(from[i], NULL);
+        older[i] = earlier != NULL && package != NULL &&
+                inst_inf_rdc_driver(earlier, value, file) &&
+                inst_inf_rdc_driver(package, value, file) &&
+                inst_inf_driverver(earlier, found) &&
+                inst_inf_driverver(package, latest) &&
+                inst_ver_cmp(found, latest) <= 0 && same_file3(from[i], to[i]) != 1;
+        if (earlier == NULL || package == NULL) {
+            step(INST_STEP_LEFT, "%s could not be read: run Setup again", earlier == NULL ? to[i] : from[i]);
+            flagSteps = 1;
+        }
+        free(package);
+        free(earlier);
+    }
+    if (!older[0] && !older[1]) {
+        return;
+    }
+    for (i = 0; i < 2 && !failed; i++) {
+        failed = older[i] && !stor_inf_save(to[i], old[i]);
+    }
+    for (i = 0; i < 2 && !failed; i++) {
+        failed = older[i] && !stor_inf_put(from[i], to[i]);
+    }
+    if (failed || !uas_index_9x()) {
+        logonly("The staged RDC storage INFs could not be refreshed or indexed.\n");
+        for (i = 0; i < 2; i++) {
+            if (older[i] && file_state(old[i]) != 0 &&
+                !stor_inf_put(old[i], to[i])) {
+                logonly("%s is not put back yet.\n", to[i]);
+            }
+        }
+        step(INST_STEP_LEFT, "The staged RDC storage INFs could not be refreshed: run Setup again");
+        flagSteps = 1;
+        return;
+    }
+    storInfRestored = 0;
+    for (i = 0; i < 2; i++) {
+        if (older[i]) {
+            logonly("Refreshed the staged RDC storage INF: %s\n", to[i]);
+        }
+    }
+    if (!stor_infs_forget()) {
+        logonly("A backup of the staged RDC storage INFs is left for the next run.\n");
+    }
+    flagChanged = 1;
+}
+
 static int uas_index_9x(void)
 {
     INST_DI_RESULT result;
@@ -46513,6 +47329,17 @@ static void pdr_install(void)
         if (fnReady && row == INST_FN_STORAGE) {
             if (usbInclude && fn_planned(row)) {
                 fn_install_row(INST_FN_STORAGE);
+                if (storBridgeOk && storFrontDone && !runCancelled &&
+                    !opts.List) {
+                    refresh_storage_infs_9x();
+                }
+            }
+            if (storInfRestored) {
+                storInfRestored = 0;
+                if (!uas_index_9x() || !stor_infs_forget()) {
+                    step(INST_STEP_LEFT, "The driver index could not be rebuilt for the staged RDC storage INFs: run Setup again");
+                    flagSteps = 1;
+                }
             }
             continue;
         }

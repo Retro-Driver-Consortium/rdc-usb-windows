@@ -3736,8 +3736,25 @@ class XpDumpTests(unittest.TestCase):
             run_stress.release(reading, args, root / 'run', result, str(keep))
             self.assertTrue(keep.is_dir())
             self.assertNotIn('crash_dump', result['steps'])
-            # Without a stop the run folder goes.
+            # Without a stop the disk alone stays, and without a disk the run folder goes.
             reading.bugcheck = None
+            disk = keep / 'disk.qcow2'
+            disk.write_bytes(b'disk')
+            (keep / 'uas.qcow2').write_bytes(b'stick')
+            (keep / 'package').mkdir()
+            (keep / 'package' / 'SETUP.EXE').write_bytes(b'setup')
+            run_stress.release(reading, args, root / 'run', result, str(keep))
+            self.assertEqual([disk], list(keep.iterdir()))
+            self.assertEqual([str(disk)], result['steps']['kept_disks'])
+            # The disk of a first try stays although the retry's was never made, and a file in use stops nothing.
+            reading.disk = str(keep / 'disk-retry.qcow2')
+            (keep / 'uas.qcow2').write_bytes(b'stick')
+            result = dict(steps={})
+            with patch.object(Path, 'unlink', side_effect=PermissionError('in use')):
+                run_stress.release(reading, args, root / 'run', result, str(keep))
+            self.assertEqual([str(disk)], result['steps']['kept_disks'])
+            self.assertEqual(['uas.qcow2: PermissionError'], result['steps']['not_deleted'])
+            disk.unlink()
             run_stress.release(reading, args, root / 'run', result, str(keep))
             self.assertFalse(keep.exists())
         with tempfile.TemporaryDirectory() as directory:

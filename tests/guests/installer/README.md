@@ -284,8 +284,8 @@ python tests\guests\installer\upg_9x.py --guest 98se --base <image> --package <p
 python tests\guests\installer\make_pkg.py --out <tree>\out --to <package>
 python tests\guests\installer\inst_nt.py --guest 2000 --base <image> --package <package> --bin <tools> --work <work> --port <port> --bare-setup
 python tests\guests\detect\detect_9x.py new --guest 98se --base <image> --bin <tools> --work <work>
-python tests\guests\installer\inst_w95.py selftest --pkg <package> --boot <boot floppy> --winwdm <WINWDM.386> --work <work>
-python tests\guests\installer\inst_w95.py leg r11 --base <image> --boot <boot floppy> --pkg <package> --winwdm <WINWDM.386> --run <work> --qemu <qemu-system-i386> --port <port>
+python tests\guests\installer\inst_w95.py selftest --pkg <package> --boot <boot floppy> --winwdm <WINWDM.386> --winwdm-version <its kit's version> --work <work>
+python tests\guests\installer\inst_w95.py leg r11 --base <image> --boot <boot floppy> --pkg <package> --winwdm <WINWDM.386> --winwdm-version <its kit's version> --run <work> --qemu <qemu-system-i386> --port <port>
 python tests\guests\installer\inst_ntw.py selftest --pkg <package> --wwdm-setup <rdc-winwdm DESKTOP\SETUP.EXE> --work <work>
 python tests\guests\installer\inst_ntw.py leg j1 --base <NT 4.0 SP1 image> --pkg <package> --wwdm-setup <rdc-winwdm DESKTOP\SETUP.EXE> --run <work> --qemu <qemu-system-i386> --port <port>
 ```

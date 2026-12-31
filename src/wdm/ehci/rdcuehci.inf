@@ -101,6 +101,7 @@ HKR,,RdcUsbVendorConfig,0x00010003,1
 HKR,,RdcUsbDisableControllers,0x00010003,0
 HKR,,RdcUsbUsb3Hubs,0x00010003,1
 HKR,,RdcUsbHubMultiTt,0x00010003,0
+HKR,,RdcUsbIsoBeforeInterrupt,0x00010003,1
 ; Read by the OHCI core the image carries (design record 0052, section
 ; 5.4), written here too since the image reads its one list on every
 ; system; no OHCI is bound by this file.

@@ -1,7 +1,7 @@
 """The installer's window on Windows 95 (RTM and OSR2) under rdc-winwdm: one
 reading (one leg) of design record 0232, section 9 (route 2), on QEMU.
 
-  inst_w95win.py leg LEG --base IMG --boot IMG --pkg DIR --winwdm FILE --run DIR
+  inst_w95win.py leg LEG --base IMG --boot IMG --pkg DIR --winwdm FILE --winwdm-version V --run DIR
                   [--qemu EXE] [--port N] [--seconds S] [--hash-base] [--prompt-fail]
   inst_w95win.py check LEG DIR     the checks again over a run folder
   inst_w95win.py selftest          host only: the guest scripts of the legs

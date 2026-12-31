@@ -1,14 +1,14 @@
 # Installing on Windows 95 and NT 3.1 to 4.0
 
-This package supports Windows 95 (first release and OSR2) and Windows NT 3.1, 3.5, 3.51 and 4.0 with rdc-winwdm 1.5 or later. Support on each system is subject to [the limits below](#limits-inherited-from-rdc-winwdm).
+This package supports Windows 95 (first release and OSR2) with rdc-winwdm 1.7 or later, and Windows NT 3.1, 3.5, 3.51 and 4.0 with rdc-winwdm 1.5 or later. Support on each system is subject to [the limits below](#limits-inherited-from-rdc-winwdm).
 
 The USB drivers for Windows 95 and for Windows NT 3.1 to 4.0 are this package's WDM drivers, loaded by rdc-winwdm, the WDM host those systems do not have. This page covers how rdc-winwdm is found, the package's `95` and `nt3-4` folders, the commands that install from it, the stacks that stop the install, and where the settings are.
 
-The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time, design record 0057, section 15); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
+The console and the script installer serve Windows NT 3.1, 3.5, 3.51 and 4.0 (on NT 3.1 and 3.5 their missing names are supplied at run time); on NT 3.1 and 3.5, SETUP.EXE starts the early Setup window.
 
 ## rdc-winwdm prerequisite for the ordinary installer
 
-The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm 1.5 or later separately before running the ordinary installer. This package does not bundle or install it.
+The driver images in the `95` and `nt3-4` folders are the same x86 builds as the Windows 98 SE and ME package's. rdc-winwdm loads them as bus drivers. Install rdc-winwdm separately before running the ordinary installer: 1.7 or later on Windows 95, 1.5 or later on Windows NT. This package does not bundle or install it.
 
 On Windows NT 3.1 to 3.51 with rdc-winwdm 1.7 or earlier, the kit's Setup does not register the host service. After installing rdc-winwdm and restarting, run `HOSTCTL host register` from the kit's `nt3-4\host\` folder, then run this package's Setup. rdc-winwdm 1.8 and later register it.
 
@@ -17,7 +17,9 @@ Before it changes anything, Setup looks for the host rdc-winwdm installs:
 - On Windows NT 3.1 to 4.0, its service `WDMHOST`, with a `Start` of 0 to 3, and the file its `ImagePath` names.
 - On Windows 95, its `WDMKIT` entry (the VxD `WINWDM.386`) and the file its `StaticVxD` names.
 
-Where the host is not found, Setup stops: it installs no driver and changes nothing, names rdc-winwdm as what to install first and where it is found (the releases of the Retro-Driver-Consortium rdc-winwdm repository on GitHub; the `SETUP.EXE` in its `NT3` folder on NT 3.1 to 3.51, in its `DESKTOP` folder on Windows 95 and NT 4.0). Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
+Where the host is not found, Setup stops: it installs no driver and changes nothing, names rdc-winwdm as what to install first and where it is found (the releases of the Retro-Driver-Consortium rdc-winwdm repository on GitHub; the `SETUP.EXE` at the top of the unzipped folder). Install rdc-winwdm, restart Windows, then run this Setup again. Where a key or a file cannot be read, Setup says what it could not check and changes nothing.
+
+On Windows 95, Setup also reads the version of rdc-winwdm. With 1.6 or earlier, or a version it cannot read, it stops before it changes anything and names the version it found and the version it needs. With those versions a start of Windows can stop at the desktop background while a USB serial adapter is plugged in ([issue 0115](../issues/0115-w95-osr2-start-stops-serial-adapter-plugged.md)). An rdc-usb-windows that is already installed keeps working, and `SETUP.EXE /uninstall` still removes it. Install the newer rdc-winwdm over 1.5 or 1.6, restart Windows, then run this Setup again.
 
 In builds that carry `BOOT`, the separate Windows NT Setup disk below carries the pinned rdc-winwdm host.
 
@@ -25,8 +27,7 @@ In builds that carry `BOOT`, the separate Windows NT Setup disk below carries th
 
 The package carries `95` for Windows 95 and `nt3-4` for Windows NT 3.1 to 4.0 alongside `98-me`, `nt-x86` and `nt-x64` ([the package's folders](integration.md)). The two folders hold the same x86 images where a file is in both.
 
-The storage driver, which also handles UAS on these systems, is beside the controller drivers, as in `98-me`. The other offered class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
-On Windows 95, USB serial ports need rdc-winwdm 1.6 or later.
+The storage driver, which also handles UAS on these systems, is beside the controller drivers, as in `98-me`. The other class drivers are in `USBDRV\<class>\95` and `USBDRV\<class>\nt3-4`.
 
 | File | Folder | What it is |
 |---|---|---|
@@ -50,14 +51,14 @@ On Windows 95, USB serial ports need rdc-winwdm 1.6 or later.
 
 The class drivers (`rdcuhdu`, `rdcumsc` and `rdcuser` with `hidclass.sys`) are carried when the class-drivers build has made them. These INFs serve Windows 95 and NT 3.1 to 4.0 under rdc-winwdm.
 
-On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids (design record 0257). The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
+On Windows 95, Setup installs a controller where `rdcuxhcw.inf`, `rdcuehcw.inf` or `rdcucmw.inf` names one of its ids. The first release of Windows 95 gives a USB controller no class code with its programming interface; there Setup reads the controller's type from the controller itself and installs it by its type's class-code model (UHCI, OHCI, EHCI or xHCI) when no model names its ids. The plan shows a controller installed neither way as "Skip (its INF names none of its ids)".
 
-USB4 networking is off by default. See the adapter steps below for [Windows NT 3.1 to 4.0](#usb4-networking-on-windows-nt). Before installing rdc-winwdm 1.5, remove any earlier rdc-winwdm with its own uninstaller and restart.
+USB4 networking is off by default. See the adapter steps below for [Windows NT 3.1 to 4.0](#usb4-networking-on-windows-nt). Before you install a newer rdc-winwdm over 1.4 or earlier, remove the old one with its own uninstaller and restart. A newer one installs over 1.5 or later.
 
 
 ## Limits inherited from rdc-winwdm
 
-This package needs rdc-winwdm 1.5 or later. The limits below are those of rdc-winwdm; see its release notes for the ones a later version lifts.
+This package needs rdc-winwdm 1.7 or later on Windows 95, and 1.5 or later on Windows NT 3.1 to 4.0. The limits below are those of rdc-winwdm; see its release notes for the ones a later version lifts.
 
 - **Windows 95 OSR2 shutdown.** The shutdown screen can stall before rdc-winwdm's shutdown callback (rdc-winwdm issue 0004).
 - **WDM levels.** By default rdc-winwdm reports WDM 1.0 on Windows 95 and WDM 1.10 on NT 3.1 to 4.0; WDM 1.20 is reported only where the user chooses approximate WDM 1.20 in rdc-winwdm's Setup. Some drivers need that option to load. rdc-winwdm does not provide full WDM 6.0 compatibility; which drivers load depends on the services it implements.
@@ -93,7 +94,7 @@ The same package folder serves all of these Windows; the installer offers the sa
 | Thunderbolt and USB4 connection manager | yes | yes | yes |
 | Keyboard and mouse | yes | yes | yes |
 | USB disks | yes | yes | yes |
-| USB serial adapters | with rdc-winwdm 1.6 or later | yes | yes |
+| USB serial adapters | yes | yes | yes |
 | USB printers | yes | yes | yes |
 | USB audio and MIDI (optional) | yes | yes | yes |
 | Windows NT text-mode Setup driver disk (builds that carry `BOOT`) | no | yes | yes |
@@ -179,7 +180,7 @@ Use the earlier manual removal steps for an installation made with the driver di
 
 ## Installing on Windows NT 3.1 to 4.0
 
-On NT 3.1 and 3.5, `SETUP.EXE` starts `tools\rdcuinst\RDCUWZ31.EXE` for interactive runs and `RDCUSCR.EXE` with `/unattended` or `/yes`. On NT 3.51 and 4.0 the Setup window installs and uninstalls through the hosted route (design record 0232, section 9). To use the console or script installer instead, run one of these from a command prompt in the package:
+On NT 3.1 and 3.5, `SETUP.EXE` starts `tools\rdcuinst\RDCUWZ31.EXE` for interactive runs and `RDCUSCR.EXE` with `/unattended` or `/yes`. On NT 3.51 and 4.0 the Setup window installs and uninstalls through the hosted route. To use the console or script installer instead, run one of these from a command prompt in the package:
 
     INSTALL /console
     tools\rdcuinst\RDCUINST.EXE
@@ -188,11 +189,13 @@ The first is the package's command-line front end; the second is the console pro
 
 The plan shows a box for each controller type the package serves: UHCI, OHCI, EHCI and xHCI. No controller can be listed on these Windows, so each box starts ticked. The UHCI, OHCI and EHCI boxes act as one: `/uhci`, `/ohci` or `/ehci` ticks all three, each `/no` form unticks all three, and `/xhci` is its own. The optional **USB audio and MIDI** Class row starts unchecked when the package carries it.
 
+<a id="class-driver-boxes"></a>Three more boxes start ticked: **USB Mass Storage drivers (including UAS)**, **USB serial ports** and **USB printer**. Untick one to leave its driver out. If the driver is installed, Setup then removes it, with its files, its registry keys and the COM port numbers it assigned. The switches are `/storage` and `/nostorage`, `/drv:rdcuser` and `/nodrv:rdcuser`, `/drv:rdcuprn` and `/nodrv:rdcuprn`. Setup remembers the choice, so an update does not bring the driver back; tick the box to install it again. The storage driver also runs USB floppy, CD and DVD drives. Keyboard and mouse support has no box and is always installed. On a system installed from the RDC USB driver disk the storage driver is always installed, because Windows may start through it.
+
 After the console's question (or `/yes` for a script), the install:
 
 - copies each driver's image to `System32\drivers`;
 - writes each driver's keys under `Services\WDMHOST\Drivers\<name>` in the form rdc-winwdm reads: `ImagePath`, `HardwareIds` and its INF's values;
-- installs the class drivers the folder carries the same way: `rdcuhdu.sys` with its HID class stand-in `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`, copied to `System32\drivers` and written under `Services\WDMHOST\Drivers`, so a USB keyboard, mouse, stick and serial adapter work through them;
+- installs the class drivers the same way, except those you unticked: `rdcuhdu.sys` with its HID class stand-in `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`, copied to `System32\drivers` and written under `Services\WDMHOST\Drivers`, so a USB keyboard, mouse, stick and serial adapter work through them;
 - installs the optional hosted audio and MIDI pair when selected, using the same NT driver-key route;
 - copies `rdcuusbd.sys` as `usbd.sys` where the Windows has none, and leaves another maker's file of that name alone;
 - keeps the INFs and a record of the install (`rdcuwwnt.txt`), in `<system drive>:\RDCUSB` by default or the folder `/to` names;
@@ -234,7 +237,7 @@ use `RdcUsbMidiUmp` with a default of 0.
 
 ## Installing on Windows 95
 
-With rdc-winwdm found, the Setup window installs on Windows 95: it shows the plan and its choices, then installs. The console and the script installer do the same.
+With rdc-winwdm found, the Setup window installs on Windows 95. On its Components page, choose the USB controllers, Thunderbolt and USB4 support, USB audio and MIDI, and the drivers for USB storage, USB serial ports and USB printers; the Summary then shows the plan, and Install carries it out. The console and the script installer offer the same choices. The last three start ticked; what an unticked box does is [the same as on NT](#class-driver-boxes). When you plug in a device whose driver you left out, Windows 95 asks for a driver once: click Next and Finish on OSR2, or choose **Do not install a driver** on the first release.
 
 - The plan shows a box for each controller type and a row for each controller. The UHCI, OHCI and EHCI boxes act as one, as on NT; `/xhci` is its own.
 - The separate Thunderbolt / USB4 choice installs the connection manager from `rdcucmw.inf` on its matching host interfaces. The console asks whether to install it; `/thunderbolt` answers yes. `/yes` and `/list` use the choice's default: leave a new install out, update an installed connection manager unless another driver serves the host. Answering no keeps an installed driver. Its image `rdcucm.sys` goes in `SYSTEM32\DRIVERS`, its INF in `INF\OTHER`; both are recorded for update and uninstall. The NT bridge filter is not installed on Windows 95.
@@ -243,11 +246,11 @@ With rdc-winwdm found, the Setup window installs on Windows 95: it shows the pla
 - A controller another driver runs is left to it unless its box is ticked, as on Windows 98 SE and ME.
 - When it installs, Setup puts the INFs in the Windows folder's `INF\OTHER` - the controllers' and, where the folder carries them, the class drivers' (`rdcuhdu.inf`, `rdcumscw.inf`, `rdcumsiw.inf` and `rdcuserw.inf`) with their images (`rdcuhdu.sys`, `hidclass.sys`, `rdcumsc.sys` and `rdcuser.sys`) in `SYSTEM32\DRIVERS`, the storage port driver file `rdcumsio.pdr` in `SYSTEM\IOSUBSYS`, and the serial port driver `rdcusrpd.vxd` in `SYSTEM` - and copies `rdcuusbd.sys` as `usbd.sys` where the Windows has none, leaving another maker's file alone.
 - It installs each ticked controller through `RDCUDI.EXE`, the helper that also serves Windows 98 SE and ME, from the INF in `95\`.
-- The switches include `/audio` and `/noaudio` for the optional class row. The other switches are `/uninstall`, `/list`, `/yes`, `/defaults`, `/force`, `/nopause`, `/log`, `/thunderbolt`, `/set` and the four controller switches with their `/no` forms. It does not take `/devices`, `/eject`, `/to` or `/from`; each is refused before any change.
+- The switches include `/audio` and `/noaudio` for the optional class row, `/storage` and `/nostorage`, and `/drv:` and `/nodrv:` with `rdcuser` or `rdcuprn`. The other switches are `/uninstall`, `/list`, `/yes`, `/defaults`, `/force`, `/nopause`, `/log`, `/thunderbolt`, `/set` and the four controller switches with their `/no` forms. It does not take `/devices`, `/eject`, `/to` or `/from`; each is refused before any change.
 - It keeps a record of the install, `RDCUW95.REC` in the Windows folder, and asks for a restart where one is needed.
 - `/uninstall` removes the USB serial ports and adapters, the controllers the record names, the INFs Setup placed, the images and this project's `usbd.sys`; Windows finds each controller again at its next start. Without that record, it keeps the serial driver and its INF while `rdcusrpd.vxd` is there.
 
-The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model (design record 0257).
+The controller can also be installed by hand, the way WINUSB's documents describe: remove its entry in Device Manager, let Windows find it again, and give it the INF from the package's `95` folder. The console route above makes the same install without the removal, and also places `usbd.sys`, the INFs and the record. On the first release of Windows 95, a UHCI or OHCI controller (and an EHCI or xHCI controller the INF does not name by its ids) is matched by no model of the INF by hand: install it with the console route, which installs it by its type's class-code model.
 
 ### First release: the New Hardware Found boxes
 

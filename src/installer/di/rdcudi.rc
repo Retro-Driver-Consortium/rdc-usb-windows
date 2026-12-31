@@ -1,0 +1,2 @@
+/* rdcudi.rc - RDCUDI.EXE's one resource, the version made of rdcudiv.rc. */
+1 16 "rdcudi.ver"

@@ -747,6 +747,7 @@ static const NTW_DEF retiredNet =
 
 #define NTW_DEFS ((int)(sizeof(ntwDefs) / sizeof(ntwDefs[0])))
 #define NTW_CTLS 3
+#define NTW_SETS 4       /* rdcumsc, rdcuser, rdcuprn: INST_SET_* */
 #define NTW_AUDIO_FIRST (NTW_DEFS - NTI_AUDIO_FILES / 2)
 
 static int reading(void)
@@ -768,6 +769,12 @@ typedef struct _NTW_PLAN {
     int AudioSet;
     int Audio;
     int In[NTW_DEFS];               /* in this run                        */
+    int Set[INST_SETS];             /* the class driver sets' boxes (design
+                                       record 0057, section 19)           */
+    int SetOut[INST_SETS];          /* left out and still recorded         */
+    int KeyGone[INST_SETS];         /* not in the registered folder's record */
+    int StorHeld;                   /* storage always goes in: Windows may
+                                       start through it                   */
     int Gb[NTW_DEFS];               /* NTI_GB_*: the give-back (design
                                        record 0061, section 6.1)          */
     int Boxes[NTI_TYPES];
@@ -1451,6 +1458,214 @@ static int audio_owned(const NTW_PLAN *p)
     return 1;
 }
 
+enum { SET_ANY, SET_FILES, SET_IMAGE };
+
+/* 1 the record text holds an entry of the driver: its key (SET_ANY alone),
+ * its image, or its INF (not SET_IMAGE), the files in any folder. */
+static int set_entry(const char *text, const NTW_DEF *d, char *path,
+                     size_t cap, int what)
+{
+    const char *at = text;
+    char key[NTI_PATH];
+
+    if (!inst_nt_drv_key(d->Name, key, sizeof(key))) {
+        return 0;
+    }
+    while (*at != '\0') {
+        const char *end = strstr(at, "\r\n");
+        char line[NTI_REC_LINE];
+        unsigned long size;
+        char sha[65];
+        int kind;
+        size_t n;
+
+        if (end == NULL) {
+            break;
+        }
+        n = (size_t)(end - at);
+        if (n < sizeof(line)) {
+            memcpy(line, at, n);
+            line[n] = '\0';
+            if (inst_nt_rec_parse(line, &kind, path, cap, &size, sha)) {
+                const char *leaf = strrchr(path, '\\');
+
+                leaf = leaf != NULL ? leaf + 1 : path;
+                if (kind == NTI_REC_KEY ?
+                    what == SET_ANY && inst_eq(path, key) :
+                    (kind == NTI_REC_FILE && inst_eq(leaf, d->Image)) ||
+                    (what != SET_IMAGE && kind == NTI_REC_INF &&
+                     inst_eq(leaf, d->Inf))) {
+                    return 1;
+                }
+            }
+        }
+        at = end + 2;
+    }
+    return 0;
+}
+
+/* A set's key: there or not, and what its ImagePath holds; "" where that is
+ * absent or is no text. */
+static int set_key_read(const char *key, char *have, size_t cap)
+{
+    int there = key_there(key);
+
+    have[0] = '\0';
+    if (there == NTI_PRESENT) {
+        HKEY k;
+        DWORD type = 0;
+        DWORD n = (DWORD)cap;
+        LONG e = RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_QUERY_VALUE,
+                               &k);
+
+        if (e == ERROR_SUCCESS) {
+            e = RegQueryValueExA(k, "ImagePath", NULL, &type, (LPBYTE)have,
+                                 &n);
+            RegCloseKey(k);
+        }
+        if (e != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) ||
+            !inst_reg_terminate(have, n, (unsigned long)cap)) {
+            have[0] = '\0';
+        }
+        if (e != ERROR_SUCCESS && !absent_err(e)) {
+            there = NTI_UNREAD;
+        }
+    }
+    return there;
+}
+
+/* A key that stays keeps its image, however it names the file: the image's
+ * entries leave the record, so that no uninstall takes it away. have is its
+ * ImagePath. */
+static void set_image_keep(const NTW_DEF *d, const char *have)
+{
+    const char *leaf = strrchr(have, '\\');
+    char path[NTI_PATH];
+
+    if (have[0] != '\0' && !inst_eq(leaf != NULL ? leaf + 1 : have,
+                                    d->Image)) {
+        return;
+    }
+    while (set_entry(recText, d, path, sizeof(path), SET_IMAGE)) {
+        inst_nt_rec_text_drop(recText, path);
+    }
+}
+
+/* The sets' boxes: a switch or the page, else the row of the registered
+ * folder's record (this run's folder where none is registered), else
+ * ticked. 1, or 0 refused. */
+static int sets_plan(const NTW_RUN *r, NTW_PLAN *p)
+{
+    char dir[MAX_PATH + 1];
+    char prev[MAX_PATH + 1];
+    char path[NTI_PATH];
+    char *text = NULL;
+    unsigned long n = 0;
+    int carry;
+    int boot = key_there(NTI_BOOT_KEY) != NTI_ABSENT;
+    int s;
+
+    install_dir(r, dir, sizeof(dir), prev, sizeof(prev), &carry);
+    if (join(path, sizeof(path), prev[0] != '\0' ? prev : dir,
+             NTI_REC_NAME) && file_state(path) == NTI_PRESENT) {
+        text = (char *)file_read(path, &n);
+    }
+    if (text != NULL && inst_nt_rec_whole(text, (size_t)n) < 0) {
+        free(text);             /* plan_make refuses it with its own words */
+        text = NULL;
+    }
+    for (s = 0; s < INST_SETS; s++) {
+        NTI_DRV *d = p->D[NTW_SETS + s];
+        char key[NTI_PATH];
+        int kind;
+        unsigned long size;
+        char sha[65];
+        int off = 0;
+
+        /* A key the registered folder's record does not name was taken away
+         * since, or never ours, and no registered folder, or one without
+         * its record, proves nothing: an older record of the folder this
+         * run goes back to does not make the key ours again. An install
+         * registers its folder before it writes a key. */
+        p->KeyGone[s] = inst_nt_drv_key(ntwDefs[NTW_SETS + s].Name, key,
+                                        sizeof(key)) &&
+                        (prev[0] == '\0' || text == NULL ||
+                         !inst_nt_rec_text_find(text, key, &kind, &size, sha));
+        if (text != NULL &&
+            inst_nt_set_key(inst_set_off_name(s), path, sizeof(path))) {
+            off = inst_nt_rec_text_find(text, path, &kind, &size, sha) &&
+                  kind == NTI_REC_SET;
+        }
+        p->Set[s] = r->Sets[s] != 0 ? r->Sets[s] == 2 : !off;
+        if (s == INST_SET_STOR && boot && d != NULL) {
+            p->StorHeld = 1;
+            p->Set[s] = 1;
+            if (r->Sets[s] == 1) {
+                free(text);
+                reject("The USB storage driver cannot be left out: this "
+                    "Windows was installed from the RDC USB driver disk and "
+                    "may start through it. Nothing has been changed.\n");
+                return 0;
+            }
+        }
+        p->In[NTW_SETS + s] = p->In[NTW_SETS + s] && p->Set[s];
+    }
+    free(text);
+    return 1;
+}
+
+/* The choice in the record this run saves first, and what is to go. */
+static int sets_record(NTW_PLAN *p)
+{
+    static const unsigned char one[4] = { 1, 0, 0, 0 };
+    char path[NTI_PATH];
+    char have[NTI_PATH];
+    char want[NTI_PATH];
+    int s;
+
+    for (s = 0; s < INST_SETS; s++) {
+        const NTW_DEF *def = &ntwDefs[NTW_SETS + s];
+        int there = NTI_ABSENT;
+
+        if (!inst_nt_drv_key(def->Name, path, sizeof(path)) ||
+            !inst_nt_image_path(def->Image, want, sizeof(want))) {
+            return 0;
+        }
+        if (!p->Set[s]) {
+            there = set_key_read(path, have, sizeof(have));
+        }
+        /* A left-out set's key that stays (set_out) is in no record this
+         * run saves, nor is its image, so that an uninstall after a stop
+         * leaves another's driver whole as well. */
+        if (p->KeyGone[s] ||
+            (there == NTI_PRESENT && have[0] != '\0' &&
+             !inst_eq(have, want))) {
+            inst_nt_rec_text_drop(recText, path);
+            if (there != NTI_ABSENT) {
+                set_image_keep(def, have);
+            }
+        }
+        if (p->D[NTW_SETS + s] == NULL) {
+            continue;
+        }
+        if (!inst_nt_set_key(inst_set_off_name(s), path, sizeof(path))) {
+            return 0;
+        }
+        inst_nt_rec_text_drop(recText, path);
+        if (!p->Set[s] &&
+            !inst_nt_rec_set_add(recText, sizeof(recText), path, REG_DWORD,
+                                 sizeof(one), one)) {
+            reject("The install's record cannot hold another entry. Nothing "
+                "has been changed.\n");
+            return 0;
+        }
+        p->SetOut[s] = !p->Set[s] &&
+                       set_entry(recText, &ntwDefs[NTW_SETS + s], path,
+                                 sizeof(path), SET_ANY);
+    }
+    return 1;
+}
+
 static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
 {
     int carryDir = 0;
@@ -1645,7 +1860,7 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
     if (r->NoThunderbolt && !r->TbNet) {
         p->In[2] = 0;
     }
-    if (!net_plan(r, p)) {
+    if (!sets_plan(r, p) || !net_plan(r, p)) {
         return 0;
     }
     if (p->AudioSet == NTI_PRESENT) {
@@ -1836,6 +2051,9 @@ static int plan_make(const NTW_RUN *r, NTW_PLAN *p)
             return 0;
         }
         logl("ntinst: %d entries carried from the earlier record(s)\n", c);
+        if (!sets_record(p)) {
+            return 0;
+        }
     }
     if (!audio_owned(p)) {
         return 0;
@@ -1974,6 +2192,20 @@ static void plan_say(const NTW_PLAN *p, int held)
         say("  [%c] Class: USB audio and MIDI (/audio or /noaudio)\n",
             p->Audio ? 'x' : ' ');
     }
+    for (i = 0; i < INST_SETS; i++) {
+        if (p->D[NTW_SETS + i] == NULL) {
+            continue;
+        }
+        say("  [%c] %s (%s)\n", p->Set[i] ? 'x' : ' ', inst_set_label(i),
+            inst_set_switches(i));
+        if (i == INST_SET_STOR && p->StorHeld) {
+            say("      Always installed here: this Windows was installed from "
+                "the RDC USB driver disk and may start through it.\n");
+        }
+        if (p->SetOut[i]) {
+            say("      %s\n", inst_set_away(i));
+        }
+    }
     say("\nThe plan:\n");
     for (i = 0; i < NTW_DEFS; i++) {
         const NTI_DRV *d = p->D[i];
@@ -1994,11 +2226,17 @@ static void plan_say(const NTW_PLAN *p, int held)
                 ntwDefs[i].PciType == NTI_T_XHCI ? "xhci" : "ehci");
             continue;
         }
-        if (held && !p->In[i] && (i == 2 || i == 5)) {
+        if (held && !p->In[i] && i == 2) {
             say("  %s: unticked: left out\n", d->Image);
             continue;
         }
         if (!p->In[i] && i >= NTW_AUDIO_FIRST) {
+            continue;
+        }
+        if (!p->In[i] && i >= NTW_SETS && i < NTW_SETS + INST_SETS) {
+            say("  %s: %s\n", d->Image, p->SetOut[i - NTW_SETS] ?
+                "taken away: its key, its file and its INF" :
+                "unticked: left out");
             continue;
         }
         if (!p->In[i]) {
@@ -2465,6 +2703,82 @@ static int gb_out(NTW_RUN *r, const NTW_PLAN *p, const NTW_DEF *def)
     }
     rec_drop(key);
     return rec_save();
+}
+
+/* A set the user left out that an earlier run installed (design record 0057,
+ * section 19): the key, for serial then the COM number table, so that the
+ * host takes no driver whose file is going; then every file and INF of it
+ * that the record names. A key that is not this project's any more stays,
+ * and leaves the record; a recorded one without an image is an install that
+ * stopped. Each entry goes from the record with its file, so
+ * what is left is taken up by the next run. 1 done. */
+static int set_out(NTW_RUN *r, const NTW_PLAN *p, int set)
+{
+    const NTW_DEF *def = &ntwDefs[NTW_SETS + set];
+    char key[NTI_PATH];
+    char want[NTI_PATH];
+    char path[NTI_PATH];
+    char have[NTI_PATH];
+    int kind;
+    unsigned long size;
+    char sha[65];
+    int there;
+    int guard;
+
+    if (!inst_nt_drv_key(def->Name, key, sizeof(key)) ||
+        !inst_nt_image_path(def->Image, want, sizeof(want))) {
+        return 0;
+    }
+    there = set_key_read(key, have, sizeof(have));
+    if (there == NTI_UNREAD) {
+        say("HKLM\\%s: could not be read.\n", key);
+        return 0;
+    }
+    if (there == NTI_PRESENT &&
+        (!rec_find(key, &kind, &size, sha) ||
+         (have[0] != '\0' && !inst_eq(have, want)))) {
+        say("HKLM\\%s: not removed, it is not this project's or has changed "
+            "since the install.\n", key);
+        set_image_keep(def, have);
+    } else if (there == NTI_PRESENT || rec_find(key, &kind, &size, sha)) {
+        if (there == NTI_PRESENT) {
+            r->Changed = 1;
+            r->HostChanged = 1;
+            if (!key_delete_tree(HKEY_LOCAL_MACHINE, key)) {
+                say("HKLM\\%s: could not be removed.\n", key);
+                return 0;
+            }
+            say("HKLM\\%s: removed.\n", key);
+        }
+        /* After the key, so that a driver that stays keeps its numbers; by
+         * the key's entry, so that a stopped run is finished. */
+        if (set == INST_SET_SER && key_there(NTW_SERIAL_PORTS) != NTI_ABSENT) {
+            r->Changed = 1;
+            r->HostChanged = 1;
+            if (!key_delete_tree(HKEY_LOCAL_MACHINE, NTW_SERIAL_PORTS)) {
+                say("HKLM\\%s: could not be removed.\n", NTW_SERIAL_PORTS);
+                return 0;
+            }
+        }
+    }
+    rec_drop(key);
+    if (!rec_save()) {
+        return 0;
+    }
+    /* One entry goes with each turn; the record's size bounds them. */
+    for (guard = 0; guard < NTW_REC_CAP &&
+                    set_entry(recText, def, path, sizeof(path), SET_FILES);
+         guard++) {
+        if (!gb_file(r, path)) {
+            return 0;
+        }
+        rec_drop(path);
+        if (!rec_save()) {
+            return 0;
+        }
+    }
+    (void)p;
+    return 1;
 }
 
 /* ConnectMultiplePorts set to 1 under one class driver's Parameters key
@@ -3339,6 +3653,13 @@ static int run_install(NTW_RUN *r, NTW_PLAN *p, int held)
             failed = 1;
         }
     }
+    for (i = 0; i < INST_SETS && !failed; i++) {
+        if (p->SetOut[i] && !set_out(r, p, i)) {
+            say("%s: could not be taken away whole; run Setup again.\n",
+                ntwDefs[NTW_SETS + i].Image);
+            failed = 1;
+        }
+    }
     /* Task 19.4: the machine-wide /set values, after the drivers' keys and
      * before the record's last save. An ordinary update re-applies the
      * recorded ones; /defaults clears them instead, so a later update does
@@ -3433,6 +3754,7 @@ typedef struct _NTW_REMOVE {
     int Any;
     int Boot;
     int AudioHeld;
+    int RowsOnly;           /* nothing but the rows of drivers left out */
 } NTW_REMOVE;
 
 struct _NTW_PREPARED {
@@ -3722,6 +4044,14 @@ static int uninstall_read(const NTW_RUN *r, NTW_REMOVE *p)
     }
     /* A reserved set row can be the only remaining uninstall work. */
     any |= inst_nt_host_prior(recText) != 0;
+    /* So can the row of a driver left out, after an install stopped early. */
+    for (i = 0; !any && i < INST_SETS; i++) {
+        if (set_recorded(un, count, inst_set_off_name(i))) {
+            say("  the record of an install that did not finish: removed\n");
+            p->RowsOnly = 1;
+            any = 1;
+        }
+    }
     if (!any) {
         say(fallback ? "  no entries found for removal\n" :
                        "  nothing of this package is installed\n");
@@ -3776,6 +4106,7 @@ static int uninstall_apply(NTW_RUN *r, const NTW_REMOVE *p)
     if (!network_uninstall_allowed(r, 0)) {
         return INST_EXIT_REFUSED;
     }
+    r->Changed |= p->RowsOnly;
     /* The keys first, so that the host takes nothing more at its next
      * start; then the setting values; then the files. */
     /* Record 0097: the sound entries HOSTCTL made are taken back while the
@@ -4042,6 +4373,12 @@ int inst_ntw_prepare(NTW_RUN *r, const NTW_FRONT *f, NTW_PREPARED **held,
     choices->On[NTW_C_AUDIO] = p->Install->Audio;
     choices->Offered[NTW_C_NET] = p->Install->Net.Enabled;
     choices->On[NTW_C_NET] = p->Install->Net.Value != 0;
+    for (i = 0; i < INST_SETS; i++) {
+        choices->Offered[NTW_C_SETS + i] =
+            p->Install->D[NTW_SETS + i] != NULL &&
+            !(i == INST_SET_STOR && p->Install->StorHeld);
+        choices->On[NTW_C_SETS + i] = p->Install->Set[i];
+    }
     return -1;
 }
 

@@ -34,18 +34,25 @@ enum {
 struct _RDCU_LK {
     KSPIN_LOCK Lock;
     KIRQL OldIrql;
+    ULONG Ordinal;
+    ULONG SearchStart;
+    BOOLEAN Stopping;
+#if defined(NDIS30_MINIPORT)
+    KEVENT Wake;
+    PVOID Thread;
+    /* Worker only until its end: code of the image may still run then. */
+    BOOLEAN ImageBusy;
+#else
     WORK_QUEUE_ITEM Work;
     KTIMER Timer;
     KDPC Dpc;
     KEVENT Stopped;
-    ULONG Ordinal;
     ULONG WaitMs;
-    ULONG SearchStart;
-    BOOLEAN Stopping;
     BOOLEAN Idle;
     BOOLEAN Abandoned;
     /* Initialize's wait: the work runs on the critical queue meanwhile. */
     BOOLEAN Critical;
+#endif
 
     /* The worker alone owns the reference and invokes the table. The
      * lock publishes the snapshot and protects the service request. */
@@ -102,13 +109,13 @@ static NTSTATUS NTAPI lkIrpDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 }
 
 /* PASSIVE_LEVEL. Caller holds no lock. */
-static NTSTATUS lkAsk(PDEVICE_OBJECT device, PFILE_OBJECT file,
-                      XHCI_CM_NET_INTERFACE *table)
+static NTSTATUS lkAsk(RDCU_LK *lk, PDEVICE_OBJECT device, PFILE_OBJECT file)
 {
     PIRP irp;
     PIO_STACK_LOCATION next;
     KEVENT done;
     NTSTATUS status;
+    XHCI_CM_NET_INTERFACE *table = &lk->Table;
 
     RtlZeroMemory(table, sizeof(*table));
     table->Header.Size = sizeof(*table);
@@ -134,6 +141,12 @@ static NTSTATUS lkAsk(PDEVICE_OBJECT device, PFILE_OBJECT file,
     next->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
     status = IoCallDriver(device, irp);
     if (status == STATUS_PENDING) {
+#if defined(NDIS30_MINIPORT)
+        /* rdcucm answers in its dispatch routine. A driver between that
+         * answers later runs lkIrpDone on a thread of its own, which can be
+         * inside it for as long as it likes after the event. */
+        lk->ImageBusy = TRUE;
+#endif
         (void)KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
     }
     status = irp->IoStatus.Status;
@@ -142,14 +155,16 @@ static NTSTATUS lkAsk(PDEVICE_OBJECT device, PFILE_OBJECT file,
 }
 
 /* PASSIVE_LEVEL. Caller holds no lock. */
-static NTSTATUS lkFind(ULONG ordinal, PFILE_OBJECT *file,
-                       XHCI_CM_NET_INTERFACE *table)
+static NTSTATUS lkFind(RDCU_LK *lk)
 {
     static const WCHAR prefix[] = L"\\DosDevices\\RdcuCmNet";
     WCHAR nameBuffer[sizeof(prefix) / sizeof(prefix[0]) + 10];
     WCHAR digits[10];
     ULONG length = sizeof(prefix) / sizeof(prefix[0]) - 1;
     ULONG count = 0;
+    ULONG ordinal = lk->Ordinal;
+    PFILE_OBJECT *file = &lk->File;
+    XHCI_CM_NET_INTERFACE *table = &lk->Table;
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     NTSTATUS status;
@@ -174,7 +189,7 @@ static NTSTATUS lkFind(ULONG ordinal, PFILE_OBJECT *file,
     if (!NT_SUCCESS(status)) {
         return status;
     }
-    status = lkAsk(device, *file, table);
+    status = lkAsk(lk, device, *file);
     if (!NT_SUCCESS(status) || table->Header.InterfaceDereference == NULL ||
         table->Header.Version != XHCI_CM_NET_VERSION ||
         table->Header.Size < sizeof(*table) ||
@@ -289,7 +304,7 @@ static void lkDiscover(RDCU_LK *lk)
 {
     XHCI_CM_NET_INFO info;
 
-    if (!NT_SUCCESS(lkFind(lk->Ordinal, &lk->File, &lk->Table))) {
+    if (!NT_SUCCESS(lkFind(lk))) {
         return;
     }
     info.Size = sizeof(info);
@@ -305,6 +320,124 @@ static void lkDiscover(RDCU_LK *lk)
     }
     lkUnlock(lk);
 }
+
+#if defined(NDIS30_MINIPORT)
+/* PASSIVE_LEVEL. Caller holds no lock; no DPC of the adapter is queued or
+ * can be queued. One of them may still be on its way out of the image on
+ * another processor, after its last access to the adapter. This thread runs
+ * on each processor in turn: a processor runs no thread before its DPC has
+ * returned. The last affinity stays, as the thread ends next. FALSE when a
+ * processor could not be visited. */
+static BOOLEAN lkDpcsReturned(VOID)
+{
+    KAFFINITY affinity;
+    LONG processor;
+
+    for (processor = 0; processor < (LONG)*KeNumberProcessors; ++processor) {
+        affinity = (KAFFINITY)1 << processor;
+        if (!NT_SUCCESS(ZwSetInformationThread(NtCurrentThread(), ThreadAffinityMask,
+                                               &affinity, sizeof(affinity)))) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* PASSIVE_LEVEL. Caller holds no lock. A look a second, as the work item's
+ * timer gives; RdcuNtLookupJoin wakes it at once. */
+static VOID lkThread(PVOID context)
+{
+    RDCU_LK *lk = context;
+    LARGE_INTEGER due;
+    BOOLEAN stopping;
+
+    for (;;) {
+        lkLock(lk);
+        stopping = lk->Stopping;
+        lkUnlock(lk);
+        if (stopping) {
+            break;
+        }
+        if (lk->File != NULL) {
+            lkPollTable(lk);
+        } else {
+            lkProcessService(lk);
+            lkDiscover(lk);
+        }
+        due.QuadPart = -10000000L;
+        (void)KeWaitForSingleObject(&lk->Wake, Executive, KernelMode, FALSE, &due);
+    }
+    lkCloseService(lk);
+    lkRelease(lk);
+    if (!lkDpcsReturned()) {
+        lk->ImageBusy = TRUE;
+    }
+    (void)PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* PASSIVE_LEVEL. Caller holds no lock. The miniport's search, without a
+ * deadline; RdcuNtLookupJoin ends it. */
+RDCU_U32 RdcuNtLookupStart(RDCU_U32 ordinal, RDCU_LK **out)
+{
+    RDCU_LK *lk = ExAllocatePool(NonPagedPool, sizeof(*lk));
+    HANDLE thread;
+    LARGE_INTEGER due;
+
+    *out = NULL;
+    if (lk == NULL) {
+        return RDCU_NC_RESOURCES;
+    }
+    RtlZeroMemory(lk, sizeof(*lk));
+    lk->Ordinal = ordinal;
+    KeInitializeSpinLock(&lk->Lock);
+    KeInitializeEvent(&lk->Wake, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(PsCreateSystemThread(&thread, SYNCHRONIZE, NULL, NULL, NULL,
+                                         lkThread, lk))) {
+        ExFreePool(lk);
+        return RDCU_NC_RESOURCES;
+    }
+    /* The thread's end can be waited for only through its object, so it is
+     * asked for until it is had (rdcucm's cmThrReference does the same). */
+    while (!NT_SUCCESS(ObReferenceObjectByHandle(thread, SYNCHRONIZE, NULL,
+                                                 KernelMode, &lk->Thread, NULL))) {
+        due.QuadPart = -100000L;
+        (void)KeDelayExecutionThread(KernelMode, FALSE, &due);
+    }
+    (void)ZwClose(thread);
+    *out = lk;
+    return RDCU_NC_OK;
+}
+
+/* PASSIVE_LEVEL after service rundown. No locks held. NDIS unloads the
+ * miniport's image after Halt or a failed Initialize, so this returns only
+ * when the worker has ended: a thread object is signaled once its thread
+ * has left the image for good. FALSE when other code of the image may still
+ * run: the caller then keeps the image. */
+BOOLEAN RdcuNtLookupJoin(RDCU_LK *lk)
+{
+    LARGE_INTEGER due;
+    BOOLEAN left;
+
+    lkLock(lk);
+    lk->Stopping = TRUE;
+    lk->Ready = FALSE;
+    lkUnlock(lk);
+    KeSetEvent(&lk->Wake, IO_NO_INCREMENT, FALSE);
+    due.QuadPart = -20000000L;
+    if (KeWaitForSingleObject(lk->Thread, Executive, KernelMode, FALSE, &due) !=
+        STATUS_SUCCESS) {
+        DbgPrint("rdcunet: lookup rundown timed out; waiting for worker\n");
+        (void)KeWaitForSingleObject(lk->Thread, Executive, KernelMode, FALSE, NULL);
+    }
+    ObDereferenceObject(lk->Thread);
+    left = (BOOLEAN)!lk->ImageBusy;
+    ExFreePool(lk);
+    return left;
+}
+#else
+/* The NT 3.1 full MAC's: a work item and its timer. NT 3.1 does not
+ * export ZwSetInformationThread, and that MAC runs from a copy that stays in
+ * memory. */
 
 /* DISPATCH_LEVEL. Caller holds no lock. This timer never touches the table. */
 static VOID lkTimer(PKDPC dpc, PVOID context, PVOID arg1, PVOID arg2)
@@ -410,6 +543,38 @@ RDCU_U32 RdcuLkOpen(RDCU_U32 ordinal, RDCU_U32 waitSeconds, RDCU_LK **out)
     return RdcuNtLookupOpen(ordinal, waitSeconds, FALSE, out);
 }
 
+/* PASSIVE_LEVEL after service rundown. No locks held across the wait. The
+ * NT 3.1 MAC's: its worker can be left running in its resident copy, and
+ * the image stays when an adapter or lookup has retired. */
+void RdcuLkClose(RDCU_LK *lk)
+{
+    BOOLEAN idle;
+    LARGE_INTEGER due;
+
+    lkLock(lk);
+    lk->Stopping = TRUE;
+    lk->Ready = FALSE;
+    idle = lk->Idle;
+    lkUnlock(lk);
+    if (!idle) {
+        /* Let the armed one-shot dispatch its last worker. This also
+         * covers a DPC that has already been removed from the timer queue. */
+        due.QuadPart = -20000000L;
+        (void)KeWaitForSingleObject(&lk->Stopped, Executive, KernelMode, FALSE, &due);
+
+        lkLock(lk);
+        idle = lk->Idle;
+        if (!idle) {
+            lk->Abandoned = TRUE;
+        }
+        lkUnlock(lk);
+    }
+    if (idle) {
+        ExFreePool(lk);
+    }
+}
+#endif
+
 /* <= DISPATCH_LEVEL. Caller holds no lookup lock. */
 RDCU_U32 RdcuLkReady(const RDCU_LK *lk, XHCI_CM_NET_INTERFACE *table)
 {
@@ -487,58 +652,3 @@ long RdcuNtLookupLastOpen(RDCU_LK *lk)
     return result;
 }
 #endif
-
-/* PASSIVE_LEVEL after service rundown. No locks held across the wait.
- * Only the NT 3.1 MAC can leave a worker running in its resident copy. */
-static void lkStop(RDCU_LK *lk, BOOLEAN residentImage)
-{
-    BOOLEAN idle;
-    LARGE_INTEGER due;
-
-    lkLock(lk);
-    lk->Stopping = TRUE;
-    lk->Ready = FALSE;
-    idle = lk->Idle;
-    lkUnlock(lk);
-    if (!idle) {
-        /* Let the armed one-shot dispatch its last worker. This also
-         * covers a DPC that has already been removed from the timer queue. */
-        due.QuadPart = -20000000L;
-        (void)KeWaitForSingleObject(&lk->Stopped, Executive, KernelMode, FALSE, &due);
-
-        lkLock(lk);
-        idle = lk->Idle;
-        if (!idle && residentImage) {
-            lk->Abandoned = TRUE;
-        }
-        lkUnlock(lk);
-        if (!idle && !residentImage) {
-            DbgPrint("rdcunet: lookup rundown timed out; waiting for worker\n");
-            (void)KeWaitForSingleObject(&lk->Stopped, Executive, KernelMode, FALSE, NULL);
-            /* Stopped is signaled under Lock. Join that final unlock before
-             * freeing the event and spin lock in the lookup allocation. */
-            lkLock(lk);
-            lkUnlock(lk);
-            idle = TRUE;
-        }
-    }
-    if (idle) {
-        ExFreePool(lk);
-    }
-}
-
-/* PASSIVE_LEVEL after service rundown. No locks held. The NT 3.1 MAC keeps
- * its relocated image resident when an adapter or lookup has retired. */
-void RdcuLkClose(RDCU_LK *lk)
-{
-    lkStop(lk, TRUE);
-}
-
-/* PASSIVE_LEVEL after service rundown. No locks held. NDIS may unload the
- * complete teardown after Halt or failed Initialize. The join protects
- * lookup storage. The miniport's driver reference protects the image
- * through the worker's return. */
-void RdcuNtLookupJoin(RDCU_LK *lk)
-{
-    lkStop(lk, FALSE);
-}

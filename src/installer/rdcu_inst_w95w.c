@@ -74,6 +74,36 @@ static const char *const mscInfName[2] = { "rdcumscw.inf", "rdcumsiw.inf" };
 static const char *const mscImgName = "rdcumsc.sys";
 static const char *const mscPdrName = "rdcumsio.pdr";
 static int mscThere;            /* the storage set carried                */
+/* The class driver sets with a box (design record 0057, section 19): the
+ * plan's choice, and the page's, -1 not changed. */
+static int setOn[INST_SETS] = { 1, 1, 1 };
+static int setPick[INST_SETS] = { -1, -1, -1 };
+/* The files of a set as the record names them, the storage unit INF's
+ * earlier name with them. */
+static const char *const setFiles[INST_SETS][5] = {
+    { "rdcumscw.inf", "rdcumsiw.inf", "rdcumsio.inf", "rdcumsc.sys",
+      "rdcumsio.pdr" },
+    { "rdcuserw.inf", "rdcuser.sys", "rdcusrpd.vxd", NULL, NULL },
+    { "rdcuprnw.inf", "rdcuprn.sys", "rdcuprmn.dll", NULL, NULL }
+};
+
+static int set_there(int set)
+{
+    return set == INST_SET_STOR ? mscThere : clsInfThere[set];
+}
+
+/* A set left out is one that the package does not carry. */
+static int set_in(int set)
+{
+    return set_there(set) && setOn[set];
+}
+
+/* clsInfName[0] is the HID minidriver, which has no box; [1] and [2] are
+ * INST_SET_SER and INST_SET_PRN. */
+static int cls_in(int i)
+{
+    return i == 0 ? clsInfThere[0] : set_in(i);
+}
 
 #define W95_AUDIO_IMAGES 2
 #define W95_AUDIO_FILES  4
@@ -99,6 +129,12 @@ static int first[STK_TYPES];
 static int planned;
 static STK_BOX cmBox;
 static int cmInclude;
+/* The window's boxes over the command line's switches (inst_w95_choose). */
+static INST_W95_OPS pageOps;
+static INST_OPTS pageOpts;
+static const INST_OPTS *givenOpts;
+static int firstOn[W95_CHOICES];    /* as the first plan had them */
+static int cmPick = -1;             /* the page's Thunderbolt box, -1 not changed */
 static int cmThere;
 static int netThere;
 static INST_TBNET nativeNet;
@@ -191,6 +227,16 @@ void inst_w95_start(const INST_W95_OPS *o)
 {
     ops = o;
     unPlanHeld = 0;
+    givenOpts = NULL;
+    cmPick = -1;
+    {
+        int s;
+
+        for (s = 0; s < INST_SETS; s++) {
+            setOn[s] = 1;
+            setPick[s] = -1;
+        }
+    }
 }
 
 /* ---- small reads --------------------------------------------------------------- */
@@ -988,6 +1034,14 @@ static int record_full(void)
  * companion install also needs the xHCI INF (question 1873). */
 static int w95_skip_xhci_inf(void)
 {
+    int i;
+
+    /* One updated under the unticked box needs the INF and its record. */
+    for (i = 0; i < nCtl; i++) {
+        if (ctls[i].Ctrl.Type == STK_T_XHCI && ctls[i].Install) {
+            return 0;
+        }
+    }
     return (first[STK_T_UHCI] || first[STK_T_OHCI] || first[STK_T_EHCI]) &&
            !first[STK_T_XHCI];
 }
@@ -1033,7 +1087,7 @@ static int package_sums(int skipXhci, int serialStage, int hidStage)
      * uninstall takes away the copies SETUPX makes of them (design record
      * 0071); a part not carried adds nothing. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i] || (i == 1 && !serialStage) ||
+        if (!cls_in(i) || (i == 1 && !serialStage) ||
             (i == 0 && !hidStage)) {
             continue;
         }
@@ -1057,14 +1111,14 @@ static int package_sums(int skipXhci, int serialStage, int hidStage)
          !inst_w95_rec_sum(&rec, serialPortName, hash))) {
         return 0;
     }
-    if (clsInfThere[2]) {
+    if (cls_in(2)) {
         if (!file_hash(prnMonSrc, hash, NULL) ||
             !inst_w95_rec_sum(&rec, "rdcuprmn.dll", hash)) return 0;
     }
     /* The storage set's files, by their bytes too (design record 0071), so
      * that the uninstall takes away the INFs' copies, the image and the
      * port driver file. */
-    if (mscThere) {
+    if (set_in(INST_SET_STOR)) {
         for (i = 0; i < 2; i++) {
             if (!file_hash(mscInfSrc[i], hash, NULL)) {
                 say("%s could not be read. Setup stopped.\n", mscInfSrc[i]);
@@ -1483,8 +1537,8 @@ static int class_file_owed(const char *source, const char *path)
            !file_hash(source, want, NULL) || _stricmp(have, want) != 0;
 }
 
-/* A serial set left out or left partial by an earlier run, as with an
- * earlier rdc-winwdm, is work for this one where a controller of this
+/* A serial set left out or left partial by an earlier run, as by an
+ * earlier release with rdc-winwdm 1.5, is work for this one where a controller of this
  * project's is installed. */
 static int serial_owed(void)
 {
@@ -1494,7 +1548,7 @@ static int serial_owed(void)
 
     for (i = 0; i < nCtl && ctls[i].Ctrl.Owner != STK_O_OURS; i++) {
     }
-    if (i == nCtl || !clsInfThere[1] || !ops->SerialHost) {
+    if (i == nCtl || !cls_in(1)) {
         return 0;
     }
     src[0] = clsInfSrc[1];
@@ -1688,6 +1742,103 @@ static int hid_probe(char *path, char *package, int quiet)
     return hid_kept(path, hash, package, quiet);
 }
 
+static int prn_key(int *driver);
+
+/* 1 the port monitor's file alone is left, beside a registration that is
+ * another's: no work, it and its sum stay for the uninstall
+ * (inst_prnmon_plan). A copy a stopped run left beside it is work, and so
+ * is one that cannot be read: the removal says so. */
+static int prn_left_alone(void)
+{
+    static const char *const temps[] = { ".RD~", ".RD$" };
+    char path[W95_PATH];
+    char hash[65];
+    int driver;
+    int i;
+
+    if (prn_key(&driver) != 1 || driver != 0) {
+        return 0;
+    }
+    sum_path("rdcuprmn.dll", path, sizeof(path));
+    for (i = 0; i < 2; i++) {
+        strcpy(strrchr(path, '.'), temps[i]);
+        if (file_state(path) != 0 && (!file_hash(path, hash, NULL) ||
+            inst_w95_rec_ours_as(&rec, "rdcuprmn.dll", hash))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* 1 the record still names a file of the set, or the printer monitor. */
+static int set_recorded(int set)
+{
+    int i;
+
+    for (i = 0; i < 5 && setFiles[set][i] != NULL; i++) {
+        if (sum_recorded(setFiles[set][i]) &&
+            (_stricmp(setFiles[set][i], "rdcuprmn.dll") != 0 ||
+             !prn_left_alone())) {
+            return 1;
+        }
+    }
+    return set == INST_SET_PRN && rec.Printer;
+}
+
+/* 1 what is left of the printer set is the port monitor's file: its devices
+ * went in an earlier run, and one that is there now is not this package's. */
+static int prn_monitor_left(void)
+{
+    int i;
+
+    for (i = 0; i < 5 && setFiles[INST_SET_PRN][i] != NULL; i++) {
+        if (_stricmp(setFiles[INST_SET_PRN][i], "rdcuprmn.dll") != 0 &&
+            sum_recorded(setFiles[INST_SET_PRN][i])) {
+            return 0;
+        }
+    }
+    return !rec.Printer;
+}
+
+/* The boxes as the page, the switches and the record have them, in that
+ * order; ticked where none says anything. */
+static void sets_choose(int recorded)
+{
+    int s;
+
+    for (s = 0; s < INST_SETS; s++) {
+        int v = setPick[s] >= 0 ? setPick[s] : inst_set_switch(ops->Opts, s);
+
+        setOn[s] = v >= 0 ? v : !(recorded &&
+                   inst_w95_rec_has_set(&rec, inst_set_off_name(s)));
+    }
+}
+
+/* A set to take away, or its choice changed since the record: work for this
+ * run where this package is installed. rec holds the record. */
+static int sets_owed(void)
+{
+    int ours = 0;
+    int s;
+    int i;
+
+    if (!rec.Whole) {
+        return 0;
+    }
+    for (i = 0; i < nCtl; i++) {
+        ours |= ctls[i].Ctrl.Owner == STK_O_OURS;
+    }
+    for (s = 0; s < INST_SETS; s++) {
+        int off = inst_w95_rec_has_set(&rec, inst_set_off_name(s));
+
+        if (set_there(s) && (setOn[s] ? ours && off :
+                             (ours && !off) || set_recorded(s))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* USB HID left out, left partial or left to repair by an earlier run is
  * work for this one, as serial_owed's set is. A stand-in this run could not
  * use is not. */
@@ -1780,7 +1931,7 @@ static int nothing_to_do(void)
 {
     return planned == 0 && !audioSelected && !gbAny &&
            !retired_net_recorded() && !nativeNet.Value && !nativeNet.Write &&
-           !cm_stage_only() && !serial_owed() && !hid_owed() &&
+           !cm_stage_only() && !serial_owed() && !hid_owed() && !sets_owed() &&
            pfwMode != INST_VSD_SELECTED && pfwMode != INST_VSD_DESELECTED &&
            !ops->Opts->NoTbNet;
 }
@@ -1805,9 +1956,23 @@ static void pfw_plan(void)
 
 static void no_work(void)
 {
+    if (ops->Window) {
+        say(W95_NO_WORK "\n");
+        return;
+    }
     say("No controller is to be installed: nothing is changed. (The "
         "controller switches\n/uhci, /ohci, /ehci and /xhci tick a "
         "box.)\n");
+}
+
+static int page_has_box(void)
+{
+    int offered[W95_CHOICES];
+    int on[W95_CHOICES];
+
+    inst_w95_boxes(offered, on);
+    return offered[W95_C_OLD] || offered[W95_C_XHCI] || offered[W95_C_TB] ||
+           offered[W95_C_AUDIO];
 }
 
 int inst_w95_plan_out(void)
@@ -1827,6 +1992,9 @@ int inst_w95_plan_out(void)
     cmInclude = inst_tb_box_default(cmThere, cmBox.Count != 0,
                                     o->Thunderbolt || o->TbNet,
                                     cmBox.Other != 0, cmBox.Ours != 0);
+    if (cmPick >= 0) {
+        cmInclude = cmThere && cmPick;
+    }
     planned += inst_w95_cm_plan(ctls, nCtl, cmInclude, &cmBox);
     /* The give-back (design record 0061, section 6.1; questions 1467, 1469,
      * 1471 and 1477): asked by an untick switch alone; a controller not
@@ -1862,7 +2030,9 @@ int inst_w95_plan_out(void)
          * lines): taken up where no controller of its INF's types is this
          * project's, installed in this run, or not read. The record read
          * here renames nothing; the run reads it again. */
-        if (record_read(0) > 0) {
+        i = record_read(0) > 0;
+        sets_choose(i);
+        if (i) {
             for (i = 0; i < 2; i++) {
                 if (rec.Pending[i] && !gbInf[i] &&
                     inst_w95_gb_inf_resume(ctls, nCtl, i == 0 ? STK_T_XHCI :
@@ -1931,7 +2101,7 @@ int inst_w95_plan_out(void)
         }
     }
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (clsInfThere[i] && (i != 1 || ops->SerialHost)) {
+        if (cls_in(i)) {
             if (i == 0) {
                 char path[W95_PATH];
                 char package[65];
@@ -1948,21 +2118,27 @@ int inst_w95_plan_out(void)
                 winDir, winDir);
         }
     }
-    if (clsInfThere[1]) {
-        if (ops->SerialHost) {
-            say("%s: put in %s\\SYSTEM\n", serialPortName, winDir);
-        } else {
-            say(INST_SERIAL_WINWDM);
-        }
+    if (cls_in(1)) {
+        say("%s: put in %s\\SYSTEM\n", serialPortName, winDir);
     }
-    if (clsInfThere[2]) {
+    if (cls_in(2)) {
         say("rdcuprmn.dll: put in %s\\SYSTEM and register USB Printer Port (RDC)\n", winDir);
     }
-    if (mscThere) {
+    if (set_in(INST_SET_STOR)) {
         say("The storage set %s and %s: put in %s\\INF\\OTHER; %s in "
             "%s\\SYSTEM32\\DRIVERS; %s in %s\\SYSTEM\\IOSUBSYS\n",
             mscInfName[0], mscInfName[1], winDir, mscImgName, winDir,
             mscPdrName, winDir);
+    }
+    for (i = 0; i < INST_SETS; i++) {
+        if (!set_there(i)) {
+            continue;
+        }
+        say("  [%c] %s (%s)\n", setOn[i] ? 'x' : ' ', inst_set_label(i),
+            inst_set_switches(i));
+        if (!setOn[i] && set_recorded(i)) {
+            say("      %s\n", inst_set_away(i));
+        }
     }
     if (audioAvailable) {
         say("  [%c] Class: USB audio and MIDI (/audio or /noaudio)\n",
@@ -1987,10 +2163,11 @@ int inst_w95_plan_out(void)
     }
     pfwMailbox = net_plan95(-1, &nativeNet);
     pfwMode = pfw_mode95(pfwMailbox);
-    if ((o->TbNet || o->List || o->Yes) && !net_pfw_required(pfwMailbox)) {
+    if ((o->TbNet || o->List || o->Yes || ops->Window) &&
+        !net_pfw_required(pfwMailbox)) {
         return INST_EXIT_REFUSED;
     }
-    if ((o->List || o->Yes || o->Thunderbolt) && o->Pfw &&
+    if ((o->List || o->Yes || o->Thunderbolt || givenOpts != NULL) && o->Pfw &&
         pfwMode != INST_VSD_SELECTED) {
         reject("RDCUPFW is part of the Thunderbolt / USB4 support.\n");
         return INST_EXIT_REFUSED;
@@ -2004,11 +2181,12 @@ int inst_w95_plan_out(void)
         say("(/list: nothing will be changed.)\n");
         return INST_EXIT_DONE;
     }
-    if (planned == 0 && !audioSelected &&
+    /* The window's first plan goes on where its page has a box to tick. */
+    if (planned == 0 && !audioSelected && !(ops->Window && page_has_box()) &&
         !(audioAvailable && !o->Yes && !o->NoAudio) &&
         !gbAny && !retired_net_recorded() && !nativeNet.Value &&
         !nativeNet.Write && !cm_stage_only() && !(cmThere && cmBox.Count) &&
-        !serial_owed() && !hid_owed() &&
+        !serial_owed() && !hid_owed() && !sets_owed() &&
         pfwMode == INST_VSD_INACTIVE && !o->Pfw && !o->NoTbNet) {
         no_work();
         return INST_EXIT_DONE;
@@ -2021,6 +2199,85 @@ void inst_w95_plan_choices(int *tb, int *audio, int *net)
     *tb = cmInclude;
     *audio = audioSelected;
     *net = nativeNet.Value != 0;
+}
+
+void inst_w95_boxes(int offered[W95_CHOICES], int on[W95_CHOICES])
+{
+    int t;
+
+    offered[W95_C_OLD] = 0;
+    on[W95_C_OLD] = 0;
+    for (t = 0; t < STK_TYPES; t++) {
+        if (t != STK_T_XHCI && box[t].State != STK_B_NONE) {
+            offered[W95_C_OLD] = 1;
+            on[W95_C_OLD] |= first[t] != 0;
+        }
+    }
+    offered[W95_C_XHCI] = box[STK_T_XHCI].State != STK_B_NONE;
+    on[W95_C_XHCI] = first[STK_T_XHCI] != 0;
+    offered[W95_C_TB] = cmThere != 0;
+    on[W95_C_TB] = cmInclude != 0;
+    offered[W95_C_AUDIO] = audioAvailable != 0;
+    on[W95_C_AUDIO] = audioSelected != 0;
+    for (t = 0; t < INST_SETS; t++) {
+        offered[W95_C_SETS + t] = set_there(t) != 0;
+        on[W95_C_SETS + t] = set_in(t) != 0;
+    }
+}
+
+int inst_w95_choose(const int on[W95_CHOICES])
+{
+    int offered[W95_CHOICES];
+    int now[W95_CHOICES];
+    int changed[W95_CHOICES];
+    int t;
+    int i;
+
+    if (!ops->Window || ops->Opts->Uninstall) {
+        return INST_EXIT_REFUSED;
+    }
+    inst_w95_boxes(offered, now);
+    if (givenOpts == NULL) {
+        givenOpts = ops->Opts;
+        memcpy(firstOn, now, sizeof(firstOn));
+        pageOps = *ops;
+        pageOps.Opts = &pageOpts;
+        ops = &pageOps;
+    }
+    for (i = 0; i < W95_CHOICES; i++) {
+        changed[i] = offered[i] && (on[i] != 0) != firstOn[i];
+    }
+    pageOpts = *givenOpts;
+    for (t = 0; t < STK_TYPES; t++) {
+        i = t == STK_T_XHCI ? W95_C_XHCI : W95_C_OLD;
+        if (changed[i]) {
+            pageOpts.StkTick[t] = on[i] != 0;
+            pageOpts.StkUntick[t] = on[i] == 0;
+        }
+    }
+    cmPick = -1;
+    if (changed[W95_C_TB]) {
+        cmPick = on[W95_C_TB] != 0;
+        pageOpts.Thunderbolt = cmPick;
+        if (!cmPick) {
+            pageOpts.TbNet = 0;
+        }
+    }
+    audioSelected = firstOn[W95_C_AUDIO];
+    if (changed[W95_C_AUDIO]) {
+        audioSelected = on[W95_C_AUDIO] != 0;
+        pageOpts.Audio = audioSelected;
+        pageOpts.NoAudio = !audioSelected;
+    }
+    for (t = 0; t < INST_SETS; t++) {
+        setPick[t] = changed[W95_C_SETS + t] ? on[W95_C_SETS + t] != 0 : -1;
+    }
+    i = inst_w95_plan_out();
+    if (i < 0 && nothing_to_do()) {
+        no_work();
+        return INST_EXIT_DONE;
+    }
+    return i;
 }
 
 static int audio_ask(void)
@@ -3062,6 +3319,10 @@ static int set_defaults_clear(void)
     while (i < rec.SetCount) {
         const char *name = rec.SetName[i];
 
+        if (inst_set_off_any(name)) {
+            i++;                /* a choice, no value */
+            continue;
+        }
         if (inst_eq(name, RETIRED_NET_VALUE)) {
             int mode;
             int mw;
@@ -3839,6 +4100,112 @@ static int hid_install(char *path, int *failed, int *steps)
     return 0;
 }
 
+/* A set the user left out that an earlier run installed (design record 0057,
+ * section 19): its devices, the printer monitor's registration, then its
+ * INFs with SETUPX's copies of them and its images, each while it holds
+ * recorded bytes. What stays keeps its sums, so that the next run takes it
+ * up. */
+static void set_remove(int set, int *failed, int *steps, int *restart)
+{
+    static const char *const infDirs[] = { "INF\\OTHER", "INF" };
+    static const char *const temps[] = { ".RD~", ".RD$" };
+    char dir[W95_PATH];
+    char temp[16];
+    int prn = 0;
+    int v;
+    int i;
+    int k;
+
+    say("%s: taken away ...\n", inst_set_label(set));
+    if (set == INST_SET_PRN) {
+        prn = prn_plan();
+        if (prn & (INST_PM_STOP | INST_PM_HELD)) {
+            say("  USB Printer Port (RDC) is in use or cannot be read: the "
+                "printer driver is kept. Run Setup again later.\n");
+            (*steps)++;
+            return;
+        }
+    }
+    v = set == INST_SET_PRN && prn_monitor_left() ? 1 :
+        ops->RemoveDevices(set, restart);
+    if (v <= 0) {
+        say("  Not every device could be removed: its files are kept. "
+            "Restart Windows, then run Setup again.\n");
+        (*steps)++;
+        return;
+    }
+    if (set == INST_SET_PRN) {
+        prn = prn_unregister();
+        if (prn & (INST_PM_STOP | INST_PM_HELD)) {
+            say("  USB Printer Port (RDC) could not be removed: the printer "
+                "driver is kept. Run Setup again later.\n");
+            (*steps)++;
+            return;
+        }
+        if (prn & INST_PM_KEEP) {
+            say("  USB Printer Port (RDC) or rdcuprmn.dll is not this "
+                "package's: left.\n");
+        }
+        rec.Printer = 0;
+    }
+    for (i = 0; i < 5 && setFiles[set][i] != NULL; i++) {
+        const char *name = setFiles[set][i];
+        const char *dot = strrchr(name, '.');
+        char *cut;
+
+        if (!sum_recorded(name)) {
+            continue;
+        }
+        if (_stricmp(dot, ".inf") == 0) {
+            for (k = 0; k < 2; k++) {
+                join(dir, sizeof(dir), winDir, infDirs[k]);
+                remove_copies(dir, "*.INF", 0, failed, steps, name);
+            }
+        }
+        sum_path(name, dir, sizeof(dir));
+        cut = strrchr(dir, '\\');
+        if (cut == NULL) {
+            continue;
+        }
+        *cut = '\0';
+        /* A port monitor that stays keeps its file; what a stopped run left
+         * beside it goes. */
+        if (_stricmp(dot, ".inf") != 0 &&
+            (!(prn & INST_PM_KEEP) || _stricmp(name, "rdcuprmn.dll") != 0)) {
+            remove_copies(dir, name, 0, failed, steps, name);
+        }
+        for (k = 0; k < 2; k++) {
+            inst_copy(temp, name, sizeof(temp));
+            strcpy(strrchr(temp, '.'), temps[k]);
+            remove_copies(dir, temp, 0, failed, steps, name);
+        }
+    }
+    *restart = 1;
+}
+
+/* Windows does not ask again for a device that it keeps an entry for
+ * without a driver, so the entries of devices this set serves go. In every
+ * run that installs it, so that the run after a failed one does it too. A failure
+ * is said and leaves the install as it is. */
+static void set_clear_refused(int set, int *steps, int *restart)
+{
+    const char *inf = set == INST_SET_STOR ? mscInfSrc[0] :
+                      clsInfSrc[set == INST_SET_SER ? 1 : 2];
+    int n = ops->ClearRefused(inf, restart);
+
+    if (n > 0) {
+        say("  %s: Windows looks for the driver of %d USB device%s again "
+            "after the restart.\n", inst_set_label(set), n,
+            n == 1 ? "" : "s");
+        *restart = 1;
+    } else if (n < 0) {
+        say("  %s: a USB device plugged in before may stay without its "
+            "driver. If so, remove it in Device Manager and restart.\n",
+            inst_set_label(set));
+        (*steps)++;
+    }
+}
+
 int inst_w95_run(void)
 {
     char dir[W95_PATH];
@@ -3849,10 +4216,7 @@ int inst_w95_run(void)
     int failed = 0;
     int restart = 0;
     int serialReplace = 0;
-    /* With an earlier rdc-winwdm the new driver would give no COM port: the
-     * serial files an earlier install left stay as they are (design record
-     * 0280). */
-    int serialStage = clsInfThere[1] && ops->SerialHost;
+    int serialStage = cls_in(1);
     int serialSkipped = 0;
     int hidStage;
     char hidPath[W95_PATH];
@@ -3860,6 +4224,7 @@ int inst_w95_run(void)
     int verdict;
     int allOk = 1;
     int newHub = 0;     /* a USB controller installed that was not ours */
+    int whole;          /* what stays is in place */
     int i;
     int k;
     DWORD size;
@@ -3867,7 +4232,8 @@ int inst_w95_run(void)
     nInfNew = 0;
     /* What an earlier install recorded is kept: its controllers, and its
      * files' hashes until this run's replace them name by name. */
-    if (record_read(1) < 0) {
+    recState = record_read(1);
+    if (recState < 0) {
         say("The record of an earlier install, %s\\%s, could not be read: "
             "nothing is changed.\nRun the uninstall first, which finds what "
             "was installed by its names.\n", winDir, W95_REC_NAME);
@@ -3888,11 +4254,24 @@ int inst_w95_run(void)
             serialSkipped = 1;
         }
     }
-    if (clsInfThere[2] && !prn_owned()) {
+    if (cls_in(2) && !prn_owned()) {
         say("The printer monitor is unowned or unreadable: nothing is changed.\n");
         return INST_EXIT_REFUSED;
     }
-    if (clsInfThere[2]) rec.Printer = 1;
+    if (cls_in(2)) rec.Printer = 1;
+    /* The choice goes into the record with this run's files and before
+     * anything is taken away. */
+    for (i = 0; i < INST_SETS; i++) {
+        if (!set_there(i)) {
+            continue;
+        }
+        if (setOn[i]) {
+            inst_w95_rec_unset(&rec, inst_set_off_name(i));
+        } else if (!inst_w95_rec_set(&rec, inst_set_off_name(i))) {
+            record_full();
+            return INST_EXIT_REFUSED;
+        }
+    }
     rec.InfCount = 0;
     /* A give-back left pending by an earlier run whose INF this run
      * installs again: the INF is needed, the mark goes. */
@@ -3978,7 +4357,7 @@ int inst_w95_run(void)
      * controllers', so that a device's devnode is matched from them when
      * it appears. */
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i] || (i == 1 && !serialStage) ||
+        if (!cls_in(i) || (i == 1 && !serialStage) ||
             (i == 0 && !hidStage)) {
             continue;
         }
@@ -4000,7 +4379,7 @@ int inst_w95_run(void)
      * drivers', so that a unit's child devnode is matched from rdcumsiw.inf
      * when it appears. */
     for (i = 0; i < 2; i++) {
-        if (!mscThere) {
+        if (!set_in(INST_SET_STOR)) {
             break;
         }
         join(to, sizeof(to), dir, mscInfName[i]);
@@ -4059,7 +4438,7 @@ int inst_w95_run(void)
     join(dir, sizeof(dir), dir, "DRIVERS");
     CreateDirectoryA(dir, NULL);
     for (i = 0; i < (int)(sizeof(clsInfName) / sizeof(clsInfName[0])); i++) {
-        if (!clsInfThere[i] || (i == 0 && !hidStage)) {
+        if (!cls_in(i) || (i == 0 && !hidStage)) {
             continue;
         }
         if (i == 1) {
@@ -4079,7 +4458,7 @@ int inst_w95_run(void)
             failed++;
         }
     }
-    if (clsInfThere[2]) {
+    if (cls_in(2)) {
         const W95_INF_NEW *nw = inf_new("rdcuprnw.inf");
         char hash[65];
         char pkgHash[65];
@@ -4097,7 +4476,7 @@ int inst_w95_run(void)
             failed++;
         }
     }
-    if (mscThere) {
+    if (set_in(INST_SET_STOR)) {
         join(to, sizeof(to), dir, mscImgName);
         if (put_file(mscImgSrc, to)) {
             say("%s: put in %s\n", mscImgName, dir);
@@ -4284,6 +4663,27 @@ int inst_w95_run(void)
             restart |= code == INST_EXIT_RESTART;
             steps += code == INST_EXIT_STEPS;
         }
+    }
+    /* serialSkipped is not counted: another maker's port driver keeps this
+     * package's serial driver out for good, and is no reason to keep a set
+     * the user takes away. */
+    whole = !failed && !steps && allOk;
+    for (i = 0; i < INST_SETS && whole; i++) {
+        if (set_in(i) && (i != INST_SET_SER || serialStage)) {
+            set_clear_refused(i, &steps, &restart);
+        }
+    }
+    /* The sets left out, once what stays is in place. */
+    for (i = 0; i < INST_SETS; i++) {
+        if (!set_there(i) || setOn[i] || !set_recorded(i)) {
+            continue;
+        }
+        if (!whole) {
+            say("%s: kept for now, because this run did not finish. Run "
+                "Setup again.\n", inst_set_label(i));
+            continue;
+        }
+        set_remove(i, &failed, &steps, &restart);
     }
     {
         int code = gb_run(failed, restart, steps + serialSkipped, allOk);
@@ -4535,6 +4935,9 @@ static int uninstall_plan(int take)
         say("  usbd.sys, where its version resource is this project's\n");
     }
     for (i = 0; i < rec.SetCount; i++) {
+        if (inst_set_off_any(rec.SetName[i])) {
+            continue;
+        }
         say("  the saved setting %s (HKLM\\%s)\n", rec.SetName[i],
             INST_MW_KEY);
     }
@@ -4607,7 +5010,7 @@ int inst_w95_uninstall(void)
     }
     /* A by-name run can read sums from the media without an install record. */
     if (!byName && (sum_recorded(serialPortName) || sum_recorded(clsInfName[1]))) {
-        verdict = ops->RemoveSerialPorts(&restart);
+        verdict = ops->RemoveDevices(INST_SET_SER, &restart);
         if (verdict <= 0) {
             return inst_exit_code(0, verdict == 0, restart, verdict < 0);
         }

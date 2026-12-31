@@ -1193,6 +1193,15 @@ def main():
         failed = True
     if not args.dry_run:
         audit_warnings(log)
+    maker = args.logs / "check-maker.log"
+    if run_logged([sys.executable, "-I", "-B", SCRIPTS / "check-maker.py", "--exempt", SCRIPTS / "maker/exempt.allow",
+                   root / "out/dl/base/release"], root, maker, env):
+        # No ZIP stays of a download that names no maker somewhere.
+        (root / "out/dl/rdcu-release.zip").unlink(missing_ok=True)
+        if not args.dry_run:
+            raise ValueError(f"check-maker failed, see {maker}")
+        print(f"check-maker failed, see {maker}", flush=True)
+        failed = True
     if failed:
         raise ValueError("One or more build or packaging steps failed")
 

@@ -36,6 +36,7 @@
 #include "xhci_stage.h"
 #include "rdcu_verpk.h"
 #include "rdculvl.h"
+#include "rdcumap.h"
 /* The start-failure record's builder (design record 0261). */
 #define RDCU_SFR_BUILDER
 #include "rdcu_sfr.h"
@@ -6513,10 +6514,13 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
         return status;
     }
 
-    hc->BarVa = MmMapIoSpace(hc->BarTranslated, hc->BarLength, MmNonCached);
-    if (hc->BarVa == NULL) {
+    status = RdcuMapWindow(hc->BarTranslated, hc->BarLength, &hc->BarVa);
+    if (!NT_SUCCESS(status)) {
         hc->SfrStep = RDCU_SFR_STEP_MAP;
-#if defined(_M_IX86)
+        /* Not at the address asked for, which nothing has touched yet. */
+        if (status == STATUS_DEVICE_CONFIGURATION_ERROR) {
+            hc->SfrDetail = RDCU_SFR_AT_BAR_HIGH;
+        }
         if (RdcuPlatIsNt()) {
             ext->Signature = XHCI_EXTENSION_SIGNATURE;
             ext->TrailingSignature = XHCI_EXTENSION_TRAILING;
@@ -6528,10 +6532,9 @@ static NTSTATUS hcdStartBody(PHCD_CONTROLLER hc, PIRP irp)
                 HcdLogFlush(hc, XHCI_LOG_REASON_FAILURE, 1);
             }
         }
-#endif
         hcdBmeEarlyNotes(hc);
         hcdRelease(hc);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return status;
     }
 
     hcdReadEventRing(hc);
@@ -7120,8 +7123,10 @@ VOID HcdCtlSfrRecord(PHCD_CONTROLLER hc, NTSTATUS status)
     if (res && hc->HaveMemory) {
         in.BarLow = hc->BarRaw.LowPart;
         in.BarHigh = (ULONG)hc->BarRaw.HighPart;
+        /* The address refused: on NT the translated one, which is mapped;
+         * under VMM the high one. */
         if (in.Step == RDCU_SFR_STEP_MAP && in.Detail == RDCU_SFR_AT_BAR_HIGH &&
-            hc->BarTranslated.HighPart != 0) {
+            (hc->BarTranslated.HighPart != 0 || !RdcuPlatIsVmm())) {
             in.BarLow = hc->BarTranslated.LowPart;
             in.BarHigh = (ULONG)hc->BarTranslated.HighPart;
         }

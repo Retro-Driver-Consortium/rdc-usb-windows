@@ -2197,10 +2197,14 @@ LINK_LIB_IGNORE_FLAG= $(LINK_LIB_IGNORE_FLAG),4222,4333
                 record(out, meta, signed, downloads, out / "record.log")
             self.assertFalse((out / "record").exists())
             stray.unlink()
-        with patch.dict(record.__globals__, git=Mock(), assert_checkout=Mock(), assert_no_ignored_sources=Mock()):
+        tree = "040000 tree " + "c" * 40 + "\tsrc\n040000 tree " + "d" * 40 + "\tscripts"
+        with patch.dict(record.__globals__, git=Mock(return_value=tree), assert_checkout=Mock(), assert_no_ignored_sources=Mock()):
             with patch.object(subprocess, "run", side_effect=fixture_git):
                 record(out, meta, signed, downloads, out / "record.log")
         section = (out / "record/release-section.md").read_text(encoding="ascii")
+        # A squash keeps the trees; the cut's own commit does not reach main.
+        self.assertIn(f"the Git trees `src` `{'c' * 40}`, `scripts` `{'d' * 40}`.", section)
+        self.assertNotIn(meta["commit"], section.replace("is pinned at `" + "a" * 40, ""))
         for name in PACK["downloads"]("0.1.9.0"):
             asset = downloads / name
             self.assertIn(f"| `{name}` | {asset.stat().st_size} | `{sha256(asset.read_bytes()).hexdigest()}` |",

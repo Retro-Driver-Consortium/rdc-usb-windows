@@ -2291,6 +2291,13 @@ static void atom_release(const char *name)
     uasNoncePresent = 0;
 }
 static int fn_front_begin(const FNCTX *c);
+static int fn_front_by_windows(void);
+static int fn_front_paths(char path[2][INST_PATH_CHARS]);
+static int fn_front_installed_9x(const char *win, const char *inf);
+static int fn_front_inf_owned_9x(const char *text);
+static int stor_inf_paths(int i, char *to, char *old);
+static int stor_infs_drop(void);
+static int stor_infs_forget(void);
 static int pdr_install_real_row(const INST_PDR *p);
 static int pdr_install_row(const INST_PDR *p)
 {
@@ -2350,7 +2357,7 @@ static int fn_front_paths(char published[2][INST_PATH_CHARS])
     inst_copy(published[1], "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys", INST_PATH_CHARS);
     return 1;
 }
-static int fn_flush(const char *p) { (void)p; return txFixture || releaseFixture || frontLocked; }
+static int fn_flush(const char *p) { (void)p; return txFixture || releaseFixture || frontLocked || lateFixture; }
 static int fn_withdraw_storage(const FNCTX *c);
 static int fn_record(int row, const char *phase, const char *n, FNCTX *c);
 static int fn_carried(int row);
@@ -2497,10 +2504,17 @@ static const char *rebindSys, *imageLiveInf[2];
 static int rebindRow, rebindLostOwner;
 static int x98_place_9x(void) { return 0; }
 static int packageImageVersion;
+static int storageImageVersion;     /* the one in place; the package's is 3 */
 static int file_version(const char *p, INST_U32 *v)
 {
     if (!file_exists(p, NULL)) {
         return 0;
+    }
+    if (storageImageVersion && strrchr(p, '\\') != NULL &&
+        inst_eq(strrchr(p, '\\') + 1, "rdcumsc.sys")) {
+        memset(v, 0, 4 * sizeof(*v));
+        v[1] = inst_starts(p, "C:\\WIN\\") ? storageImageVersion : 3;
+        return 1;
     }
     if (packageImageVersion && inst_eq(p, "C:\\PKG\\98-me\\rdcuxhci.sys")) {
         return inst_ver_parse(XHCIINST_VERSION, v);
@@ -2690,27 +2704,20 @@ static int ntw_ask(int kind, const char *text, int retry, int defaultYes,
     (void)kind; (void)text; (void)retry; (void)defaultYes; (void)answer; (void)cap;
     return 0;
 }
+static int wwdmFound = 1;
 int inst_wwdm_check(int kind, char *msg, size_t mcap, char *log, size_t lcap)
 {
-    (void)kind; (void)msg; (void)mcap; (void)log; (void)lcap;
-    return WWDM_FOUND;
+    (void)kind;
+    inst_copy(log, "", lcap);
+    if (wwdmFound) return WWDM_FOUND;
+    inst_copy(msg, "no rdc-winwdm", mcap);
+    return WWDM_NO_KEY;
 }
-static int serialHost95;
-int inst_wwdm_serial_95(char *text, size_t cap)
+static const char *wwdmVersion95 = "1.7";   /* NULL: not read */
+int inst_wwdm_version_95(char *text, size_t cap)
 {
-    inst_copy(text, serialHost95 ? "1.6" : "1.5", cap);
-    return serialHost95;
-}
-int inst_wwdm_system(int nt, unsigned long major, unsigned long minor,
-                     unsigned long build)
-{
-    (void)nt; (void)major; (void)minor; (void)build;
-    return 0;
-}
-void inst_wwdm_system_line(int id, char *out, size_t cap)
-{
-    (void)id;
-    if (cap) out[0] = '\0';
+    inst_copy(text, wwdmVersion95 != NULL ? wwdmVersion95 : "", cap);
+    return inst_wwdm_version_from(text, WWDM_95_MAJOR, WWDM_95_MINOR);
 }
 int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f)
 {
@@ -4331,6 +4338,7 @@ static int waiting(int kind, DWORD elapsed, DWORD bound, const char *what)
 static int confirm(const char *what) { (void)what; return 1; }
 static int w95_helper_ready(void) { return 1; }
 static int w95_helper_stopped(void) { return 0; }
+static int w95_clear_refused(const char *inf, int *restart) { (void)inf; (void)restart; return 0; }
 static int w95_helper_job(int job, const char *id, const char *desc,
                           const char *inf, const char *classId, int force,
                           int nocopy, char *detail, size_t cap)
@@ -5111,7 +5119,7 @@ static void reset(int nt)
     holdRefused = unjGateFixture = unjIntentDrops = unjCheckpoints = unjCheckpointFails = 0;
     cddbFixture = uasServiceOpens = otherServiceOpens = svcGoneCount = trayCleanupCalls = 0;
     flat_select(0);
-    uasLateReady = lateIndexCalls = lateIndexFail = lateFixture = 0;
+    uasLateReady = lateIndexCalls = lateIndexFail = lateFixture = storInfRestored = storageImageVersion = 0;
     lateIndexParent = lateKept = lateRollbackIndexFailed = staleOtherImage = 0;
     upgBegun = upgUas = upgNeedsDriver = 0;
     lockedInf = NULL;
@@ -5475,7 +5483,7 @@ static void test_nusb_override(void)
     nusbRes.Outcome = NUSB_UNKNOWN;
     fnServed[INST_FN_STORAGE] = -1;
     CHECK(fn_read() && inst_eng_stor_state(&offered, &tick, line, sizeof(line)) ==
-          INST_STOR_BOX && offered && !tick && strstr(line, "incomplete or mixed") &&
+          INST_STOR_BOX && offered && !tick && strstr(line, "Setup cannot tell") &&
           !stor_will_install(), "mixed storage still reports the finding and does not stage");
     inst_eng_stor_comp_note(line, sizeof(line));
     CHECK(strstr(line, "NUSB") == NULL, "unattributed mixed storage does not name NUSB");
@@ -8706,7 +8714,12 @@ static void test_serial_port_file(void)
     static const char media[] = "C:\\RDC\\USBDRV\\98-ME\\rdcusrpd.vxd";
     static const char source[] = "C:\\PKG\\USBDRV\\serial\\98-me\\rdcusrpd.vxd";
     static const char *const owned[] = { FN_SERIAL_PORT_SHA256, FN_SERIAL_PORT_PREVIOUS_SHA256,
-                                         FN_SERIAL_PORT_0200_SHA256, FN_SERIAL_PORT_0210_SHA256 };
+                                         FN_SERIAL_PORT_0200_SHA256, FN_SERIAL_PORT_0210_SHA256,
+                                         FN_SERIAL_PORT_0220_SHA256 };
+    static const struct { const char *Inf; const char *Port; } kits[] = {
+#include "serial_kits.h"
+        { NULL, NULL }
+    };
     char what[80];
     int i;
 
@@ -8752,6 +8765,13 @@ static void test_serial_port_file(void)
           inst_eq(FN_SERIAL_INF_0210_SHA256,
                   "405e02179bd133c358434dc2bc0add42c6637bf425b3dfcfab884ea225ab801a"),
           "release 0.2.1.0's digests, as its MANIFEST has them");
+    for (i = 0; kits[i].Inf != NULL; ++i) {
+        CHECK(serial_inf_shipped(kits[i].Inf), "a released kit's serial INF is recognized");
+        reset(0);
+        fx_add(path, kits[i].Port);
+        CHECK(serial_port_file_9x("C:\\WIN", 0) && file_state(path) == 0,
+              "uninstall deletes a released kit's serial VxD");
+    }
     CHECK(serial_inf_shipped(FN_SERIAL_INF_SHA256) && serial_inf_shipped(FN_SERIAL_INF_PREVIOUS_SHA256) &&
           serial_inf_shipped(FN_SERIAL_INF_0200_SHA256) && serial_inf_shipped(FN_SERIAL_INF_0210_SHA256) &&
           !serial_inf_shipped(oldHash),
@@ -10630,6 +10650,40 @@ static void test_have_disk_recovery(void)
           "Windows 10 and 11 keep their inbox UAS driver");
 }
 
+/* Issue 0133: the serial INF of a release before 0.2.0.0 is replaced. */
+static void test_have_disk_serial_older(void)
+{
+    static const char rel[] = "USBDRV\\serial\\98-me\\rdcuser9.inf";
+    static const char source[] = "C:\\PKG\\USBDRV\\serial\\98-me\\rdcuser9.inf";
+    static const char dest[] = "C:\\RDC\\USBDRV\\serial\\98-me\\rdcuser9.inf";
+    static const char older[] =
+        "b86b4cd003751bfdf4b225e4ca1305377a0468817cff7f54f96174bfaca386d6";
+    char rows[200], actual[65];
+    int listed;
+
+    for (listed = 2; listed >= 0; listed--) {
+        reset(0);
+        pkgFam = INST_FAM_9X;
+        strcpy(root, "C:\\PKG");
+        strcpy(pkgDir, "C:\\PKG\\98-me");
+        flatCopyFixture = 1;
+        release_text(source, "the new INF", FN_SERIAL_INF_SHA256);
+        release_text(dest, "the older INF", older);
+        if (listed == 2) {
+            sprintf(rows, "%s|%s\r\nEND\r\n", rel, older);
+            release_text("C:\\RDC\\RDCUHD.LST", rows, newHash);
+        } else if (listed == 0) {
+            release_text(dest, "a file of the user's", newHash);
+        }
+        CHECK(have_disk_copy() == (listed != 0) && other_hash(dest, actual) == 1 &&
+              inst_eq(actual, listed ? FN_SERIAL_INF_SHA256 : newHash),
+              listed == 2 ? "an update replaces release 0.1.9.0's serial INF" :
+              listed == 1 ? "an INF that a failed update left is replaced" :
+                            "a serial INF of no release stays and stops the copy");
+        flatCopyFixture = 0;
+    }
+}
+
 static void test_offer_journal(void)
 {
     static char rows[] = "#TAG 12345678\r\nUSBDRV\\retired\\98-me\\retired.inf\r\nEND\r\n";
@@ -11168,11 +11222,8 @@ static void test_w95_window(void)
         w95PlanCode = mode == PLAN_REFUSAL ? INST_EXIT_REFUSED :
                       mode == NO_WORK ? INST_EXIT_DONE : -1;
         w95StopRead = mode == CANCEL_READ;
-        serialHost95 = mode & 1;
         CHECK(w95_begin() < 0 && inst_eng_w95_window() && w95Ops.Window &&
               !runGuard, "Windows 95 window begin hands off to the read job");
-        CHECK(w95Ops.SerialHost == serialHost95,
-              "the route knows whether rdc-winwdm serves USB serial ports");
         if (mode == READ_REFUSAL || mode == CANCEL_READ) {
             CHECK(inst_eng_read() == INST_EXIT_REFUSED && !runGuard,
                   "read refusal or Cancel during read releases the guard");
@@ -11222,6 +11273,65 @@ static void test_w95_window(void)
           !w95Ops.Window && w95Ops.Waiting == NULL,
           "the Windows 95 console route never activates window handling");
     w95Route = 0;
+}
+
+/* Design record 0054, section 9: install and update on Windows 95 need
+ * rdc-winwdm 1.7; an uninstall does not, and NT has no such rule. */
+static void test_w95_winwdm_version(void)
+{
+    static const struct { const char *v; int window, un, list, go; const char *says; } row[] = {
+        { "1.5", 0, 0, 0, 0, "and version 1.5 is installed" },
+        { "1.6", 0, 0, 0, 0, "and version 1.6 is installed" },
+        { "1.6", 1, 0, 0, 0, "and version 1.6 is installed" },
+        { "1.6", 0, 0, 1, 0, "and version 1.6 is installed" },
+        { NULL,  0, 0, 0, 0, "could not be read" },
+        { "x",   0, 0, 0, 0, "could not be read" },
+        { "1.7", 0, 0, 0, 1, NULL }, { "1.9", 0, 0, 0, 1, NULL },
+        { "1.10", 0, 0, 0, 1, NULL }, { "1.10", 1, 0, 0, 1, NULL },
+        { "1.5", 0, 1, 0, 1, NULL }, { "1.6", 0, 1, 0, 1, NULL },
+        { "1.6", 1, 1, 0, 1, NULL }, { NULL, 0, 1, 0, 1, NULL }
+    };
+    int i, before;
+
+    memset(&opts, 0, sizeof(opts));
+    for (i = 0; i < (int)(sizeof(row) / sizeof(row[0])); i++) {
+        wwdmVersion95 = row[i].v;
+        instWindow = row[i].window;
+        opts.Uninstall = row[i].un;
+        opts.List = row[i].list;
+        w95Route = 0;
+        flagChanged = 0;
+        output[0] = '\0';
+        if (row[i].go) {
+            CHECK(w95_begin() < 0 && w95Route && strstr(output, "or later, and") == NULL,
+                  "rdc-winwdm 1.7 or later, or an uninstall, goes on");
+        } else {
+            CHECK(w95_begin() == INST_EXIT_REFUSED && !w95Route && !runGuard && !flagChanged,
+                  "an earlier rdc-winwdm is refused before the route starts");
+            CHECK(strstr(output, row[i].says) != NULL &&
+                  strstr(output, "needs rdc-winwdm 1.7 or later") != NULL &&
+                  strstr(output, "Nothing has been changed.") != NULL,
+                  "the refusal names the version found and the version needed");
+        }
+    }
+    opts.List = opts.Uninstall = instWindow = 0;
+    wwdmVersion95 = "1.10";
+    wwdmFound = 0;
+    output[0] = '\0';
+    w95Route = 0;
+    CHECK(w95_begin() == INST_EXIT_REFUSED && !w95Route && strstr(output, "no rdc-winwdm") != NULL,
+          "no rdc-winwdm: the message that it is missing");
+    opts.Uninstall = 1;
+    CHECK(w95_begin() < 0 && w95Route, "an uninstall goes on without rdc-winwdm");
+    wwdmFound = 1;
+    memset(&opts, 0, sizeof(opts));
+    w95Route = 0;
+    wwdmVersion95 = "1.5";
+    before = ntwCalls;
+    CHECK(wwdm_gate(WWDM_SYS_NT4) == 0 && wwdm_gate(WWDM_SYS_NT3) == 0 && ntwCalls == before + 2,
+          "NT 3.x and 4.0 have no version rule");
+    run_guard_give();
+    wwdmVersion95 = "1.7";
 }
 
 static void test_audio_systems(void)
@@ -12961,13 +13071,14 @@ static void test_me_uas_untick(void)
         fx_add(bot, newHash);
         join(other, sizeof(other), otherInfDir, "other.inf");
         fx_add(other, newHash);
-        un9xCount = 3;
+        un9xCount = 4;
         uasDisk = 1;
         strcpy(uasNodes[0].Id, "USB\\VID_1\\1");
         strcpy(uasNodes[0].Service, "rdcuas");
         strcpy(uasNodes[1].Id, "RDCUUAS\\IosDisk\\1");
         strcpy(uasNodes[2].Id, "PCI\\VEN_1\\1");
         strcpy(uasNodes[2].Service, "rdcuxhci");
+        strcpy(uasNodes[3].Id, "RDCUMS\\GENDISK\\1");
         imageLocked = locked;
         fn_install_row(INST_FN_UAS);
         CHECK(!selectedPath[0] && !file_state(meCopy) &&
@@ -12984,7 +13095,8 @@ static void test_me_uas_untick(void)
             CHECK(!file_state(meSys) && !placedHash[0] && !pendingDelete[0],
                   "an idle owned image and its placement record are deleted immediately");
         }
-        CHECK(!uasDisk && un9xCount == 1 && inst_eq(uasNodes[0].Service, "rdcuxhci"),
+        CHECK(!uasDisk && un9xCount == 2 && inst_eq(uasNodes[0].Service, "rdcuxhci") &&
+              inst_stor_unit_id(uasNodes[1].Id),
               "ME withdraws only the stale UAS parent, unit and disk entries");
         CHECK(file_state(host) && file_state(bot) && file_state(other),
               "ME leaves the host, inbox BOT and unowned INF alone");
@@ -17288,6 +17400,215 @@ static void test_upgrade_removal(void)
     reset(0);
 }
 
+/* Issue 0126: an rdcumsc.sys Windows' device installer put in place is
+ * replaced where its INF, this project's, is there; another is kept. */
+static void test_storage_by_windows(void)
+{
+    static const char image[] = "C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys";
+    static const char form[] = "[Version]\r\nProvider=%s\r\n"
+        "DriverVer=12/24/2026,%s\r\n[RdcuMsc]\r\nCopyFiles=RdcuMsc.Copy\r\n"
+        "AddReg=RdcuMsc.AddReg\r\n[RdcuMsc.Copy]\r\nrdcumsc.sys\r\n"
+        "[RdcuMsc.AddReg]\r\nHKR,,NTMPDriver,,rdcumsc.sys\r\n";
+    char text[400], package[400];
+    int mode;
+
+    sprintf(package, form, "Retro Driver Consortium", "0.3.0.0");
+    for (mode = 0; mode < 5; mode++) {
+        reset(0);
+        storageFixture = txFixture = residentFixture = lateFixture = 1;
+        storageImageVersion = mode == 4 ? 4 : 2;
+        installDirStatus = ERROR_SUCCESS;
+        installDir = toolDir;
+        nusbHaveDriver = storChosen = storHere = 1;
+        fnChoice.Tick[INST_FN_STORAGE] = 1;
+        nusbRes.Outcome = NUSB_CLEAN;
+        fx_add("C:\\PKG\\rdcumsc.sys", newHash);
+        refresh_text("C:\\PKG\\rdcumsc.inf", package);
+        fx_add(image, oldHash);
+        if (mode != 2) {
+            sprintf(text, form, mode == 1 ? "Other" : "Retro Driver Consortium",
+                    mode == 3 ? "0.4.0.0" : "0.2.2.0");
+            refresh_text("C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsc.inf", text);
+        }
+        fn_install_row(INST_FN_STORAGE);
+        if (mode == 0) {
+            CHECK(storFrontDone && !flagFailed && selection[0] &&
+                  same_file(image, "C:\\PKG\\rdcumsc.sys"),
+                  "Windows' copy of this project's driver is replaced");
+        } else {
+            CHECK(!storFrontDone && flagFailed &&
+                  !same_file(image, "C:\\PKG\\rdcumsc.sys"),
+                  mode == 3 ? "a newer INF's driver is kept" :
+                  mode == 4 ? "a newer driver is kept" :
+                  "a file with no proof of its origin is kept");
+        }
+    }
+    reset(0);
+}
+
+/* Issue 0126: the copies Windows' device installer keeps of the storage
+ * driver's INFs follow the package once the driver itself is in place. */
+static void test_storage_infs(void)
+{
+    static const char *const other[2] = {
+        "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsc.inf",
+        "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsio.inf"
+    };
+    static const char *const undo[2] = {
+        "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsc.RDO",
+        "C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsio.RDO"
+    };
+    static const char form[] = "[Version]\r\nProvider=%s\r\n"
+        "DriverVer=12/30/2026,%s\r\n[A]\r\nHKR,,%s,,%s\r\n";
+    char text[2][256], old[2][256], alien[256];
+    int i, k;
+
+    for (i = 0; i < 2; i++) {
+        const char *value = i ? "PortDriver" : "NTMPDriver";
+        const char *file = i ? "RDCUMSIO.PDR" : "rdcumsc.sys";
+
+        sprintf(text[i], form, "Retro Driver Consortium", "0.3.0.0", value, file);
+        sprintf(old[i], form, "Retro Driver Consortium", "0.2.2.0", value, file);
+    }
+    sprintf(alien, form, "Other", "0.2.2.0", "NTMPDriver", "rdcumsc.sys");
+
+    for (k = 0; k < 5; k++) {
+        reset(0);
+        lateFixture = 1;
+        refresh_text("C:\\PKG\\rdcumsc.inf", text[0]);
+        refresh_text("C:\\PKG\\rdcumsio.inf", text[1]);
+        fx_add("C:\\PKG\\rdcumsc.sys", newHash);
+        fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys", newHash);
+        refresh_text("C:\\WIN\\INF\\rdcuasio.inf", "INF");
+        refresh_text("C:\\WIN\\SYSTEM\\IOSUBSYS\\rdcuasio.pdr", "PDR");
+        if (k > 0) {
+            refresh_text(other[0], k == 2 ? alien : k == 3 ? text[0] : old[0]);
+            refresh_text(other[1], k == 3 ? text[1] : old[1]);
+        }
+        if (k == 4) {
+            sprintf(alien, form, "Retro Driver Consortium", "0.4.0.0",
+                    "NTMPDriver", "rdcumsc.sys");
+            refresh_text(other[0], alien);
+        }
+        refresh_storage_infs_9x();
+        CHECK(!flagFailed && !flagSteps && !file_state(undo[0]) &&
+              !file_state(undo[1]), "storage INFs: nothing left over");
+        if (k == 0) {
+            CHECK(!file_state(other[0]) && !file_state(other[1]) && !flagChanged &&
+                  lateIndexCalls == 0, "no copy there: none is made");
+        } else if (k == 3) {
+            CHECK(!flagChanged && lateIndexCalls == 0, "current copies are kept");
+        } else {
+            CHECK(strcmp(fx_file(other[1])->bytes, text[1]) == 0 && flagChanged &&
+                  lateIndexCalls == 1, "the older unit INF is replaced and indexed");
+            CHECK(strcmp(fx_file(other[0])->bytes, k == 1 ? text[0] : alien) == 0,
+                  k == 1 ? "the older device INF is replaced" :
+                  k == 2 ? "another maker's INF is not touched" :
+                  "a newer INF is not touched");
+        }
+    }
+    /* An index that cannot be rebuilt puts the old ones back, as the next
+     * run does for one that ended there, and that run does it again. */
+    for (k = 0; k < 2; k++) {
+        reset(0);
+        lateFixture = 1;
+        refresh_text("C:\\PKG\\rdcumsc.inf", text[0]);
+        refresh_text("C:\\PKG\\rdcumsio.inf", text[1]);
+        fx_add("C:\\PKG\\rdcumsc.sys", newHash);
+        fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys", newHash);
+        refresh_text("C:\\WIN\\INF\\rdcuasio.inf", "INF");
+        refresh_text("C:\\WIN\\SYSTEM\\IOSUBSYS\\rdcuasio.pdr", "PDR");
+        refresh_text(other[0], k ? text[0] : old[0]);
+        refresh_text(other[1], k ? "[Ver" : old[1]);
+        if (k) {
+            refresh_text(undo[0], old[0]);
+            refresh_text(undo[1], old[1]);
+            CHECK(recover_storage_infs_9x(), "a run that ended early is undone");
+        } else {
+            lateIndexFail = 1;
+            refresh_storage_infs_9x();
+            CHECK(flagSteps && lateIndexCalls == 1, "a failed index is said");
+        }
+        /* The package's own INF is kept; its index is owed. */
+        CHECK(strcmp(fx_file(other[0])->bytes, k ? text[0] : old[0]) == 0 &&
+              strcmp(fx_file(other[1])->bytes, old[1]) == 0 &&
+              storInfRestored == k && file_state(undo[0]) && file_state(undo[1]),
+              "the earlier INFs are back, their backups kept");
+        flagSteps = 0;
+        refresh_storage_infs_9x();
+        CHECK(!flagSteps && strcmp(fx_file(other[0])->bytes, text[0]) == 0 &&
+              strcmp(fx_file(other[1])->bytes, text[1]) == 0 &&
+              !storInfRestored && !file_state(undo[0]) && !file_state(undo[1]),
+              "the next run refreshes them");
+    }
+    /* An earlier driver back in place keeps its INFs. */
+    reset(0);
+    lateFixture = 1;
+    fx_add("C:\\PKG\\rdcumsc.sys", newHash);
+    fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys", oldHash);
+    refresh_text("C:\\PKG\\rdcumsc.inf", text[0]);
+    refresh_text(other[0], old[0]);
+    refresh_storage_infs_9x();
+    CHECK(strcmp(fx_file(other[0])->bytes, old[0]) == 0 && !flagChanged,
+          "an undone driver update leaves the INFs");
+    /* Only an INF with a backup is put back; the other is not touched. */
+    reset(0);
+    lateFixture = 1;
+    refresh_text(other[0], "[Ver");
+    refresh_text(other[1], text[1]);
+    refresh_text(undo[0], old[0]);
+    refresh_text("C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsio.RDN", "[V");
+    CHECK(recover_storage_infs_9x() && storInfRestored &&
+          !file_state("C:\\WIN\\INF\\OTHER\\Retro Driver Consortiumrdcumsio.RDN") &&
+          strcmp(fx_file(other[0])->bytes, old[0]) == 0 &&
+          strcmp(fx_file(other[1])->bytes, text[1]) == 0,
+          "one INF is put back, the other kept");
+    /* A newer INF installed by hand since is not put back to the old one. */
+    reset(0);
+    lateFixture = 1;
+    refresh_text("C:\\PKG\\rdcumsc.inf", text[0]);
+    refresh_text(other[0], alien);
+    refresh_text(undo[0], old[0]);
+    CHECK(recover_storage_infs_9x() && storInfRestored &&
+          strcmp(fx_file(other[0])->bytes, alien) == 0,
+          "a newer INF is kept over a left backup");
+    refresh_text("C:\\PKG\\rdcumsio.inf", text[1]);
+    refresh_text(other[1], old[1]);
+    fx_add("C:\\PKG\\rdcumsc.sys", newHash);
+    fx_add("C:\\WIN\\SYSTEM32\\DRIVERS\\rdcumsc.sys", newHash);
+    refresh_text("C:\\WIN\\INF\\rdcuasio.inf", "INF");
+    refresh_text("C:\\WIN\\SYSTEM\\IOSUBSYS\\rdcuasio.pdr", "PDR");
+    lateIndexFail = 1;
+    refresh_storage_infs_9x();
+    CHECK(flagSteps && strcmp(fx_file(other[0])->bytes, alien) == 0 &&
+          strcmp(fx_file(other[1])->bytes, old[1]) == 0,
+          "a failed index puts back only what this run wrote");
+    /* A failed restore keeps the backup and is said. */
+    reset(0);
+    refresh_text(other[0], "[Ver");
+    refresh_text(undo[0], old[0]);
+    failCopy = 1;
+    CHECK(!recover_storage_infs_9x() && !storInfRestored && flagSteps &&
+          file_state(undo[0]), "a failed restore keeps the backup");
+    failCopy = 0;
+    /* A single INF with its backup is put back. */
+    reset(0);
+    lateFixture = 1;
+    refresh_text(other[0], "[Ver");
+    refresh_text(undo[0], old[0]);
+    CHECK(recover_storage_infs_9x() && storInfRestored && file_state(undo[0]) &&
+          strcmp(fx_file(other[0])->bytes, old[0]) == 0,
+          "the only INF is put back");
+    CHECK(stor_infs_drop() && !file_state(undo[0]) && !file_state(other[0]),
+          "a withdrawal takes the INF and its backup");
+    refresh_text(other[0], old[0]);
+    refresh_text(undo[0], old[0]);
+    opts.Uninstall = 1;
+    CHECK(recover_storage_infs_9x() && !file_state(undo[0]),
+          "the uninstall leaves no backup");
+    reset(0);
+}
+
 static void test_late_uas(void)
 {
     static char parent[] =
@@ -17815,6 +18136,8 @@ int main(void)
     test_fixture_read();
     test_upgrade_selection();
     test_upgrade_removal();
+    test_storage_by_windows();
+    test_storage_infs();
     test_late_uas();
     test_stale_binding_prune();
     test_uas_ios_letters();
@@ -17909,6 +18232,7 @@ int main(void)
     test_audio_midi_flat_upgrade();
     test_copy_all();
     test_have_disk_recovery();
+    test_have_disk_serial_older();
     test_max_journal_path();
     test_wizard_copy_source();
     test_wizard_short_source();
@@ -17918,6 +18242,7 @@ int main(void)
     test_nt_allclass_gate();
     test_w95_pfw_mailbox();
     test_w95_window();
+    test_w95_winwdm_version();
     test_select_all();
     test_audio_systems();
     test_audio_offer();

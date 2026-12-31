@@ -19,7 +19,9 @@ BEGIN
             VALUE "FileDescription",  "USB4 and Thunderbolt Network (RDC)\0"
             VALUE "FileVersion",      XHCI_VER_STR "\0"
             VALUE "InternalName",     "rdcunet.sys\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
             VALUE "OriginalFilename", "rdcunet.sys\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
             VALUE "ProductVersion",   XHCI_VER_STR "\0"
         END
     END

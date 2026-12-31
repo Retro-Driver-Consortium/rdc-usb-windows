@@ -65,9 +65,10 @@ try {
         Invoke-ReleaseTool ([IO.Path]::GetFileNameWithoutExtension($leaf)) $cl ($flags + @("/Fo$obj", $source))
         $objects += $obj
     }
+    Invoke-ReleaseTool "resource-n95" (Join-Path $W2kDdk "bin\rc.exe") @("/r", "/fordcun95.res", (Join-Path $net "rdcun95.rc"))
     Invoke-ReleaseTool "link-n95" (Join-Path $bin "link.exe") (@("/nologo", "/nodefaultlib", "/driver",
         "/subsystem:native,4.00", "/entry:DriverEntry@8", "/machine:x86", "/incremental:no", "/debug:none",
-        "/out:$image") + $objects + @($ndis))
+        "/out:$image") + $objects + @("rdcun95.res", $ndis))
 
     $check = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         (Join-Path $PSScriptRoot "check-imports.ps1"), "-Root", $Root, "-Path", $image, "-Flavour", $Flavour)

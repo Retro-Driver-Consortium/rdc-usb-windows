@@ -70,3 +70,31 @@ The repaired driver, the qemu flavour built from this branch's `486e039aa` with 
   - xHCI upstream bridge refusal at start and at resume.
   - rdcuehci synchronous start failure showing Code 10.
   - rdcuehci mode 1 failure on a granted line that cannot be connected and failure without a polling retry after the core fails to start on the line.
+
+## Registers above 4 GB on NT
+
+Record 0271, section 3.1. QEMU (TCG), `qemu-xhci` on the i440FX board. The controller's base address register was written while the firmware waited at its boot menu, and read again during each start. Drivers: the release build of 0.2.4.0 on the 64-bit systems, the qemu flavour of the same source with the filter below. The processor model keeps 40 address bits (46 for 2 TB); on XP it has the no-execute bit, so XP runs its PAE kernel.
+
+**What Windows does by itself.** In no guest did Windows give the driver an address it could not reach.
+
+| System | Firmware announces room above 4 GB | Firmware announces none |
+|---|---|---|
+| XP | Stops at start, 0xA5, also with 8 GB of room and with no driver of this project installed | Leaves the controller at 1016 GB until it has a driver, then moves it below 4 GB; the driver works |
+| XP x64 | Restarts at start, before any driver of this project is installed | Moves the controller below 4 GB, from 2 TB as well |
+| Vista, 7, 10 (32-bit) | Restarts at start, before any driver of this project is installed; 7 and 10 end in their repair | 7 and 10: leave it at 1016 GB until it has a driver, then move it below 4 GB; the driver works. Vista: not read |
+| 7 x64, 8.1 x64, 10 x64 | Starts and leaves the controller at 1016 GB | Not read |
+
+**The 64-bit systems with the controller at FE_01100000h (1016 GB)**, installed by Setup, no filter: pass on 7 x64, 8.1 x64 and 10 x64. The keyboard typed and the stick was written and read back after the install, after an update and after a restart, with the controller at that address each time; then Setup uninstalled the driver.
+
+**With a test filter.** An upper filter driver of the controller, for these readings alone, put a high address into both resource lists of `IRP_MN_START_DEVICE`; Windows' PCI driver then programs the controller with it.
+
+| System | Address in the resource list | Driver of 0.2.4.0 | Driver before section 3.1 |
+|---|---|---|---|
+| XP, PAE | 6_FEBF0000h (24 GB) | Pass: keyboard, the stick at SuperSpeed and at high speed | Pass, the same rows |
+| XP, PAE | 40_FEBF0000h (256 GB) | Code 10, `C0000182h`, no register touched | Code 10, `C0000182h`, after reading at the wrong address |
+| XP x64 | FE_FEBF0000h (1016 GB) | Pass: keyboard, the stick at SuperSpeed and at high speed | Not read |
+| XP x64 | 200_FEBF0000h (2 TB) | Code 10, `C0000182h`, no register touched | Not read |
+
+On XP with PAE at 256 GB the USB Tree then showed section 3.1's sentence, status `C0000182h` and the address 40_FEBF0000h from the start-failure record.
+
+The driver before section 3.1 reads one word at the wrong address and checks it as an xHCI capability register, so it writes there only when another xHCI controller answers. The connection manager before section 3.1 checks one word of another kind, less strictly, before it goes on; that was read in the source, not in a guest.

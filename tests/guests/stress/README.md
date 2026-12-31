@@ -435,6 +435,10 @@ host USB and shutdown receipts, QEMU logs and any freeze samples. The
 judge reads these files and checks the staged ZIP SHA-256. For a folder
 candidate the runner also records the verified listing hash in `steps`.
 The overlays and generated media live in a private temporary directory.
+After the run the generated media are deleted. The Windows disk stays, and
+result.json names it in `steps.kept_disks`, so that what only Windows
+wrote, such as setupapi.log, can still be read after a failed row. After a
+stop the whole directory stays. Delete old ones by hand.
 
     python -B -I tests/guests/stress/test_stress.py
 

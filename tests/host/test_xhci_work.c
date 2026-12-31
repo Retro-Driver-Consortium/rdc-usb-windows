@@ -821,8 +821,49 @@ static void CheckBounceLifecycle(void)
 }
 #endif
 
+#if defined(TEST_BOUNCE_LIFECYCLE)
+__declspec(dllimport) void *__stdcall VirtualAlloc(void *, size_t, unsigned long, unsigned long);
+__declspec(dllimport) int __stdcall VirtualProtect(void *, size_t, unsigned long, unsigned long *);
+#define HCD_UX_SIGNATURE 0x52465855UL
+static void hcdUxDone(RDCU_XFER *t) { (void)t; }
+static void OtherDone(RDCU_XFER *t) { (void)t; }
+#include "xhci_work_client.inc"
+
+/* Whose transfer it is: another owner's Context may name an object that
+ * ends with its page, so nothing past it may be read. */
+static void CheckClientOf(void)
+{
+    RDCU_XFER t;
+    UCHAR *page;
+    unsigned long was;
+
+    page = (UCHAR *)VirtualAlloc(NULL, 8192, 0x3000UL, 4UL);
+    CHECK(page != NULL && VirtualProtect(page + 4096, 4096, 1UL, &was));
+    CHECK(offsetof(HCD_URB_XFER, Signature) >= sizeof(PVOID));
+    memset(&t, 0, sizeof(t));
+    t.Complete = OtherDone;
+    t.Context = page + 4096 - sizeof(PVOID);
+    CHECK(HcdIoUxOfClient(&t) == NULL);
+    memset(&Transfer, 0, sizeof(Transfer));
+    Transfer.Signature = HCD_UX_SIGNATURE;
+    Transfer.X.Xfer.Context = &Transfer;
+    Transfer.X.Xfer.Complete = hcdUxDone;
+    CHECK(HcdIoUxOfClient(&Transfer.X.Xfer) == &Transfer);
+    t = Transfer.X.Xfer;        /* the callback's copy */
+    CHECK(HcdIoUxOfClient(&t) == &Transfer);
+    Transfer.Signature = 0;
+    CHECK(HcdIoUxOfClient(&t) == NULL);
+    t.Context = NULL;
+    CHECK(HcdIoUxOfClient(&t) == NULL && HcdIoUxOfClient(NULL) == NULL);
+    memset(&Transfer, 0, sizeof(Transfer));
+}
+#endif
+
 int main(void)
 {
+#if defined(TEST_BOUNCE_LIFECYCLE)
+    CheckClientOf();
+#endif
     CheckMapGrants();
     CheckDispatchStamp();
     CheckMeasuredRefusal();

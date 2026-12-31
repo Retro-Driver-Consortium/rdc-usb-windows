@@ -207,7 +207,7 @@ static const struct {
       "and status. Scripts can use /basic, /class, /mfr, /drv:<id>, "
       "/nodrv:<id>, /allclass, /uas or /nouas." },
 #ifdef RDCU_NOBOOT
-    { INST_HELP_BOOT, "Boot from USB", "USB boot will be available in release 2." }
+    { INST_HELP_BOOT, "Boot from USB", "USB boot will be available in release 2." },
 #else
     { INST_HELP_BOOT, "Boot from USB",
       "Choose Make this system bootable from a USB disk or Create a Setup "
@@ -224,9 +224,55 @@ static const struct {
       "Choose folder media on Windows 98 SE or ME. /bootcd names the matching "
       "I386 folder on a host with the catalog, Setup and version APIs. "
       "/boot:none selects ordinary Setup. Use /list to see a plan or /yes "
-      "for unattended consent." }
+      "for unattended consent." },
 #endif
-
+    { INST_HELP_COMP_95, "Components",
+      "USB 1.1 and 2.0 controllers (UHCI, OHCI, EHCI): one box for the "
+      "three, because one driver runs them. It starts ticked where they "
+      "have no driver or the RDC driver. If another driver runs one, "
+      "ticking the box replaces that driver.\n\n"
+      "USB 3 controllers (xHCI): the same for the USB 3 driver.\n\n"
+      "Unticking a box that starts ticked takes the RDC driver away from its "
+      "controllers.\n\n"
+      "Thunderbolt / USB4 support: the connection manager. Tick it if "
+      "this computer has such a port.\n\n"
+      "USB audio and MIDI: tick it to use USB sound cards, headsets and MIDI "
+      "devices.\n\n"
+      "USB Mass Storage drivers: USB sticks, disks, floppy drives and "
+      "CD or DVD drives, also UAS drives and those in USB4 enclosures "
+      "that connect over USB.\n\n"
+      "USB serial ports: USB serial adapters, each as a COM port. USB "
+      "printer: USB printers.\n\n"
+      "These three start ticked. Untick one to leave its driver out; if "
+      "it is installed, Setup removes it. Setup remembers this: an "
+      "update does not bring the driver back. Tick the box to install "
+      "it later.\n\n"
+      "Without its driver such a device does not work. Windows 95 asks "
+      "for a driver once when you plug it in. Click Next and Finish, or "
+      "choose not to install a driver.\n\n"
+      "Next shows the plan for these choices. Nothing is changed before "
+      "Install." },
+    { INST_HELP_COMP_NT, "Components",
+      "UHCI, OHCI, EHCI and xHCI: the drivers for these USB "
+      "controllers. Windows cannot list the controllers here, so all "
+      "start ticked. UHCI, OHCI and EHCI act as one.\n\n"
+      "Thunderbolt / USB4 support: the connection manager. Thunderbolt "
+      "networking connects two computers through such a port.\n\n"
+      "USB audio and MIDI: tick it to use USB sound cards, headsets and "
+      "MIDI devices.\n\n"
+      "USB Mass Storage drivers: USB sticks, disks, floppy drives and "
+      "CD or DVD drives, also UAS drives and those in USB4 enclosures "
+      "that connect over USB.\n\n"
+      "USB serial ports: USB serial adapters, each as a COM port. USB "
+      "printer: USB printers.\n\n"
+      "These three start ticked. Untick one to leave its driver out; if "
+      "it is installed, Setup removes it. Setup remembers this: an "
+      "update does not bring the driver back. Tick the box to install "
+      "it later.\n\n"
+      "Without its driver such a device does not work, and Windows says "
+      "nothing about it.\n\n"
+      "Next shows the plan for these choices. Nothing is changed before "
+      "Install." }
 };
 
 int inst_help_topic(int kind, int uninstall, int variant)
@@ -235,7 +281,8 @@ int inst_help_topic(int kind, int uninstall, int variant)
     case INST_HK_WELCOME:
         return uninstall ? INST_HELP_UWELCOME : INST_HELP_WELCOME;
     case INST_HK_COMP:
-        return INST_HELP_COMP;
+        return variant == INST_CV_95 ? INST_HELP_COMP_95 :
+               variant == INST_CV_NT ? INST_HELP_COMP_NT : INST_HELP_COMP;
     case INST_HK_TBT:
         return INST_HELP_TBT;
     case INST_HK_SET_USB:

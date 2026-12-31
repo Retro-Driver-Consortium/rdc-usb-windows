@@ -45,9 +45,9 @@ ROW | vendor:via | VENDOR | VIA xHCI driver | VIA's USB 3 xHCI driver | not name
 ROW | vendor:fresco | VENDOR | Fresco Logic xHCI driver | Fresco Logic's FL1000 family USB 3 driver | not named in Setup
 ROW | free:usb-wdm-free | PACKAGE | usb-wdm-free | function drivers (uac1wdm.sys on 98 SE, uac2wdm.sys on 2000 and XP, and others) that sit above the host controller driver | not named in Setup
 EXCLUDES | rdc:xhci | xhci98:all | W98SE WME W2K W2KSP4 WXPRTM WXP WXP64 W2003 W2003X64 WVISTA WVISTA64 W7 W7X64 W8 W8X64 W10 W10X64 | Setup upgrades an installed xHCI98 in place, or stops the run before any change; the two are never installed side by side
-EXCLUDES | rdc:xhci | winusb:nt | NT31 NT35 NT351 NT4 | not installed beside this package: both drive the controllers directly; Setup does not check for it on these systems (maintainers: "Drop the detection"), and the drivers take no controller while WINUSB's device is loaded
+EXCLUDES | rdc:xhci | winusb:nt | NT31 NT35 NT351 NT4 | not installed beside this package: both drive the controllers directly; Setup does not check for it on these systems, and the drivers take no controller while WINUSB's device is loaded
 EXCLUDES | rdc:ehci | winusb:nt | NT31 NT35 NT351 NT4 | the same, and the same start check as rdc:xhci
-EXCLUDES | rdc:xhci | winusb:w95 | W95 | not installed beside this package: both drive the controllers directly; Setup does not check for it (maintainers: "Drop the detection"), and the drivers make no check of their own on Windows 95
+EXCLUDES | rdc:xhci | winusb:w95 | W95 | not installed beside this package: both drive the controllers directly; Setup does not check for it, and the drivers make no check of their own on Windows 95
 EXCLUDES | rdc:ehci | winusb:w95 | W95 | the same
 EXCLUDES | rdc:xhci | ms:osr21 | W95OSR21 | Setup stops, naming NTKERN.VXD; this package is not installed beside the supplement yet
 EXCLUDES | rdc:ehci | ms:osr21 | W95OSR21 | the same stop

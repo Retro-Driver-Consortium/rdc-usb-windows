@@ -1191,6 +1191,12 @@ int RdcuEhciStopGone(int Gone, RDCU_EHCI_U32 DState)
     return Gone || DState != RDCU_EHCI_D0;
 }
 
+/* IRQL: any. */
+int RdcuEhciShutNoDevice(int Vmm, RDCU_EHCI_U32 State)
+{
+    return Vmm && State == RDCU_EHCI_S_SHUTDOWN;
+}
+
 /* IRQL: any; no lock held by this function, none asked of its caller. */
 int RdcuEhciHandBack(int Point, int Gone, RDCU_EHCI_U32 HcsParams)
 {
@@ -2310,11 +2316,11 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
 
 /* The row of RDCU_EHCI_SETTING_NAMES of each entry of the contract's
    table, -1 for none, and each entry's default (rdcu_ehci_pure.h). */
-static const int StartRow[RDCU_EHCI_SET_COUNT] = { -1, 5, 0, 4, 3, 1, -1, -1, -1, -1, -1, -1 };
+static const int StartRow[RDCU_EHCI_SET_COUNT] = { -1, 5, 0, 4, 3, 1, -1, -1, -1, -1, -1, -1, 9 };
 static const RDCU_EHCI_U32 StartDefault[RDCU_EHCI_SET_COUNT] = {
     5000UL, 0, 2UL, 0, 1UL, 1UL, RDCU_EHCI_SMBUS_UNKNOWN, 255UL, 0,
     RDCU_EHCI_ISO_QUEUE_MS_DEFAULT, RDCU_EHCI_PACKET_ALIGN_DEFAULT,
-    RDCU_EHCI_DOORBELL_READBACK_DEFAULT
+    RDCU_EHCI_DOORBELL_READBACK_DEFAULT, RDCU_EHCI_ISO_BEFORE_INTERRUPT_DEFAULT
 };
 
 /* IRQL: any. */

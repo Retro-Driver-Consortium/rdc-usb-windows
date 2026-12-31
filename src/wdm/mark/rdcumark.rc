@@ -1,6 +1,37 @@
 /*
- * rdcumark.rc - the one resource of RDCUMARK.EXE and RDCUMK64.EXE: the
+ * rdcumark.rc - the resources of RDCUMARK.EXE and RDCUMK64.EXE: the
  * manifest (rdcumark.manifest), as resource 1 of type 24 (RT_MANIFEST),
- * a form MSVC 6.0's resource compiler takes by number.
+ * a form MSVC 6.0's resource compiler takes by number, and the version.
  */
+#include "../include/rdcu_version.h"
+
 1 24 "rdcumark.manifest"
+
+1 VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   0x3FL
+FILEFLAGS       0
+FILEOS          0x00000004L     /* VOS__WINDOWS32 */
+FILETYPE        0x00000001L     /* VFT_APP */
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "Safe removal mark service (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcumark.exe\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "RDCUMARK.EXE\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

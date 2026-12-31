@@ -86,6 +86,8 @@ try {
                "/I$Msvc\include")
     if ($Flavour -eq "qemu") { $flags += '/DXHCI_FLAVOUR_QEMU' }
     if ($LookupOnly) {
+        # The NT 3.1 full MAC's lookup: that build does not define the miniport.
+        $flags = $flags | Where-Object { $_ -ne '/DNDIS30_MINIPORT=1' }
         Invoke-ReleaseTool "compile-lookup" "$Msvc\bin\cl.exe" ($flags + @('/Fordcu_nc_lookup_nt.gate.obj', 'rdcu_nc_lookup_nt.c'))
         Write-Host "Built $staged\rdcu_nc_lookup_nt.gate.obj"
         return

@@ -130,7 +130,7 @@ typedef char RdcuSfrSizeCheck[(RDCU_SFR_BYTES <= RDCU_SFR_MAX_BYTES) ? 1 : -1];
  *                start answer
  *   RES_NO_MEMORY rdcuehci: DETAIL its window pick (RDCU_EHCI_PICK_*)
  *   WINDOW       rdcuehci: DETAIL the value refused there
- *   MAP          xHCI DETAIL RDCU_SFR_AT_BAR_HIGH for an unreachable BAR
+ *   MAP          DETAIL RDCU_SFR_AT_BAR_HIGH for an unreachable BAR
  *   OTHER        DETAIL where (RDCU_SFR_AT_*); for BRIDGE, DETAIL2 has
  *                the packed BDF in 31:16 and PCI Command in 15:0
  */
@@ -164,7 +164,7 @@ typedef char RdcuSfrSizeCheck[(RDCU_SFR_BYTES <= RDCU_SFR_MAX_BYTES) ? 1 : -1];
 #define RDCU_SFR_AT_BUSY            5UL   /* the driver's lock not had    */
 #define RDCU_SFR_AT_PCI             6UL   /* the PCI function not found   */
 #define RDCU_SFR_AT_STATE           7UL   /* no memory for its state      */
-#define RDCU_SFR_AT_BAR_HIGH        8UL   /* MAP: BAR above VMM's reach   */
+#define RDCU_SFR_AT_BAR_HIGH        8UL   /* MAP: BAR above Windows' reach */
 #define RDCU_SFR_AT_BRIDGE          9UL   /* OTHER: upstream PCI Command  */
 
 /* RDCU_SFR_O_FLAGS. */

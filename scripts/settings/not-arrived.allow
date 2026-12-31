@@ -40,3 +40,8 @@ RdcUsbUasDeviceLimit | class package | read-only Tree report of a value supplied
 RdcUsbUasDeviceLimitWhy | class package | read-only Tree report of a value supplied by the pinned storage package (design record 0278)
 RdcUsbUasSide | class package | read-only Tree report of a value supplied by the pinned storage package (design record 0278)
 RdcUsbStorageSide | class package | read-only Tree report of a value supplied by the pinned storage package (design record 0278)
+# Rows of the install's record on Windows 95 and NT 3.1 to 4.0, in the form it has
+# for settings (design record 0057, section 19); no such value is in the registry.
+RdcUsbNoStorage | install record | the row that says the user left the storage driver out; never a registry value
+RdcUsbNoSerial | install record | the row that says the user left the serial driver out; never a registry value
+RdcUsbNoPrinter | install record | the row that says the user left the printer driver out; never a registry value

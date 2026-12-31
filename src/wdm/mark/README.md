@@ -5,7 +5,7 @@ The safe-removal mark service, `rdcumark`, on Windows 2000 to 10: `RDCUMARK.EXE`
 | File | What it is |
 |---|---|
 | `rdcumark.c` | The service: the poll, the marks and their records, the restart of a first plug, the eject confirmation, the log, `-selftest` |
-| `rdcumark.rc`, `rdcumark.manifest` | Its one resource, the manifest, which runs it as the invoker |
+| `rdcumark.rc`, `rdcumark.manifest` | Its resources: the manifest, which runs it as the invoker, and the version |
 
 Its pure half, the rules it shares with the installer and the USB Tree, is `src/wdm/rdcu_mark_core.c` and `.h`, at the top of `src/wdm` where those two read it (question 287); its host suite is `tests/host/test_mark.c`. It also links the installer's `rdcu_inst_core.c`, `rdcu_inst_bootp.c`, `rdcu_inst_safe.c` and `rdcu_inst_safew.c`.
 

@@ -54,6 +54,8 @@ typedef struct _NTW_RUN {
     int TbNet;
     int NoTbNet;
     int NoThunderbolt;      /* the hosted window's Components page */
+    int Sets[INST_SETS];    /* a class driver set's switch or box: 0 not
+                               given, 1 left out, 2 ticked                 */
     int Changed;            /* out: something was written                 */
     int HostChanged;        /* a write affecting the hosted install       */
 } NTW_RUN;
@@ -65,7 +67,8 @@ int inst_ntw_run(NTW_RUN *r, const NTW_FRONT *f);
 #define NTW_C_TB    NTI_TYPES
 #define NTW_C_AUDIO (NTI_TYPES + 1)
 #define NTW_C_NET   (NTI_TYPES + 2)
-#define NTW_CHOICES (NTI_TYPES + 3)
+#define NTW_C_SETS  (NTI_TYPES + 3)   /* INST_SET_* */
+#define NTW_CHOICES (NTW_C_SETS + INST_SETS)
 
 typedef struct _NTW_CHOICES_STATE {
     int Offered[NTW_CHOICES];

@@ -155,6 +155,10 @@ static void test_printer(void)
         strcpy(r.HidNextPath, "D:\\Other Kit\\other.sys");
         CHECK(!inst_w95_rec_text(&r, text, sizeof(text)), "HIDN names the stand-in only");
     }
+    CHECK(inst_w95_refused(0, 1, "Unknown") && inst_w95_refused(0, 1, "unknown") && inst_w95_refused(0, 0, ""),
+          "an entry without a driver");
+    CHECK(!inst_w95_refused(1, 1, "Unknown") && !inst_w95_refused(-1, 1, "Unknown") && !inst_w95_refused(0, 1, "Ports") &&
+          !inst_w95_refused(0, -1, ""), "one with a driver, a class or an unread value is left");
     CHECK(inst_w95_prn_owned(1, 2, 1, 1, 1), "resume interrupted key creation");
     CHECK(!inst_w95_prn_owned(1, 2, 1, 1, 0), "missing Driver requires saved intent");
     CHECK(!inst_w95_prn_owned(1, 0, 1, 1, 1), "intent cannot claim a foreign Driver");
@@ -312,7 +316,12 @@ static void test_switches(void)
     refused[n++] = &o.CmOnly;
     refused[n++] = &o.AllClass;
     refused[n++] = &o.Takeover;
-    refused[n++] = &o.Storage;
+    o.Storage = 1;
+    CHECK(inst_w95_switches(&o) == NULL, "/storage is taken");
+    o.Storage = 0;
+    o.NoStorage = 1;
+    CHECK(inst_w95_switches(&o) == NULL, "/nostorage is taken");
+    o.NoStorage = 0;
     o.Pfw = 1;
     CHECK(inst_w95_switches(&o) == NULL, "/rdcupfw is taken");
     o.Pfw = 0;
@@ -869,19 +878,27 @@ static void test_plan(void)
     n = inst_w95_plan(c, 6, tick, untick, b, first, &why);
     CHECK(why == NULL, "no refusal");
     /* Question 1435: another's UHCI holds the three boxes unticked, so
-     * neither EHCI is installed; the xHCI box is its own. */
-    CHECK(n == 1, "one install");
+     * the free EHCI is not installed; ours keeps its driver and gets the
+     * package's file; the xHCI box is its own. */
+    CHECK(n == 2, "one install and one update");
     CHECK(c[0].Install, "the free xHCI controller");
     CHECK(first[STK_T_XHCI] && !first[STK_T_EHCI] && !first[STK_T_UHCI] &&
           !first[STK_T_OHCI], "the xHCI box ticked, the three unticked");
     CHECK(!c[1].Install, "another's UHCI left");
-    CHECK(!c[2].Install, "our EHCI left as it is");
+    CHECK(c[2].Install, "our EHCI updated under the unticked box");
     CHECK(!c[3].Install, "the free EHCI not installed");
     CHECK(!c[4].Install, "a disabled OHCI left");
     CHECK(!c[5].Install, "an unread controller skipped");
     CHECK(strcmp(inst_w95_row(&c[0], first), "Install") == 0, "row: install");
-    CHECK(strcmp(inst_w95_row(&c[2], first), "Leave (the RDC driver stays)") ==
-          0, "row: ours under an unticked box");
+    CHECK(strcmp(inst_w95_row(&c[2], first), "Update") == 0,
+          "row: ours under an unticked box");
+    untick[STK_T_EHCI] = 1;
+    n = inst_w95_plan(c, 6, tick, untick, b, first, &why);
+    CHECK(n == 1 && !c[2].Install, "an untick that was asked for updates nothing");
+    CHECK(strcmp(inst_w95_row(&c[2], first), "Leave (the RDC driver stays)") == 0,
+          "row: ours where the untick was asked for");
+    untick[STK_T_EHCI] = 0;
+    n = inst_w95_plan(c, 6, tick, untick, b, first, &why);
     CHECK(strcmp(inst_w95_row(&c[3], first), "Skip (box not ticked)") == 0,
           "row: an unticked free controller");
     CHECK(strcmp(inst_w95_row(&c[1], first), "Leave (another driver runs it)") == 0,

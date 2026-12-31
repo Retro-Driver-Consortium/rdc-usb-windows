@@ -1,6 +1,6 @@
 # Controllers this project's drivers take, and those they leave
 
-The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm 1.5 or later, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
+The Windows 95 and Windows NT 3.1 to 4.0 routes described here run on rdc-winwdm, 1.7 or later on Windows 95 and 1.5 or later on Windows NT, with the limits listed in [Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md#limits-inherited-from-rdc-winwdm).
 
 A Windows system may already have a USB driver for a host controller: the system's own, a controller maker's, NUSB's (a third-party package for Windows 98 SE), WINUSB's, or rdc-usb-dos's on Windows 95. This page says which controllers this project's drivers take on each system, which they leave to another driver, the other USB stacks that stop the installer, and how to change a controller's driver after the install.
 
@@ -40,7 +40,7 @@ On NT 3.1 to 4.0 and Windows 95, if rdc-winwdm (the WDM host those systems need)
 
 ## What the boxes do
 
-The installer shows a box for a controller type only where the package carries a driver for that type on that system. The EHCI box on 98 SE, ME, 2000 before SP4 and XP's first release follows the checks below. On NT 3.1 to 4.0 no controller can be listed, so each box starts ticked. On Windows 95 there is no window: the switches are the boxes, and the console shows the plan.
+The installer shows a box for a controller type only where the package carries a driver for that type on that system. The EHCI box on 98 SE, ME, 2000 before SP4 and XP's first release follows the checks below. On NT 3.1 to 4.0 no controller can be listed, so each box starts ticked. On Windows 95 the window has one box for UHCI, OHCI and EHCI together and one for xHCI.
 
 For the other boxes on 98 SE to 10, the label and first state reflect what detection found for each controller type.
 
@@ -83,7 +83,7 @@ While Setup keeps NUSB, removing an earlier RDC storage installation requires un
 
 Where NUSB storage is absent, the storage box starts ticked and Setup installs `rdcumsc.sys` with the USB drivers. The switches select or clear the choice where offered.
 
-When Setup finds incomplete or mixed storage, it reports what it found and leaves storage as it is. Setup does not move drives off NUSB.
+When Setup finds USB storage files whose origin it cannot tell, it reports what it found, leaves storage as it is and does not install `rdcumsc.sys`. Setup does not move drives off NUSB. Later versions of Windows 98's own USB files, as Microsoft's updates install them, are no reason to leave the driver out.
 
 ## The companion controllers
 

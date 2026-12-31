@@ -1224,6 +1224,7 @@ TREE_ROWS_TEXT = (
     '    RdcUsbUsb3Hubs (advanced): 1 (its SuperSpeed part too); default 1 (its\r\n'
     '                               SuperSpeed part too)\r\n'
     '    RdcUsbHubMultiTt (advanced): 0 (one translator for all its ports); default 0\r\n'
+    '    RdcUsbIsoBeforeInterrupt (advanced): 1 (yes); default 1 (yes)\r\n'
     '    RdcUsbDisableControllers (advanced): 0; default 0\r\n'
     '    RdcUsbOhciOutPackets (advanced): 0; default 0\r\n'
     + TREE_IRQ_ROW)

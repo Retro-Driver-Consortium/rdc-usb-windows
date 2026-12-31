@@ -4,12 +4,12 @@ How to remove the package, how to take a controller off it and give it back to a
 
 ## From Add/Remove Programs
 
-Add/Remove Programs lists the package as `RDC USB 3 drivers <version>`, or as `RDC USB Thunderbolt 3 / USB4 connection manager <version>` when only the connection manager is installed.
+Add/Remove Programs lists the package as `RDC USB 3 drivers <version>`, or as `RDC USB Thunderbolt 3 / USB4 connection manager <version>` when only the connection manager is installed. Windows 95 and Windows NT 3.1 to 4.0 have no entry there: run `SETUP.EXE /uninstall` from the unzipped package.
 
 1. Open Control Panel and then Add/Remove Programs, and select the package.
 2. Click Remove.
 3. Setup warns that if xHCI is your only USB controller, USB keyboards and mice will stop working until another driver is installed. Have a keyboard and mouse that use PS/2, a laptop's built-in one, or a USB controller that another driver runs.
-4. Tick "I have a keyboard/mouse that does not use this driver, or accept that USB ones will stop working." Next is unavailable until the box is ticked, and cancelling leaves everything as it was. When only the connection manager is removed, the box instead says "I have closed all programs using devices on Thunderbolt / USB4 ports."
+4. Tick "I have a keyboard/mouse not on this driver, or accept that USB ones will stop." Next is unavailable until the box is ticked, and cancelling leaves everything as it was. When only the connection manager is removed, the box instead says "I have closed all programs using devices on Thunderbolt / USB4 ports."
 5. Next shows what will be removed. Nothing is changed before Remove.
 6. Click Remove.
 

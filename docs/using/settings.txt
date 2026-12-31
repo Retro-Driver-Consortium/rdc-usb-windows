@@ -379,7 +379,8 @@ RdcUsbSilentInstall
   What it sets: Windows 98 SE and ME: 1 installs a device whose class is in
                 the SilentClasses list
                 (HKLM\System\CurrentControlSet\Services\USB\SilentClasses)
-                with no wizard
+                with no wizard. A first install sets 1 by itself where that
+                list already has USB disks and no value is set
   Minimum: 0
   Maximum: 1
   Default when absent: 0
@@ -1479,6 +1480,17 @@ RdcUsbHubMultiTt
   Default when absent: 0
   Written by the INF: 0
 
+RdcUsbIsoBeforeInterrupt
+  What it sets: 1 lets a stereo USB microphone share a USB 2.0 hub with a
+                keyboard and a mouse: where the hub has no other time for
+                it, the microphone's data is sent just before theirs. 0
+                refuses such a microphone there. Set 0 if the keyboard or
+                the mouse misbehaves while such a microphone records. Any
+                value but 0 is read as 1. The driver's log names each
+                microphone opened that way. Read at the controller's start
+  Default when absent: 1
+  Written by the INF: 1
+
 RdcUsbOhciOutPackets
   What it sets: A test setting: the INF writes its default, and only tests
                 set another value. On an OHCI controller, the most packets
@@ -2453,6 +2465,16 @@ RdcUsbHubMultiTt
                 ports of the hub share none. A hub with one translator works
                 the same either way. Any value but 1 is read as 0
   Installation value: 0
+
+RdcUsbIsoBeforeInterrupt
+  What it does: 1 lets a stereo USB microphone share a USB 2.0 hub with a
+                keyboard and a mouse: where the hub has no other time for
+                it, the microphone's data is sent just before theirs. 0
+                refuses such a microphone there. Set 0 if the keyboard or
+                the mouse misbehaves while such a microphone records. Any
+                value but 0 is read as 1. The driver's log names each
+                microphone opened that way. Read at the controller's start
+  Installation value: 1
 
 RdcUsbOhciOutPackets
   What it does: A test setting: the installation writes its default, and

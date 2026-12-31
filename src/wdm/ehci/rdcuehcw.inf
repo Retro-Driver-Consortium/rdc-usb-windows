@@ -103,6 +103,7 @@ HKR,,RdcUsbVendorConfig,0x00010003,1
 HKR,,RdcUsbDisableControllers,0x00010003,0
 HKR,,RdcUsbUsb3Hubs,0x00010003,1
 HKR,,RdcUsbHubMultiTt,0x00010003,0
+HKR,,RdcUsbIsoBeforeInterrupt,0x00010003,1
 HKR,,RdcUsbOhciOutPackets,0x00010003,0
 ; RdcUsbForceBulkOnly 0, as rdcuehci.inf writes it: UAS allowed, a drive
 ; the bus presents as UAS served on these systems by rdcumsc.sys
@@ -124,6 +125,7 @@ HKR,,RdcUsbVendorConfig,3,01,00,00,00
 HKR,,RdcUsbDisableControllers,3,00,00,00,00
 HKR,,RdcUsbUsb3Hubs,3,01,00,00,00
 HKR,,RdcUsbHubMultiTt,3,00,00,00,00
+HKR,,RdcUsbIsoBeforeInterrupt,3,01,00,00,00
 HKR,,RdcUsbOhciOutPackets,3,00,00,00,00
 HKR,,RdcUsbForceBulkOnly,3,00,00,00,00
 HKR,,RdcUsbBulkOnlyOwnId,3,01,00,00,00

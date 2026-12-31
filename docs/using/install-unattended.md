@@ -91,7 +91,7 @@ the launcher starts the native worker for preview and conversion. Use
 operation, including restore. Preview and conversion are refused on
 98 SE and ME.
 
-This release does not include older NT boot media. Windows 95 and NT 3.1 to 4.0 run on rdc-winwdm 1.5 or later ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
+This release does not include older NT boot media. Windows 95 runs on rdc-winwdm 1.7 or later and NT 3.1 to 4.0 on 1.5 or later ([Installing on Windows 95 and NT 3.1 to 4.0](install-winwdm.md)).
 
     RDCUBOOT.EXE /list [/convert] [/controller:<BDF>] [/source:<absolute-zip-1-root>]
     RDCUBOOT.EXE /convert [/yes] [/controller:<BDF>] [/source:<absolute-zip-1-root>]

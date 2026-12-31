@@ -1585,7 +1585,7 @@ Write-Text (Join-Path $fx "src/wdm/rdcu_usbid.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplat.c") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplat.h") @("/* fixture */")
 Write-Text (Join-Path $fx "src/wdm/rdcuplatp.h") @("/* fixture */")
-foreach ($coexFile in @("rdcu_coex.c", "rdcu_coex.h", "rdcu_coexk.c", "rdcu_coexk.h", "rdcu_lgx.c", "rdcu_lgx.h")) {
+foreach ($coexFile in @("rdcumap.h", "rdcu_coex.c", "rdcu_coex.h", "rdcu_coexk.c", "rdcu_coexk.h", "rdcu_lgx.c", "rdcu_lgx.h")) {
     Write-Text (Join-Path $fx "src/wdm/$coexFile") @("/* fixture */")
 }
 Write-Pin $fx "src/wdm/ehci/core.commit" @($pinA)
@@ -3207,9 +3207,13 @@ function Write-PreSerialVersionHeader([string]$Fixture) {
     if ($written -ne "0.1.9.0") { throw "fixture version header reads $written, not 0.1.9.0" }
 }
 
+# The silent install's list, which Setup's programs and the USB Tree carry (Test-SilentList, make-packages.ps1).
+$silentLines = [IO.File]::ReadAllText((Join-Path $repo "src\installer\rdcusil.reg")) -split "`r`n"
+
 function New-PkgFixture {
     param([string]$Name, [string[]]$X64Inf)
     $fx = New-Fixture $Name
+    Write-Text (Join-Path $fx "src\installer\rdcusil.reg") $silentLines[0..($silentLines.Count - 2)]
     foreach ($f in @("make-packages.ps1", "make-f6-floppy.ps1", "driverver.ps1", "release-scope-deny.txt", "release-scope-deny-noboot.txt", "check-98me.ps1",
                      "repack-release.py", "verify-downloads.py")) {
         Copy-Item -LiteralPath (Join-Path $repo "scripts\$f") -Destination (Join-Path $fx "scripts\$f")
@@ -3285,10 +3289,10 @@ function New-PkgFixture {
 function Add-PkgTree([string]$Fixture) {
     Write-Text (Join-Path $Fixture "src\tree\rdcutree.c") @("fixture")
     Write-Text (Join-Path $Fixture "src\tree\README.TXT") @("Tree readme")
-    Write-Text (Join-Path $Fixture "out\tree\x86\RDCUTR32.EXE") @("x86 Tree")
+    Write-Text (Join-Path $Fixture "out\tree\x86\RDCUTR32.EXE") (@("x86 Tree") + $silentLines)
     # The early-NT image, which the full scope alone stages (make-packages.ps1).
     Write-Text (Join-Path $Fixture "out\tree\x86\RDCUTR31.EXE") @("early-NT Tree")
-    Write-Text (Join-Path $Fixture "out\tree\amd64\RDCUTR64.EXE") @("amd64 Tree")
+    Write-Text (Join-Path $Fixture "out\tree\amd64\RDCUTR64.EXE") (@("amd64 Tree") + $silentLines)
 }
 
 function Invoke-Packages {
@@ -3508,7 +3512,7 @@ Test-Case "98-up refuses absent scoped installer outputs without -Release" `
 $scopeInstaller = Join-Path $scopeFixture "custom installer"
 foreach ($image in @("x86\SETUP", "x86\RDCUINST", "x86\RDCUWIZ", "x86\RDCUSCR", "x86\RDCUFIN",
                      "amd64\RDCUIN64", "amd64\RDCUWZ64", "amd64\RDCUSC64", "amd64\RDCUFN64", "win16\RDCUDI")) {
-    Write-Text (Join-Path $scopeInstaller "$image.EXE") @("fixture $image", "This system is supported from release 2")
+    Write-Text (Join-Path $scopeInstaller "$image.EXE") (@("fixture $image", "This system is supported from release 2") + $silentLines)
 }
 Write-Text (Join-Path $scopeInstaller "x86/RDCUWZ31.EXE") @("early wizard fixture")
 Add-PkgTree $scopeFixture
@@ -3800,7 +3804,7 @@ foreach ($fault in @(
     @{ Text = "fixture without marker"; Error = "missing release 2 refusal" },
     @{ Text = "/audio        select USB audio and MIDI"; Error = "legacy installer help or plan" }
 )) {
-    $imageText = @($fault.Text)
+    $imageText = @($fault.Text) + $silentLines
     if ($fault.Error -ne "missing release 2 refusal") { $imageText += "This system is supported from release 2" }
     Write-Text $scopedImage $imageText
     # Case count: 2
@@ -3809,6 +3813,10 @@ foreach ($fault in @(
         @($fault.Error, "RDCUWIZ.EXE")
 }
 Write-Text $scopedImage @("fixture x86\RDCUWIZ", "This system is supported from release 2")
+Test-Case "a Setup program without the silent install's list stops packaging" `
+    (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "fail" `
+    @("RDCUWIZ.EXE does not carry the silent install's list")
+Write-Text $scopedImage (@("fixture x86\RDCUWIZ", "This system is supported from release 2") + $silentLines)
 Test-Case "98-up repackages after restoring the scoped wizard" `
     (Invoke-Script $scopeFixture "make-packages.ps1" $scopeArgs) "pass" @("SHA256.TXT and zip checked")
 $legacyDest = Join-Path $scopeFixture "out/pkg/release/98-me/Win98FE/example.sys"
@@ -3973,7 +3981,7 @@ Test-Case "full stages the two USB Tree architectures, the early-NT image and re
     @("tools\rdcutree\RDCUTR32.EXE", "tools\rdcutree\RDCUTR64.EXE", "tools\rdcutree\RDCUTR31.EXE", "tools\rdcutree\README.TXT")
 $treeCheck = @("-Flavour", "release", "-NoFloppy", "-CheckDownloads")
 $stagedTree = Join-Path $treeFixture "out\pkg\release\tools\rdcutree"
-Write-Text (Join-Path $stagedTree "RDCUTR64.EXE") @("different amd64 Tree")
+Write-Text (Join-Path $stagedTree "RDCUTR64.EXE") (@("different amd64 Tree") + $silentLines)
 Test-Case "download checking rejects a staged Tree that differs from its build" `
     (Invoke-Script $treeFixture "make-packages.ps1" $treeCheck) "fail" `
     @("tools\rdcutree\RDCUTR64.EXE does not match out\tree\amd64\RDCUTR64.EXE")
@@ -5609,7 +5617,7 @@ Test-Case "installer source text without binaries leaves out the entire set" (In
 foreach ($rel in $installerSources.Keys) {
     # Case count: 13
     Test-Fact "no installer build leaves out $rel" (-not (Test-Path -LiteralPath (Join-Path $fx "out\pkg\release\$rel")))
-    if ($rel -like "*.EXE") { Write-Text (Join-Path $fx $installerSources[$rel]) @("fixture $rel") }
+    if ($rel -like "*.EXE") { Write-Text (Join-Path $fx $installerSources[$rel]) (@("fixture $rel") + $silentLines) }
 }
 Test-Case "the complete installer set is packaged with both root entry points" (Invoke-EntryPackages $fx) "pass" @($installerSources.Keys)
 foreach ($rel in $installerSources.Keys) {
@@ -7177,6 +7185,8 @@ Test-Case "hosted serial INF refuses a missing split interface ID" (Invoke-Seria
 if (Select-CheckGroup 36) {
 $bootPython = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
 if (-not $DownloadsOnly) {
+    & $bootPython -I -B (Join-Path $PSScriptRoot "..\scripts\check-maker.py") --self-test
+    Test-Case "the maker check's made images, good and altered" @{ Code = $LASTEXITCODE; Output = "" } "pass"
     & $bootPython -I (Join-Path $PSScriptRoot "test-arrival-checks.py") $runDir
     Test-Case "the arrival snapshot evidence and installer guard fixtures" @{ Code = $LASTEXITCODE; Output = "" } "pass"
     & $bootPython -I -B (Join-Path $PSScriptRoot "test-cut-run.py")

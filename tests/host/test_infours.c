@@ -55,6 +55,9 @@ static const char uas_bridge[] =
     "[Child.AddReg]\r\nHKR,,DevLoader,,*IOS\r\nHKR,,PortDriver,,RDCUASIO.PDR\r\n"
     "[Strings]\r\nP=\"Retro Driver Consortium\"\r\n";
 
+static const char bot_parent[] =
+    "[Version]\r\nProvider=\"Retro Driver Consortium\"\r\n"
+    "[RdcuMsc.AddReg]\r\nHKR,,NTMPDriver,,rdcumsc.sys\r\n";
 static const char bot_bridge[] =
     "[Version]\r\nSignature=\"$CHICAGO$\"\r\nClass=Storage\r\nProvider=%P%\r\n"
     "[Manufacturer]\r\n%P%=Models\r\n[Models]\r\nIOS=Child,RDCUMS\\GenDisk\r\n"
@@ -222,6 +225,8 @@ int main(void)
     CHECK(inst_inf_is_ours_9x_sweep(uas_bridge), "the 9x sweep accepts the UAS bridge");
     CHECK(!inst_inf_is_ours(uas_bridge), "the general check excludes the UAS bridge");
     CHECK(inst_inf_is_ours_9x_sweep(bot_bridge), "the 9x sweep accepts the BOT bridge");
+    CHECK(inst_inf_is_ours_9x_sweep(bot_parent) && !inst_inf_is_ours(bot_parent),
+          "the 9x sweep alone accepts the storage driver's own INF");
     CHECK(!inst_inf_is_ours(bot_bridge), "the general check excludes the BOT bridge");
     CHECK(!inst_inf_is_ours_9x_sweep(foreign_bridge),
           "the 9x sweep rejects the bridge filename with xHCI98's provider");

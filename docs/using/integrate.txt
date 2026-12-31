@@ -9,7 +9,7 @@ WHICH FOLDER
   98-me\    Windows 98 SE and ME (98-me\fe\: Windows 98 first edition).
             No integration route: install with SETUP.EXE, or point the
             hardware wizard at this folder.
-  95\       Windows 95. No integration route: install rdc-winwdm 1.5 or
+  95\       Windows 95. No integration route: install rdc-winwdm 1.7 or
             later first, then run SETUP.EXE from within Windows.
   nt3-4\    Windows NT 3.1 to 4.0. No integration route: install
             rdc-winwdm 1.5 or later first, then run SETUP.EXE from within

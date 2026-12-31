@@ -27,7 +27,7 @@ EXPECTED = dict(zip(ORDINARY, (CLEAN, COHERENT, COHERENT, LEFT, UNKNOWN,
 ROWS = {CLEAN: 'No USB storage driver was found; the RDC storage driver will be installed.',
         COHERENT: "NUSB's USB storage found and kept",
         LEFT: "NUSB 3.3's storage drivers are installed and complete; NUSB's own uninstall removed its USB 2.0 drivers. They will be used. Tick to move your USB drives to the RDC storage driver instead.",
-        UNKNOWN: 'An incomplete or mixed USB storage installation was found. It is left as it is. Found:'}
+        UNKNOWN: 'Setup cannot tell whose USB storage driver this is. It is left as it is, and the RDC storage driver is not installed. Found:'}
 # Older console runs logged the choice in stor_front_install.
 NOT_STAGED = (r'^storage: the front end is not staged \(list 0, nt 0, usb 1, '
               r'here 1, carried 1, bridge [01], outcome (\d+), chosen 0, nostorage 0\)$')

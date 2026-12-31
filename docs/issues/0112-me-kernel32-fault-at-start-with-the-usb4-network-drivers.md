@@ -32,8 +32,7 @@ describes the receive change. [Issue 0021](0021-me-kernel32-fault-at-start-with-
 records the same fault signature with `rdcuehci.sys` and with a platform
 driver that has no USB part.
 
-The cause is unknown. Whether the fault requires the RDC drivers on this
-rig is also unknown because every run used them. Too few runs were read
+The cause is unknown. Too few of these runs were read
 to tell whether the two builds have different fault rates.
 
 ## Evidence kept
@@ -58,12 +57,29 @@ driver, so it is not in the table above.
 
 ## What to read next time
 
-- Run the same starts on the pair rig without the package.
-- Take a memory dump at the fault.
-- Check whether holding back the drivers' work until `SYSSTATE_KERNEL32INITED`
-  removes the fault. [Record 0081](../design/0081-vmm-ehci-take-over.md)
-  uses this threshold for `rdcuehci.sys`.
+- Read the memory images taken at the fault: which thread runs, and in which
+  memory context.
+- Count the same starts with the network driver held back or left out, with the
+  connection manager unchanged.
 
 ## Counted starts
 
-In 100 later starts of a guest with the package installed and settled, and 100 starts without any RDC driver, no fault was seen ([the counts](../testing/me-start-counts-issue-0112.md)). The faults of the pair rig came in the starts right after the install; those are still to be repeated.
+In 100 later starts of a guest with the package installed and settled, and 100 starts without any RDC driver, no fault was seen ([the counts](../testing/me-start-counts-issue-0112.md)). The faults of the pair rig came in the starts right after the install; those were repeated later, see the next section.
+
+## Counted starts right after the install
+
+Two guests of a pair start together, each on a new overlay of one disk saved right after the package's install. A start counts as good when the desktop has stood for 20 seconds (30 in the first row). Emulator, one virtual processor, under heavy shared load. Every screen was "Error: 0E", nearly all at BFF62170, about 10 to 18 seconds after power-on.
+
+| Driver on the disk | Blue screens | Starts |
+|---|---|---|
+| Connection manager of 0.2.3.0, four saved disks | 25 | 208 |
+| The same with tracing, one of these disks | 21 | 108 |
+| The connection manager polls and probes only from SYSSTATE_KERNEL32INITED on; work given to it is still done at once | 12 | 160 |
+| An earlier build of the same wait | 0 | 32 |
+| The connection manager's start held back to that point as well; the network adapter then does not start | 1 | 32 |
+| Windows alone, no RDC driver | 0 | 32 |
+
+- The fault is met in the starts after the install in about one of eight to one of five, and not in the settled starts above.
+- Four runs started disks with and without the wait: 17 blue screens in 76 starts without it, 12 in 160 with it. This suggests that the wait makes the fault rarer; it is no proof. It does not remove the fault, and the cause stays open. The wait was not taken into the driver.
+- In one blue screen the connection manager had done no work of its own beyond listing the adapter. The network driver was loaded and had waited for its address.
+- On another computer with little load the disk of the second row gave 1 blue screen in 102 starts. The load may matter; the computers differ in more than that.

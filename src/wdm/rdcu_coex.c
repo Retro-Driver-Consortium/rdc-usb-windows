@@ -73,6 +73,15 @@ unsigned int RdcuCoexOldNt(unsigned int nt, unsigned int have,
     return (nt && have && (major == 3UL || major == 4UL)) ? 1U : 0U;
 }
 
+/* IRQL: any; pure, no lock. The codes are IRP_MJ_CREATE, IRP_MJ_CLOSE and
+ * IRP_MJ_CLEANUP (wdm.h). */
+unsigned int RdcuCoexHubOpens(unsigned int oldNt, unsigned int hub,
+                              unsigned int major)
+{
+    return (oldNt && hub &&
+            (major == 0x00U || major == 0x02U || major == 0x12U)) ? 1U : 0U;
+}
+
 /* The character `c` in upper case when it is a lower-case ASCII letter.
  * IRQL: any; pure, no lock. */
 static unsigned short rdcuCoexUpper(unsigned short c)

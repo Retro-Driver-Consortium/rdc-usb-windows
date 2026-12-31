@@ -853,10 +853,13 @@ static ULONG hcdDirectTransition(PHCD_CONTROLLER hc, PIRP irp)
 /* The body of hcdDirectTransition, the power gate held. Returns 1 when a
  * shutdown quirk acted and its records want flushing; *handBack set to 1
  * when the shutdown is to give the controller back (hcdShutWhy, read with
- * the function still in D0, no device IRP having come). *resumeStatus
- * receives the outcome if the controller resumes. IRQL: PASSIVE_LEVEL
- * (the gate's holder waited on it). Takes no lock itself: the caller
- * holds the power gate, and no spin lock. */
+ * the function still in D0, no device IRP having come). At a shutdown for
+ * which no device D3 is asked for (RdcuS5NoDevice), a controller whose halt
+ * the suspend did not prove has Bus Master Enable cleared here, as that D3
+ * did; a D3 asked for from the work item never came on ME, and the shutdown
+ * stood (issue 0129). *resumeStatus receives the outcome if the controller
+ * resumes. IRQL: PASSIVE_LEVEL (the gate's holder waited on it). Takes no
+ * lock itself: the caller holds the power gate, and no spin lock. */
 static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack,
                                       PNTSTATUS resumeStatus)
 {
@@ -880,6 +883,11 @@ static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack,
             hcdSuspendSettled(hc);
             hc->SuspendedInD0 = 1;
         }
+        if (hc->SuspendedInD0 && !hc->SuspendHaltProven &&
+            RdcuS5NoDevice(RdcuPlatIsVmm() ? 1UL : 0UL,
+                           (ULONG)hc->Common.SystemPower)) {
+            HcdMsg4ClearBusMaster(hc->Core);
+        }
         if (hc->Common.SystemPower == PowerSystemShutdown) {
             hcdShutFlush(hc);
             HcdPswRelease(hc);
@@ -898,9 +906,6 @@ static ULONG hcdDirectTransitionGated(PHCD_CONTROLLER hc, PULONG handBack,
     hc->WakesWithoutPower++;
     return 0;
 }
-
-static ULONG hcdSystemRequest(PHCD_CONTROLLER hc, PIRP Irp,
-                              DEVICE_POWER_STATE want);
 
 /* IRQL: PASSIVE_LEVEL (a system worker thread). Holds no lock when the item
  * starts; it takes no spin lock itself, and the power gate it takes in the
@@ -1134,6 +1139,16 @@ static NTSTATUS NTAPI hcdSystemDone(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         return STATUS_SUCCESS;
     }
 
+    if (RdcuS5NoDevice(RdcuPlatIsVmm() ? 1UL : 0UL,
+                       (ULONG)hc->Common.SystemPower)) {
+        /* The shutdown of Windows 95, 98 and ME: no device IRP asked for,
+         * the work item makes the transition and the function stays in
+         * D0; where its halt is not proved its bus mastering is ended
+         * there (hcdDirectTransitionGated). */
+        hc->PowerDirectWant = want;
+        hcdPowerDefer(hc, Irp, HCD_POWER_WORK_DIRECT);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     (VOID)hcdSystemRequest(hc, Irp, want);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }

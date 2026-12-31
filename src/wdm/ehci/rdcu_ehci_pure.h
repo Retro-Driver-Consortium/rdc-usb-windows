@@ -698,6 +698,20 @@ int RdcuEhciPowerPends(int Action);
 int RdcuEhciStopGone(int Gone, RDCU_EHCI_U32 DState);
 
 /*
+ * 1 when the system set request State asks for no device request: the
+ * shutdown's on a VMM system (Vmm: Windows 95, 98 and ME). On 98 SE the
+ * completion of a device D3 asked for with PoRequestPowerIrp makes Windows'
+ * PCI driver write 0 to every address register of the function and set
+ * D3hot, whether the request was passed down or not (read in a guest,
+ * issue 0129). MS-DOS mode and the Windows start after it come without a
+ * pass of the firmware, and a controller that is reset at its return to D0
+ * then has no resources at all (Code 29). Windows' own USB drivers leave
+ * theirs in D0 there. rdcuxhci.sys has the same rule, RdcuS5NoDevice.
+ * IRQL: any.
+ */
+int RdcuEhciShutNoDevice(int Vmm, RDCU_EHCI_U32 State);
+
+/*
  * Where the controller is given back to its firmware (rdc-usb-core record
  * 0043, UsbBiosReturn; design record 0015, section 5.3.1, questions 590 and
  * 591): 1 at S5, at the remove of a present controller and after a failed
@@ -937,8 +951,9 @@ RDCU_EHCI_U32 RdcuEhciPmCap(const RDCU_EHCI_U8 *Hdr, RDCU_EHCI_U32 Len);
     X("RdcUsbOhciOutPackets")       \
     X("RdcUsbForceBulkOnly")        \
     X("RdcUsbBulkOnlyOwnId")        \
-    X("RdcUsbInterruptMode")
-#define RDCU_EHCI_SETTING_COUNT     9
+    X("RdcUsbInterruptMode")        \
+    X("RdcUsbIsoBeforeInterrupt")
+#define RDCU_EHCI_SETTING_COUNT     10
 
 /*
  * Row 0, RdcUsbLogVerbosity, is a level of the one logging scale
@@ -1556,7 +1571,7 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
  */
 
 /* The contract's table of settings (rdcuhost.h, RDCU_SET_*, table version
-   6) by index, and an entry's state. */
+   7) by index, and an entry's state. */
 #define RDCU_EHCI_SET_XHCI_TIMEOUT  0
 #define RDCU_EHCI_SET_OHCI_OUT      1
 #define RDCU_EHCI_SET_DEBUG         2
@@ -1572,8 +1587,10 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
 #define RDCU_EHCI_SET_DOORBELL_READBACK 11
 #define RDCU_EHCI_PACKET_ALIGN_DEFAULT 1UL
 #define RDCU_EHCI_DOORBELL_READBACK_DEFAULT 1UL
-#define RDCU_EHCI_SET_COUNT         12
-#define RDCU_EHCI_SET_VERSION       6
+#define RDCU_EHCI_SET_ISO_BEFORE_INTERRUPT 12
+#define RDCU_EHCI_ISO_BEFORE_INTERRUPT_DEFAULT 1UL
+#define RDCU_EHCI_SET_COUNT         13
+#define RDCU_EHCI_SET_VERSION       7
 #define RDCU_EHCI_SET_ABSENT        0
 #define RDCU_EHCI_SET_FOUND         1
 
@@ -1584,7 +1601,8 @@ RDCU_EHCI_U32 RdcuEhciGateLink(const RDCU_EHCI_GATE *G, const RDCU_EHCI_GATE *Re
  * seam's core gave at its own read of it (OsGetConfig's second argument at
  * each call: RdcUsbOhciOutPackets 0, RdcUsbDebugLevel (row 0, always
  * found: RdcuEhciDebugLevel, the scale's default level), RdcUsbHubMultiTt 0,
- * RdcUsbUsb3Hubs 1, RdcUsbVendorConfig 1, and RdcUsbMaxPciBus 255 and the
+ * RdcUsbUsb3Hubs 1, RdcUsbVendorConfig 1, RdcUsbIsoBeforeInterrupt 1
+ * (rdc-usb-core record 0129), and RdcUsbMaxPciBus 255 and the
  * xHCI command timeout of 5,000 ms, which this host reads from no row);
  * RdcUsbAmdSmbusRev is Smbus, FOUND when it is an answer (0 to FFh), else
  * RDCU_EHCI_SMBUS_UNKNOWN and ABSENT. The isochronous queue entry is

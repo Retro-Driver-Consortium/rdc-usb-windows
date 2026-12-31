@@ -1,0 +1,41 @@
+/*
+ * rdcupgv.rc - the version resource of rdcupg.dll, a 16-bit library.
+ *
+ * The Microsoft resource compiler takes it, and scripts\vxd-version.py turns
+ * it into the 16-bit form (build-programs.psm1, New-Win16Version): Open
+ * Watcom's wrc writes wrong block lengths and the build's time.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.
+ */
+
+#include "rdcu_version.h"
+
+1 VERSIONINFO
+FILEVERSION     XHCI_VER_CSV
+PRODUCTVERSION  XHCI_VER_CSV
+FILEFLAGSMASK   0x3FL
+FILEFLAGS       0
+FILEOS          0x00000001L     /* VOS__WINDOWS16 */
+FILETYPE        0x00000002L     /* VFT_DLL */
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName",      "Retro Driver Consortium\0"
+            VALUE "FileDescription",  "USB property pages for Windows 95 Device Manager (RDC)\0"
+            VALUE "FileVersion",      XHCI_VER_STR "\0"
+            VALUE "InternalName",     "rdcupg.dll\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Retro Driver Consortium. Original author: Yeo Kheng Meng.\0"
+            VALUE "OriginalFilename", "rdcupg.dll\0"
+            VALUE "ProductName",      "RDC USB host controller driver for xHCI\0"
+            VALUE "ProductVersion",   XHCI_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

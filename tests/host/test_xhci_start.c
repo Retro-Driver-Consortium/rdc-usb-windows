@@ -491,8 +491,25 @@ static NTSTATUS hcdParseResources(PHCD_CONTROLLER hc, PIRP irp)
 { (void)hc; (void)irp; return STATUS_SUCCESS; }
 static NTSTATUS hcdSettleDelivery(PHCD_CONTROLLER hc)
 { (void)hc; return STATUS_SUCCESS; }
+/* mapKeeps: the address bits above 4 GB this kernel keeps. */
+static PHYSICAL_ADDRESS mapAsked;
+static UCHAR mapWindow[0x10000];
+static ULONG mapKeeps = 0xFFFFFFFFUL;
+static ULONG unmapCalls;
 static PVOID MmMapIoSpace(PHYSICAL_ADDRESS address, ULONG length, int cache)
-{ (void)address; (void)length; (void)cache; mapCalls++; return mapFails ? NULL : &core; }
+{ (void)length; (void)cache; mapAsked = address; mapCalls++; return mapFails ? NULL : mapWindow; }
+static void MmUnmapIoSpace(PVOID va, ULONG length)
+{ (void)length; if (va == mapWindow) unmapCalls++; }
+static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID va)
+{
+    PHYSICAL_ADDRESS at = mapAsked;
+
+    at.LowPart += (ULONG)((PUCHAR)va - mapWindow);
+    at.HighPart = (long)(((ULONG)at.HighPart +
+                          (at.LowPart < mapAsked.LowPart ? 1UL : 0UL)) & mapKeeps);
+    return at;
+}
+#include "rdcumap.h"
 
 #define HcdMsg4Connect(hc) STATUS_UNSUCCESSFUL
 #define hcdMsgConnect(hc, conn, disconn) STATUS_UNSUCCESSFUL
@@ -623,6 +640,7 @@ RDCU_STATUS RdcuCtlResume(RDCU_CTL *ctl)
 #define HcdQuirkShutdownFlush(hc) ((void)0)
 #define hcdShutWhy(hc) 0UL
 #define hcdShutThreadStart(hc, irp, why) 0UL
+#define hcdSystemRequest(hc, irp, want) 0UL
 #define hcdResumeKeepWait(hc) ((void)++keepWaits)
 #define PoSetPowerState(device, type, state) ((void)(++powerReports, reportedPower = (state).DeviceState))
 #define IoCompleteRequest(irp, boost) ((void)(++completions, completedStatus = (irp)->IoStatus.Status))
@@ -650,6 +668,11 @@ static long hcdReadDword(PHCD_CONTROLLER hc, const wchar_t *name, ULONG *value)
     *value = ExtendedTbcValue;
     return ExtendedTbcStatus;
 }
+
+/* src/wdm/rdcu_s5hb.c, linked in; its header brings types of its own. */
+ULONG RdcuS5NoDevice(ULONG vmm, ULONG system);
+/* The shutdown's stop of the bus mastering is test_s5dev's; no shutdown here. */
+static VOID HcdMsg4ClearBusMaster(CORE *c) { (void)c; }
 
 #include "xhci-start-paths.h"
 
@@ -774,6 +797,7 @@ static void testRecords(void)
     in.Driver = RDCU_SFR_DRV_XHCI;
     in.Step = RDCU_SFR_STEP_MAP;
     in.Detail = 8;
+    hostFamily = 0;
     hc.BarRaw.LowPart = 0x1234;
     hc.BarRaw.HighPart = 1;
     recordWindow(&hc, &in);
@@ -783,6 +807,12 @@ static void testRecords(void)
     recordWindow(&hc, &in);
     CHECK("record keeps translated high BAR", in.BarHigh == 2 &&
           in.BarLow == 0xFEDC0000UL && (in.Flags & RDCU_SFR_F_MEMORY));
+    hostFamily = 2;
+    hc.BarTranslated.LowPart = 0xFFFFF000UL;
+    hc.BarTranslated.HighPart = 0;
+    recordWindow(&hc, &in);
+    CHECK("NT records the translated BAR that crosses 4 GB", in.BarHigh == 0 &&
+          in.BarLow == 0xFFFFF000UL);
 
     for (version = 1; version <= 2; version++) {
         size_t size = version == 1 ? RDCU_SFR_V1_BYTES : RDCU_SFR_BYTES;
@@ -795,7 +825,9 @@ static void testRecords(void)
         CHECK("Tree parses high BAR record", tr_sfr_parse(bytes, size, &record));
         tr_text_init(&text, line, sizeof(line));
         tr_sfr_text(&text, &record);
-        CHECK("Tree explains the high BAR", strstr(line, "Above 4G Decoding") != NULL);
+        CHECK("Tree explains the high BAR", strstr(line,
+              "This Windows cannot reach the address of this controller's registers. "
+              "Turn off Above 4G Decoding in firmware setup.\r\n") != NULL);
 
         in.Step = RDCU_SFR_STEP_OTHER;
         in.Detail = 9;
@@ -1565,6 +1597,37 @@ int main(void)
     mapFails = 1;
     CHECK("x86 NT failed map logs BAR without changing status", startMap(&hc, NULL) ==
           STATUS_INSUFFICIENT_RESOURCES && mapCalls == 1 && flushedMapNotes == 2);
+    for (hostFamily = 1; hostFamily <= 3; hostFamily++) {
+        reset(&hc);
+        hc.BarTranslated.LowPart = 0x01100000UL;
+        hc.BarTranslated.HighPart = 0x60;
+        hc.BarLength = 0x10000UL;
+        CHECK("NT starts on a high BAR its kernel maps", startMap(&hc, NULL) == STATUS_SUCCESS &&
+              hc.BarVa == mapWindow && mapCalls == 1);
+        reset(&hc);
+        hc.BarTranslated.LowPart = 0x01100000UL;
+        hc.BarTranslated.HighPart = 0x60;
+        hc.BarLength = 0x10000UL;
+        mapKeeps = 0x3F;
+        unmapCalls = 0;
+        CHECK("NT refuses a high BAR its kernel maps elsewhere", startMap(&hc, NULL) ==
+              STATUS_DEVICE_CONFIGURATION_ERROR && hc.BarVa == NULL && mapCalls == 1 &&
+              unmapCalls == 1 && releaseCalls == 1 &&
+              hc.SfrStep == RDCU_SFR_STEP_MAP && hc.SfrDetail == RDCU_SFR_AT_BAR_HIGH);
+        CHECK("and its log names the address", flushedMapNotes == 2);
+        reset(&hc);
+        hc.BarTranslated.LowPart = 0xFFFFF000UL;
+        hc.BarLength = 0x2000UL;
+        CHECK("NT starts on a BAR across 4 GB", startMap(&hc, NULL) == STATUS_SUCCESS &&
+              hc.BarVa == mapWindow);
+        reset(&hc);
+        hc.BarTranslated.LowPart = 0xFFFFF000UL;
+        hc.BarLength = 0x2000UL;
+        mapKeeps = 0;
+        CHECK("and refuses it where the kernel keeps no high bit", startMap(&hc, NULL) ==
+              STATUS_DEVICE_CONFIGURATION_ERROR && hc.BarVa == NULL);
+        mapKeeps = 0xFFFFFFFFUL;
+    }
 
     testBridgeWalk();
     testBridgeAccessFailures();

@@ -109,3 +109,24 @@ longer fits the older baselines above.
 
 Run with MSVC 6.0 (`--msvc`): 234 release checks and
 242 QEMU checks, 0 failures; 92 failures in each on the baseline.
+
+## The mapping held to its address
+
+Design record 0271, section 3.1. `test_map` compiles `rdcumap.h` and
+`rdcucm.sys`'s lines around it against a kernel that keeps only some
+address bits: below 4 GB, at 4 GB, across it, the last window the kernel
+holds, the first above it, a first byte right and a last one wrong, the
+reverse, a range past the end of 64 bits, a mapping Windows refuses, and
+VMM. `test_xhci_start` and `test_trlgx` run the xHCI and EHCI start
+paths on such a kernel.
+
+MSVC 6.0, and WDK 7.1 for the x64 leg: `test_map` 79 checks,
+`test_map-amd64` 79, `test_xhci_start` 454, `test_xhci_start_qemu` 462,
+`test_trlgx` 1293, 0 failures. With the check taken out of the helper:
+34, 34, 9 (`test_xhci_start`) and 7 (`test_trlgx`) failures. Nine more
+altered copies (one byte asked alone, the window not given back, its
+pointer kept, no wrap test, the question asked below 4 GB or under VMM,
+the first byte's half alone deciding, another status) each fail
+`test_map` on both.
+
+No guest has a controller above 4 GB on a kernel that cannot reach it.

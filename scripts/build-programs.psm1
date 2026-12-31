@@ -274,6 +274,22 @@ function Invoke-ToolCmd {
     return @{ Code = $code; Output = (@($out) | ForEach-Object { "$_" }) }
 }
 
+function New-Win16Version {
+    # The version resource of a 16-bit program: $Dir\<Name>v.rc compiled by
+    # MSVC 6.0's rc and turned into the 16-bit form in $Dir\<Name>.ver, which
+    # <Name>.rc takes as raw data (scripts\vxd-version.py says the form).
+    # Returns $null, or why it was not made.
+    param($Kits, [string]$Dir, [string]$Name)
+    $why = Test-ToolKit $Kits "msvc6"
+    if ($null -ne $why) { return $why }
+    $r = Invoke-ToolCmd $Kits "msvc6" $Dir "rc /fo ${Name}v.res ${Name}v.rc"
+    if ($r.Code -ne 0) { return "${Name}v.rc did not compile: $($r.Output -join ' ')" }
+    $python = if ($env:RDCU_PYTHON) { $env:RDCU_PYTHON } else { "python" }
+    $o = @(& $python -I (Join-Path $PSScriptRoot "vxd-version.py") --payload (Join-Path $Dir "${Name}v.res") (Join-Path $Dir "$Name.ver") 2>&1)
+    if ($LASTEXITCODE -ne 0) { return "${Name}.ver was not made: $($o -join ' ')" }
+    return $null
+}
+
 function Get-FirstError {
     param([string[]]$Lines)
     foreach ($l in $Lines) { if ($l -match "(fatal error|error) [A-Z]+\d+|Error!|: error ") { return $l.Trim() } }
@@ -436,4 +452,4 @@ function New-Rt31InstallerObject {
     New-ImportNameObject $Path $names
 }
 
-Export-ModuleMember -Function Get-Kits, New-ProgramStage, Test-ToolKit, Get-ToolEnvTable, Invoke-ToolCmd, Invoke-Program, Get-FirstError, New-ImportNameObject, New-Rt31Object, New-Rt31InstallerObject
+Export-ModuleMember -Function Get-Kits, New-ProgramStage, Test-ToolKit, Get-ToolEnvTable, Invoke-ToolCmd, New-Win16Version, Invoke-Program, Get-FirstError, New-ImportNameObject, New-Rt31Object, New-Rt31InstallerObject

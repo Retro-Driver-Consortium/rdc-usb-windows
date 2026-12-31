@@ -429,7 +429,8 @@ static void test_real(void)
                  "RdcUsbForceBulkOnly 0: UAS served on NT 3.1 to 4.0 by rdcumsc.sys (function-drivers record 0057)");
         CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbBulkOnlyOwnId")), 1, "RdcUsbBulkOnlyOwnId 1");
         CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbInterruptMode")), 0, "NT writes RdcUsbInterruptMode as DWORD 0");
-        CHECK_EQ(d->Sects[s].Count, 10, "the Driver key and its nine settings");
+        CHECK_EQ(dword_of(find_val(d, s, "Driver", "RdcUsbIsoBeforeInterrupt")), 1, "RdcUsbIsoBeforeInterrupt 1");
+        CHECK_EQ(d->Sects[s].Count, 11, "the Driver key and its ten settings");
         s = d->Ids[find_id(d, "USB\\RDCUUHCI_ROOT_HUB")].Sect;
         CHECK_EQ(d->Sects[s].Count, 0, "a root hub's .NT section writes no value");
         CHECK_EQ(d->Sects[s].Function, 1, "rdcuehci is the root hub's function driver");
@@ -1501,13 +1502,20 @@ static void test_set_gate(void)
     int pirq = inst_value_find("RdcUsbIntelIrqRoute");           /* PIRQ */
     int msi = inst_value_find("RdcUsbMsiStrategy");              /* NT5_XHCI */
     int mark = inst_value_find("RdcUsbMarkRestart");             /* MARK */
+    int mode = inst_value_find("RdcUsbInterruptMode");           /* ANY_XHCI */
+    int isa = inst_value_find("RdcUsbMsiIsaIrq");                /* NT5_XHCI */
+    int share = inst_value_find("RdcUsbMsiShare");               /* NT5_XHCI */
+    int pools = inst_value_find("RdcUsbMsiPools");               /* NT5X86_XHCI */
+    int route = inst_value_find("RdcUsbIntelNoRouteIrq");        /* NOROUTE */
     int i;
 
     CHECK(imod >= 0 && logv >= 0 && cmmode >= 0 && sil >= 0 && keepbot >= 0 &&
-              psw >= 0 && pirq >= 0 && msi >= 0 && mark >= 0,
+              psw >= 0 && pirq >= 0 && msi >= 0 && mark >= 0 && mode >= 0 &&
+              isa >= 0 && share >= 0 && pools >= 0 && route >= 0,
           "the gate's rows are all in the table");
     if (imod < 0 || logv < 0 || cmmode < 0 || sil < 0 || keepbot < 0 ||
-        psw < 0 || pirq < 0 || msi < 0 || mark < 0) {
+        psw < 0 || pirq < 0 || msi < 0 || mark < 0 || mode < 0 ||
+        isa < 0 || share < 0 || pools < 0 || route < 0) {
         return;
     }
     /* The older systems: Windows 95 and each of NT 3.1 to 4.0. */
@@ -1533,8 +1541,19 @@ static void test_set_gate(void)
               "the port-switch row is read there");
         CHECK(inst_value_allowed(pirq, &env, 1UL),
               "the interrupt-route row is read there");
-        CHECK(!inst_value_allowed(msi, &env, 1UL),
-              "a 2000-and-later row is refused");
+        /* Interrupt mode 4 and the two values it goes by, on NT alone. */
+        CHECK(inst_value_allowed(mode, &env, 2UL), "polling applies");
+        CHECK_EQ(inst_value_allowed(mode, &env, 4UL), nt[i], "mode 4 on NT alone");
+        CHECK(!inst_value_allowed(mode, &env, 3UL) && !inst_value_allowed(mode, &env, 5UL),
+              "Windows' own message is refused, and a value outside the row");
+        CHECK_EQ(inst_value_allowed(msi, &env, 1UL), nt[i], "its strategy on NT alone");
+        CHECK(!inst_value_allowed(msi, &env, 2UL), "a strategy there is not");
+        CHECK_EQ(inst_value_allowed(isa, &env, 5UL), nt[i], "its IRQ on NT alone");
+        CHECK(!inst_value_allowed(isa, &env, 24UL) && !inst_value_allowed(isa, &env, 12UL),
+              "an input above 23 and an IRQ outside the row are refused");
+        CHECK(!inst_value_allowed(share, &env, 1UL) && !inst_value_allowed(pools, &env, 1UL) &&
+                  !inst_value_allowed(route, &env, 1UL),
+              "the rows the driver does not go by there are refused");
         CHECK(!inst_value_allowed(mark, &env, 1UL),
               "the mark service's row is refused");
     }
@@ -1547,6 +1566,12 @@ static void test_set_gate(void)
     CHECK(!inst_env_older(&env), "2000 is not one of the older systems");
     CHECK(inst_value_allowed(keepbot, &env, 1UL),
           "the keep-the-drive row is allowed on 2000 itself");
+    CHECK(inst_value_allowed(mode, &env, 4UL) && inst_value_allowed(isa, &env, 24UL),
+          "2000 takes mode 4 and an input above 23");
+    env_set(&env, 1, 6, 0);
+    CHECK(!inst_value_allowed(mode, &env, 4UL), "Vista does not take mode 4");
+    env_set(&env, 0, 4, 10);
+    CHECK(!inst_value_allowed(mode, &env, 4UL), "98 SE does not either");
 }
 
 static void test_set_rec(void)

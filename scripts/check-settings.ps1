@@ -2229,7 +2229,7 @@ function Read-Exemptions {
 
 $notArrivedRel = "scripts/settings/not-arrived.allow"
 $dataNamesRel = "scripts/settings/data-names.allow"
-$naParts = @("connection manager", "port filter", "networking", "UAS", "mark service", "class package")
+$naParts = @("connection manager", "port filter", "networking", "UAS", "mark service", "class package", "install record")
 $dnKinds = @("device id", "device object name", "INF or file name", "SilentClasses entry", "take record", "install record", "BIOS value name", "Windows value name")
 
 function Read-NotArrived {
@@ -2869,6 +2869,8 @@ function Get-NotArrivedRow {
     $l = $File.Replace("\", "/").ToLowerInvariant()
     if (-not (Test-ProgramFile $l) -and -not ($l.StartsWith("src/include/") -and $null -eq (Get-DriverDir $l))) { return $null }
     $row = $na.ByName[$Name]
+    # The install record's own names: the one file that spells them.
+    if ($row.Part -eq "install record" -and $l -ne "src/installer/rdcu_inst_core.c") { return $null }
     $row.Matched = $true
     return $row
 }
@@ -2939,7 +2941,7 @@ $docs = $docText.ToString()
 $checked = @{}
 foreach ($r in $reads) {
     if (Test-ProgramFile $r.File) {
-        $key = "program|$($r.Name)"
+        $key = if ($na.ByName.ContainsKey($r.Name) -and $na.ByName[$r.Name].Part -eq "install record") { "program|$($r.Name)|$($r.File)" } else { "program|$($r.Name)" }
         if ($checked.ContainsKey($key)) { continue }
         $checked[$key] = $true
         $at = "$($r.File) line $($r.Line)"

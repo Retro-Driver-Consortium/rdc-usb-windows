@@ -5,6 +5,7 @@ hal.dll!KeAcquireSpinLock
 hal.dll!KeReleaseSpinLock
 # ntoskrnl.exe SHA-256 53fbab64fc65db823540bb6987ffeac0b869b09744739c94eb5cdd1ecf3eea58
 ntoskrnl.exe!KeQueryTickCount
+ntoskrnl.exe!ZwSetInformationThread
 
 # Also recorded in usbnt-exports.csv (kernel NT 3.5, ntoskrnl.exe 3.50.800.1).
 ntoskrnl.exe!RtlCreateRegistryKey

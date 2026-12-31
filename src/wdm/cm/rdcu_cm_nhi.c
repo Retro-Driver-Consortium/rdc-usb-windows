@@ -69,6 +69,7 @@
 #include "../rdcu_version.h"
 #include "rdcu_cm.h"
 #include "../rdcu_coexk.h"
+#include "../rdcumap.h"
 #include "rdcu_cm_nvlink.h"
 #include "rdcu_cm_pwrr.h"
 
@@ -4279,6 +4280,7 @@ VOID CmNhiStartWork(PCM_NHI nhi)
     ULONG mode;
     ULONG v;
     ULONG profile;
+    PVOID window;
 
     nhi->StartStatus = STATUS_SUCCESS;
     nhi->BindOwed = 0;
@@ -4363,11 +4365,12 @@ VOID CmNhiStartWork(PCM_NHI nhi)
         cmInert(nhi, CM_INERT_POWER);
         return;
     }
-    nhi->BarVa = (PUCHAR)MmMapIoSpace(nhi->BarPhys, nhi->BarLength,
-                                      MmNonCached);
+    nhi->StartStatus = RdcuMapWindow(nhi->BarPhys, nhi->BarLength, &window);
+    nhi->BarVa = (PUCHAR)window;
     if (nhi->BarVa == NULL) {
         CmLogNote(nhi, "cm.bar.unmapped", nhi->BarLength);
-        nhi->StartStatus = STATUS_INSUFFICIENT_RESOURCES;
+        CmLogNote(nhi, "cm.bar.unmapped.low", nhi->BarPhys.LowPart);
+        CmLogNote(nhi, "cm.bar.unmapped.high", (ULONG)nhi->BarPhys.HighPart);
         return;
     }
     /* The platform's USB4 handover, where the firmware's own code would

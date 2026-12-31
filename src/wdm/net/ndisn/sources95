@@ -17,4 +17,5 @@ SOURCES=rdcu_95_main.c \
         rdcu_nc_lookup_95.c \
         rdcu_nc.c \
         rdcu_nc_oid.c \
-        ..\net_frame.c
+        ..\net_frame.c \
+        rdcun95.rc

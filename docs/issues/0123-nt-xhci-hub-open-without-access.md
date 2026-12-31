@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State.** The USB Tree works around it. The driver is unchanged and open.
+**State.** Closed in the source: the driver completes the open. The USB Tree keeps its second try for drivers of earlier releases.
 
 ## What was observed
 
@@ -33,6 +33,17 @@ Read with the changed Tree, a stick on qemu-xhci and a second one behind a USB 1
 
 With nothing open, `/eject` ended with exit code 0 for each, and each was gone from the list, also after it was unplugged. On NT 4.0 a user who is only in the group Users got the same list as the administrator, for a stick on each controller.
 
-## Open
+## The driver
 
-`rdcuxhci.sys` could complete CREATE, CLOSE and CLEANUP on its root hub and hub PDOs (an external hub's by the code only) as `rdcuehci.sys` does. Earlier Trees and other programs would then open the hub too. It changes what other systems see, so it needs readings there.
+On Windows NT 3.1 to 4.0 `rdcuxhci.sys` completes CREATE, CLOSE and CLEANUP on its root hub's PDO and on an external hub's with success, as the FDO above does (`RdcuCoexHubOpens` in `src/wdm/rdcu_coex.c`). Every other request, every PDO that is no hub's and every other system are as before.
+
+Read on Windows NT 4.0 under rdc-winwdm 1.9 in QEMU, `CreateFile` on each name and the hub's node information twice on each handle; the root hub in two runs with each driver, the hub in one:
+
+| Name | Access asked | 0.2.3.0 | Changed driver |
+|---|---|---|---|
+| `RDCURH1` (root hub) | none | error 50 | opened, 4 ports |
+| `RDCURH1` | read; read and write | opened, 4 ports | opened, 4 ports |
+| `RDCUHUB3` (an external hub) | none | error 50 | opened, 8 ports |
+| `RDCUHUB3` | read; read and write | opened, 8 ports | opened, 8 ports |
+
+Not read: NT 3.1, 3.5 and 3.51 with the changed driver, and an earlier USB Tree on it.

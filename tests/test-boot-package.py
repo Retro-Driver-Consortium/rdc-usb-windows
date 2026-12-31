@@ -1403,13 +1403,15 @@ $text = Get-FirstEditionInf ([IO.File]::ReadAllText($Original))
 [IO.File]::WriteAllText($Variant, $text, [Text.Encoding]::ASCII)
 ''')
                 ps(helper, self.root / "scripts/make-packages.ps1", original_inf, first_edition_inf)
+                silent_list = (ROOT / "src/installer/rdcusil.reg").read_bytes()
+                stage(self.root / "src/installer/rdcusil.reg", silent_list)
                 for arch, names in (
                     ("x86", ("SETUP", "RDCUINST", "RDCUWIZ", "RDCUSCR", "RDCUFIN")),
                     ("amd64", ("RDCUIN64", "RDCUWZ64", "RDCUSC64", "RDCUFN64")),
                     ("win16", ("RDCUDI",)),
                 ):
                     for name in names:
-                        data = name.encode("ascii") + b" This system is supported from release 2"
+                        data = name.encode("ascii") + b" This system is supported from release 2" + silent_list
                         image = name + ".EXE"
                         stage(installer / arch / image, data)
                         stage(self.pkg / ("SETUP.EXE" if name == "SETUP" else "tools/rdcuinst/" + image),

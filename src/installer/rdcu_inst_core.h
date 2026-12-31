@@ -163,7 +163,8 @@ int inst_inf_older_owned(const char *old, const char *package, const char *servi
 /* Whether [Version] names the RDC provider, with string tokens resolved. */
 int inst_inf_provider_is_rdc(const char *text);
 int inst_inf_rdc_driver(const char *text, const char *name, const char *file);
-/* The 9x uninstall sweep also recognizes the two IOS bridge INFs. */
+/* The 9x uninstall sweep also recognizes the storage driver's INFs and the
+ * two IOS bridge INFs. */
 int inst_inf_is_ours_9x_sweep(const char *text);
 
 /* ---- ids --------------------------------------------------------------------- */
@@ -907,6 +908,20 @@ int inst_keepbot_seed_all(int scanOk, const struct _INST_VNOW *all, int n);
 int inst_psw_propose(int listedNew, int mwState, int scanOk,
                      const struct _INST_VNOW *all, int n);
 
+/* 1 when data is a SilentClasses entry that a flash drive or other USB
+ * disk (class 08, SCSI, Bulk-Only) matches, as rdcu_silent.c reads it. */
+int inst_silent_disk_entry(const unsigned char *data, size_t bytes);
+
+/* RdcUsbSilentInstall on 98 and ME: 1 when Setup turns it on by itself.
+ * listDisk: Windows' own list already has a USB disk entry. installed: the
+ * package's Add/Remove Programs entry is there, so this run is an update. The
+ * value must be absent machine-wide (mwState 0) and at every controller
+ * Windows has an entry for, plugged in or not (keysNone). A controller
+ * installed before has a 0, from the INF or from the USB Tree: the two cannot
+ * be told apart, so it is kept. */
+int inst_silent_propose(int nt, int listDisk, int installed, int mwState,
+                        int keysNone);
+
 /* The proposal is written only after this run installed xhci98 on a
  * listed controller: never before the install, so a refused, failed or
  * cancelled install, a run that installs no listed controller and a
@@ -1294,6 +1309,27 @@ typedef struct _INST_OPTS {
     int SetShow;            /* /set /show [text]: the listing (49.38)    */
     char SetFind[INST_TEXT_CHARS];
 } INST_OPTS;
+
+/* The class driver sets with a box of their own on Windows 95 and NT 3.1 to
+ * 4.0 (design record 0057, section 19). */
+#define INST_SET_STOR   0
+#define INST_SET_SER    1
+#define INST_SET_PRN    2
+#define INST_SETS       3
+/* A set's box, its two switches, and the reserved setting name that says in
+ * the install's record that the user left it out ("" for no set). */
+const char *inst_set_label(int set);
+/* The box itself on the Components page. The storage set's names UAS too. */
+const char *inst_set_box(int set);
+const char *inst_set_switches(int set);
+const char *inst_set_off_name(int set);
+/* What the plan says of a set that is taken away, and what to do first. */
+const char *inst_set_away(int set);
+/* 1 name is one of the reserved setting names. */
+int inst_set_off_any(const char *name);
+/* What the command line says of a set, the last switch counting: 1 ticked,
+ * 0 not ticked, -1 nothing. */
+int inst_set_switch(const INST_OPTS *o, int set);
 
 /* XHCIINST /toomany's text (task 44.4; record 23 section 2): INSTALL.BAT's
  * refusal of a command line that reaches %9 on 98 SE and ME, said by the
@@ -2393,6 +2429,11 @@ int inst_scsi_disk_of(const char *instance, const char *unitId,
 /* 1 when id is an entry of the XHCIUAS enumerator, which only rdcuas.sys
  * creates (a UAS unit). */
 int inst_uas_unit_id(const char *id);
+/* 1 when id is a storage unit that only rdcumsc.sys creates. */
+int inst_stor_unit_id(const char *id);
+/* inst_remove_rank on 98 SE and ME, where the uninstall also removes the
+ * USB storage devices and serial adapters on this package's drivers. */
+int inst_remove_rank_9x(const char *id, const char *service);
 enum { INST_USB_STORAGE_NONE, INST_USB_STORAGE_BULK, INST_USB_STORAGE_UAS };
 int inst_usb_storage(const char *ids, size_t bytes);
 enum { INST_USB_STALE = 1, INST_USB_OTHER_STORAGE = 2 };
@@ -2770,6 +2811,9 @@ const char *inst_window_refusal(const INST_OPTS *opts, int argc, char **argv);
 /* Record 26 section 6.5 (task 43.4): the USB storage drivers, 98 SE. */
 #define INST_PT_STOR            41
 #define INST_PT_STOR_T          42
+/* The same drivers' box on Windows 95 and NT 3.1 to 4.0, where UAS has no
+ * box of its own. */
+#define INST_PT_STOR_OLD        69
 /* Record 26 section 5.3.1 case 5: 8 and 8.1, no connection manager. */
 #define INST_PT_WELCOME_TOOLS   43
 /* Design record 30 section 7.1: S98VSD.VXD's box, and its greyed form on
@@ -2914,6 +2958,11 @@ INST_U32 inst_prog_pos(const INST_PROG *p, INST_U32 now);
 #define INST_PV_NT              0
 #define INST_PV_9X              1
 
+/* The Components page's on Windows 95 and on NT 3.1 to 4.0, whose boxes are
+ * their own. */
+#define INST_CV_95              3
+#define INST_CV_NT              4
+
 /* The topics, one text each. */
 #define INST_HELP_WELCOME       0
 #define INST_HELP_UWELCOME      1
@@ -2932,7 +2981,9 @@ INST_U32 inst_prog_pos(const INST_PROG *p, INST_U32 now);
 #define INST_HELP_PROGRESS_9X   14
 #define INST_HELP_CLASS         15
 #define INST_HELP_BOOT          16
-#define INST_HELP_COUNT         17
+#define INST_HELP_COMP_95       17
+#define INST_HELP_COMP_NT       18
+#define INST_HELP_COUNT         19
 
 /* The help window's text control, in dialog units (xhciwiz.rc IDD_HELP):
  * every text is inst_page_cols wide; one longer than inst_page_rows

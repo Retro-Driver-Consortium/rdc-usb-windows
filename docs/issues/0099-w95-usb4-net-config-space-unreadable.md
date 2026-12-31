@@ -46,3 +46,7 @@ rdc-winwdm's issue 0032 reads `cm.net.mbox.none` as a mailbox that was found and
 The deferred Windows 95 enumeration of design record 0267, section 4.3, is not a cause: the host serves every BusRelations request it is given, and none came after the first.
 
 State: the host part is fixed in rdc-winwdm 1.5. Causes 1 and 2 are addressed here, readings owed (task 25.13-R), by [design record 0275](../design/0275-rdcupfw-windows-95-line-pass-and-mailbox.md) ([issue 0106](0106-w95-usb4-nhi-line-and-mailbox.md)). `RDCUPFW.VXD` makes no line pass on Windows 95, and it writes its mailbox address into its device block at `Sys_Critical_Init`; `rdcucm` logs `cm.net.mbox.why` with the reason for a failed lookup. Their guest readings are task 25.13-R.
+
+## Read on the code of 0.2.3.0
+
+One emulator run on Windows 95 OSR2 with rdc-winwdm: neither cause shows. `rdcucm.sys` is given an interrupt resource (`cm.irq.resource=00011001`), its BusRelations answer lists one device, and Windows shows "New Hardware Found" for "USB4 and Thunderbolt Network (RDC)". The run then stood at Windows' own box for the computer name. That the network driver starts and passes traffic is not shown; USB4 networking on Windows 95 stays unsupported until it is.

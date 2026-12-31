@@ -24,9 +24,36 @@ Under VMM (`RdcuPlatIsVmm()`), a memory BAR whose raw or translated address has 
 
 `RDCUPFW.VXD` cannot move the BAR: it closes a bridge's prefetchable window above 4 GB and logs an xHCI BAR above 4 GB, and the xHCI BAR is a non-prefetchable window it does not touch (`src/vxd/pfw/README.md`). Relocating a BAR at `Sys_Critical_Init` would need free decoded space below 4 GB behind every bridge on the path, which RDCUPFW does not track; so the driver refuses rather than map a wrong address.
 
-On x86 NT, where `MmMapIoSpace` refuses such an address itself (no PAE), the driver now logs the translated BAR when the mapping fails. The refusal is unchanged.
+On NT the driver logs the translated BAR when the mapping fails (x86 at first, x64 too since section 3.1). A failed mapping refuses the start as before.
 
 `rdcuehci.sys` already refused a raw memory window above 4 GB (`RDCU_EHCI_PICK_HIGH`); under VMM it now also refuses a translated one, before mapping, with the translated address in the record (`RdcuEhciPickWindow`).
+
+### 3.1 The mapping held to its address on NT
+
+An earlier form of section 3 took it that NT's `MmMapIoSpace` refuses an address it cannot map. It does not: a page table entry keeps fewer address bits than a 64-bit BAR has, how many depends on the kernel, and the bits above are dropped without a word, so another address is mapped ([issue 0139](../issues/0139-nt-high-bar-mapped-at-another-address.md)).
+
+`rdcuxhci.sys`, `rdcuehci.sys` and `rdcucm.sys` now map their register window through one helper, `RdcuMapWindow` (`src/wdm/rdcumap.h`), x86 and x64 alike. Where the platform answer is not VMM:
+
+- a range that runs past the end of the 64-bit address space is refused before it is mapped;
+- a window whose last byte lies above 4 GB is mapped, and before anything is read or written there `MmGetPhysicalAddress` is asked where its first and last bytes lead. When either is not the address asked for, the window is unmapped and the start fails.
+
+A window below 4 GB is mapped with the same one call as before, and so is every window under VMM: section 3's refusal comes first in `rdcuxhci.sys` and `rdcuehci.sys`. `rdcucm.sys` makes no such refusal on 98 and ME, and this section does not add one (issue 0139).
+
+The failed start ends as a failed mapping does (Code 10), with `STATUS_DEVICE_CONFIGURATION_ERROR` and the address in the driver's log: `start.map.bar.low` and `.high` in `rdcuxhci.sys`, `cm.bar.unmapped.low` and `.high` in `rdcucm.sys`, one line in `rdcuehci.sys`. The start-failure record of the first and the last has step 7, detail 8 and the translated address; the Tree shows section 3's text for `rdcuxhci.sys`. `rdcucm.sys` keeps its log in memory and opens its query device only after a start that succeeds, so these lines, as those of its other failed starts, are read with `RdcUsbCmLogDebugView` at 1 alone.
+
+No limit is written down: the kernel's own answer is the test, so a kernel that keeps more bits is served as far as it reaches. `rdcuxhci.sys` and `rdcucm.sys` gain one import, `MmGetPhysicalAddress`. The one x86 image loads on every system, so the name was held to each:
+
+| System | What answers it | Read in |
+|---|---|---|
+| 98 first edition, 98 SE, ME | `ntkern.vxd` | `docs/gap-analysis/wdm9x.csv` |
+| 95 | `WINWDM.386`, the table that also answers `MmMapIoSpace` | rdc-winwdm 1.7 and 1.10, `src/kernel/vxd_mem.c` |
+| NT 3.1 to 4.0 | the kernel's own export; rdc-winwdm's `WDMHOST.SYS` 1.7 and 1.10 import it too | `docs/gap-analysis/usbnt-exports.csv`; that file's import table |
+| 2000, XP | the kernel | `docs/gap-analysis/wdm98se.csv` |
+| Vista to 10, XP x64 | the kernel | the `ntoskrnl.lib` of WDK 7.1 (`wnet`, `wlh`, `win7`), 8.1 and 10 (22621) |
+
+`rdcuehci.sys` has had the same import on all the x86 systems. `scripts/check-imports.ps1` holds the lists to the first four rows' tables. `rdcuehci.sys` still refuses a raw window above 4 GB before this (`RDCU_EHCI_PICK_HIGH`), so there the helper stands for a translated address alone.
+
+The other mappings the drivers' own code makes are from 32-bit addresses (the chipset's RCBA page, the ACPI tables it reads, ECAM pages) and are left as they were. The message library (`src/wdm/msi4nt.h`) maps the MSI-X table, and ACPI tables of its own at 64-bit addresses. It checks both from 1.1.2 on; with an earlier copy of that header, in interrupt mode 4, an MSI-X table above the kernel's reach is still written through a wrong mapping, and such an ACPI table is read through one.
 
 ## 4. rdcuxhci.sys: Bus Master Enable clear at start
 
@@ -122,6 +149,7 @@ Host (each new check fails on the code before this record; `docs/testing/xhci-st
 
 - `test_xhci_start` (`tests/host/run-xhci-start.py`): a failed connect under modes 0, 1 and 2 on each family (VMM, NT 4-class, 2000 and XP, Vista and later); raw and translated high BARs on VMM refused before the map, NT unchanged; the grant on VMM and NT 4-class and not on 2000 and later, never with a message delivery; the bridge walk (a bridge with memory off refused and nothing written; with only BME off the controller fenced first, then each bridge set by one 16-bit write that leaves Status and every other bit, root side first; a blocked bridge before an unknown hop refused; mechanism 1 absent, a bridge gone, replaced by one of the same ids with other bus numbers, with memory lost since the walk, or not taking the bit; a controller that cannot be fenced; NT with two processors or an unknown count; an address register in use by interrupted code restored on every way out; both on, the controller on bus 0, the route unknown); the D0 path checking the bridges before the controller; a bridge refusal preserving the S0 completion status and the reported and recorded device state on a D0 failure, with both paths retrying after the bridge recovers; INTx Disable cleared only after HCRST and the controller's own Bus Master Enable never set by the host; the QEMU hook clearing only BME, read back.
 - `test_ehci` and `test_trlgx`: every `CoreAdd` failure failing the start with its record kept, `RdcUsbDisableControllers` succeeding, the deferred path reporting the device failed with no root hub, modes 0, 1 and 2 with a failed connect on each family, the VMM translated-window refusal.
+- `test_map` (x86 and x64): section 3.1's helper on a kernel that keeps 36, 37, 38 or 40 address bits, or none above 4 GB, and under VMM, with `rdcucm.sys`'s lines around the call; `test_xhci_start` and `test_trlgx` hold the refusal in the other two drivers.
 - `check-mmio-width.ps1` fails on the old `sources` line. Its self-tests also plant a definition in a C source and in a header included before `rdcuhost.h`.
 - The rig's self-tests (`tests/guests/rig98/test_rig98_eval.py`, `test_rig98_failstart.py`) for the two new readings below.
 
@@ -131,3 +159,4 @@ Guest (emulator) readings, recorded in [the guest test record](../testing/host-c
 - The xHCI behind a PCI-to-PCI bridge: Windows 95's first release (`pci.bridge.master.set`, the controller and its root hub started, a USB disk written and read back) with the driver without this section as the control (refused); OSR2, 98 SE and XP started with no bridge written. NT 3.1 to 4.0, ME and the resume path are covered by host tests only.
 - 98 SE and XP, xHCI and ICH9 EHCI, normal starts with the new drivers (no regression).
 - 98 SE, ICH9 EHCI, `run_rig98.py --fail-core`: a stopped devnode at Code 10 or 33 and the record, step 13, in the Tree. Code 33 requires the deferred take-over and failed-device report in debugcon. Both Tree reports must match the devnode code. The rig self-test checks the deferred reading and altered copies.
+- Registers above 4 GB on NT (section 3.1): 7, 8.1 and 10 x64 with the controller at 1016 GB; XP and XP x64 with an address set by a test filter, within and beyond the kernel's reach. No guest's Windows gave the driver an address beyond its reach by itself.

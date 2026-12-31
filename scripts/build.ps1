@@ -590,6 +590,19 @@ if (-not $SourceChecksOnly) {
         } -Env $dated -Weight 100
     }
 
+    # Every program of the download names its maker in its version resource
+    # (scripts\check-maker.py), read from the tree the base ZIP is made of.
+    if ($script:WdmPinned) {
+        Add-PlanStep "P" "maker check over the download" {
+            $download = Join-Path $Root "out\dl\base\release"
+            if (-not (Test-Path -LiteralPath $download -PathType Container)) { Write-Host "NOTE: no release download was made: nothing for the maker check"; return }
+            Invoke-PyStep "maker check over the download" (Join-Path $PSScriptRoot "check-maker.py") @("--exempt", (Join-Path $PSScriptRoot "maker\exempt.allow"), $download)
+            # No ZIP stays of a download that names no maker somewhere.
+            $zip = Join-Path $Root "out\dl\rdcu-release.zip"
+            if ($script:StepRc -ne 0 -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip -Force }
+        } -Env $dated
+    }
+
     # Once for each flavour: an image under a folder named for a flavour is held
     # to that flavour's rows of its list (scripts\check-imports.ps1). These checks
     # read what the builds wrote: they follow the packages, or, where there are
